@@ -412,16 +412,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.8.6"
+SHIPPED_VERSION = "0.8.7"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-11-26.90"
+BRIDGE_BUILD = "2026-11-30.91"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 90
+SHIPPED_BUILD_SEQ = 91
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -1671,10 +1671,16 @@ def gate_pending_html(device_id, device_name, door="node"):
 # proxy service, no Certbot. PROXY CHOICE (recorded in the build
 # log, as directed): the smallest dependable approach this codebase
 # supports is a reverse proxy inside this bridge process — Python
-# standard library only. Two threaded listeners: port 80 serves the
-# ACME HTTP-01 challenge path and redirects everything else to
-# HTTPS; port 443 terminates TLS and forwards to the bridge on
-# 127.0.0.1:8675. No new daemon, no nginx/caddy to install, and the
+# standard library only. Two threaded listeners: the plain
+# listener serves the ACME HTTP-01 challenge path and redirects
+# everything else to HTTPS; the TLS listener terminates TLS and
+# forwards to the bridge on 127.0.0.1:8675. The listeners bind
+# where the config's dhd block says (v0.8.7e: bind, http_port,
+# https_port), defaulting to the wildcard and ports 80/443 the
+# door has always bound — an unconfigured install behaves
+# byte-for-byte as it did before the keys existed, and a door
+# that must sit behind a front-door proxy moves by config,
+# never by code. No new daemon, no nginx/caddy to install, and the
 # openssl the installer already requires covers certificate work.
 # The proxy is the ONLY public face: while DHD is enabled the
 # bridge binds loopback only (main() enforces it), even when the
@@ -1706,6 +1712,38 @@ DHD_LOCKOUT_FAILS = 5
 DHD_LOCKOUT_SECONDS = 300
 
 
+def _dhd_cfg_port(d, key, default):
+    # A configured door port: an integer in range, or the
+    # default. Anything else in the block — a non-numeric
+    # string, a bool, an out-of-range number — reads as
+    # unset, so a malformed block can never move the door
+    # somewhere unintended or silence it. (A numeric
+    # string coerces: a hand-edited config that quotes
+    # the number still means the number.)
+    v = d.get(key)
+    if isinstance(v, bool):
+        return default
+    try:
+        p = int(v)
+    except Exception:
+        return default
+    return p if 1 <= p <= 65535 else default
+
+
+def _dhd_cfg_bind(d):
+    # The door's bind address: an IPv4 literal from the
+    # block, or the wildcard. A name or a malformed value
+    # reads as the wildcard — the door binds where it has
+    # always bound rather than somewhere a typo points.
+    v = str(d.get("bind") or "").strip()
+    if not v:
+        return "0.0.0.0"
+    parts = v.split(".")
+    if len(parts) == 4 and all(p.isdigit() and 0 <= int(p) <= 255 for p in parts):
+        return v
+    return "0.0.0.0"
+
+
 def dhd_settings(cfg):
     d = cfg.get("dhd") if isinstance(cfg, dict) else None
     if not isinstance(d, dict):
@@ -1714,6 +1752,13 @@ def dhd_settings(cfg):
         "enabled": d.get("enabled") is True,
         "domain": str(d.get("domain") or "").strip().lower(),
         "acme_directory": str(d.get("acme_directory") or "https://acme-v02.api.letsencrypt.org/directory").strip(),
+        # v0.8.7e: the door's listen address rides the dhd
+        # block — bind, http_port, https_port — defaulting
+        # to the wildcard and 80/443, so the defaults are
+        # today's behavior exactly.
+        "bind": _dhd_cfg_bind(d),
+        "http_port": _dhd_cfg_port(d, "http_port", 80),
+        "https_port": _dhd_cfg_port(d, "https_port", 443),
     }
 
 
@@ -2462,9 +2507,16 @@ class _DhdDoorServer(ThreadingHTTPServer):
 
 def dhd_start_proxy():
     # Brings both listeners up with the certificate on disk.
-    # Raises RuntimeError naming the step on failure.
+    # Raises RuntimeError naming the step on failure. The
+    # listeners bind where the config's dhd block says
+    # (v0.8.7e): bind / http_port / https_port, defaulting
+    # to 0.0.0.0 and 80/443 — the door's historic address.
     global DHD_SERVERS
     dhd_stop_proxy()
+    ds = dhd_settings(load_config())
+    bind = ds["bind"]
+    http_port = ds["http_port"]
+    https_port = ds["https_port"]
     if not os.path.exists(DHD_CERT_PATH):
         raise RuntimeError("DHD could not start at the TLS step: no certificate is on disk")
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -2473,13 +2525,13 @@ def dhd_start_proxy():
     except Exception as e:
         raise RuntimeError("DHD could not start at the TLS step: the certificate could not be loaded (" + str(e) + ")")
     try:
-        http_server = _DhdDoorServer(("0.0.0.0", 80), DhdProxyHandler)
+        http_server = _DhdDoorServer((bind, http_port), DhdProxyHandler)
     except PermissionError:
         raise RuntimeError("DHD could not start at the proxy step: ports below 1024 are reserved on Linux - grant the bridge the low-port capability once (sudo setcap 'cap_net_bind_service=+ep' on the python3 binary), then flip the switch again")
     except OSError as e:
-        raise RuntimeError("DHD could not start at the proxy step: port 80 is not free (" + str(e) + ") - something else on this machine is using it")
+        raise RuntimeError("DHD could not start at the proxy step: port " + str(http_port) + " is not free (" + str(e) + ") - something else on this machine is using it")
     try:
-        https_server = _DhdDoorServer(("0.0.0.0", 443), DhdProxyHandler)
+        https_server = _DhdDoorServer((bind, https_port), DhdProxyHandler)
         https_server.dhd_tls_context = ctx
     except PermissionError:
         try:
@@ -2492,7 +2544,7 @@ def dhd_start_proxy():
             http_server.server_close()
         except Exception:
             pass
-        raise RuntimeError("DHD could not start at the proxy step: port 443 is not free (" + str(e) + ") - something else on this machine is using it")
+        raise RuntimeError("DHD could not start at the proxy step: port " + str(https_port) + " is not free (" + str(e) + ") - something else on this machine is using it")
     DHD_SERVERS = [http_server, https_server]
     for srv in DHD_SERVERS:
         threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -2516,12 +2568,16 @@ def dhd_stop_proxy():
 
 
 def dhd_self_check():
-    # After the proxy starts: it must answer on 443 from this
-    # machine. The gate page answering IS the healthy answer for
-    # an unauthenticated local probe.
+    # After the proxy starts: it must answer on its HTTPS
+    # port from this machine (the configured port, v0.8.7e —
+    # 443 unless the dhd block moved the door). The gate
+    # page answering IS the healthy answer for an
+    # unauthenticated local probe.
     try:
+        ds = dhd_settings(load_config())
+        host = ds["bind"] if ds["bind"] != "0.0.0.0" else "127.0.0.1"
         ctx = ssl._create_unverified_context()
-        conn = http.client.HTTPSConnection("127.0.0.1", 443, timeout=10, context=ctx)
+        conn = http.client.HTTPSConnection(host, ds["https_port"], timeout=10, context=ctx)
         conn.request("GET", "/__gate")
         resp = conn.getresponse()
         resp.read()
@@ -2582,13 +2638,13 @@ def dhd_bring_up(cfg, reason="enable", progress=None):
                 dhd_generate_self_signed("")
         mark("certificate", "done", DHD_STATE["last_error"] if domain and not have_domain_cert else "Certificate ready.")
         stage = "proxy"
-        mark("proxy", "running", "Starting Apex's reverse proxy on ports 80 and 443.")
+        mark("proxy", "running", "Starting Apex's reverse proxy on ports " + str(ds["http_port"]) + " and " + str(ds["https_port"]) + ".")
         was_running = DHD_STATE["running"]
         if was_running and reason == "enable":
             # Re-enable with Apex's own proxy already listening is a
             # healthy state, never a port problem (#59): the door is
             # already working, so there is nothing to restart.
-            mark("proxy", "done", "Apex's DHD proxy is already listening on 80/443 - this door working.")
+            mark("proxy", "done", "Apex's DHD proxy is already listening on " + str(ds["http_port"]) + "/" + str(ds["https_port"]) + " - this door working.")
         else:
             try:
                 dhd_start_proxy()
@@ -2602,11 +2658,11 @@ def dhd_bring_up(cfg, reason="enable", progress=None):
                 raise
             mark("proxy", "done", "The proxy is listening and forwarding to the bridge on loopback.")
         stage = "reachability"
-        mark("reachability", "running", "Local check: confirming the proxy answers on 443 from this machine (answered on this machine proves the local half only - outside reach is reported separately).")
+        mark("reachability", "running", "Local check: confirming the proxy answers on " + str(ds["https_port"]) + " from this machine (answered on this machine proves the local half only - outside reach is reported separately).")
         meta = dhd_cert_meta()
         DHD_STATE["mode"] = meta.get("mode", "self-signed")
         if not dhd_self_check():
-            raise RuntimeError("DHD started, but the reachability self-check failed: the proxy did not answer on 443 from this machine")
+            raise RuntimeError("DHD started, but the reachability self-check failed: the proxy did not answer on " + str(ds["https_port"]) + " from this machine")
         if domain and DHD_STATE["mode"] != "domain":
             # Certificate pending is a degraded state, named here
             # so the page and the Servers dot can show it.
@@ -2659,7 +2715,12 @@ def dhd_state_payload(cfg, for_loopback):
     # address once its certificate is live AND the name resolves
     # to this machine - only then is outside reach verified).
     lan_ip = lan_ipv4()
-    lan_url = ("https://" + lan_ip) if (ds["enabled"] and active) else ""
+    # The door's own addresses name its HTTPS port whenever
+    # the config moved it off 443 (v0.8.7e) — at the default
+    # the suffix is empty and the addresses read as they
+    # always have.
+    port_suffix = (":" + str(ds["https_port"])) if ds["https_port"] != 443 else ""
+    lan_url = ("https://" + lan_ip + port_suffix) if (ds["enabled"] and active) else ""
     wan_ip, wan_state = "", "undetected"
     if ds["enabled"] and active:
         wan_ip, wan_state = wan_ipv4()
@@ -2669,9 +2730,9 @@ def dhd_state_payload(cfg, for_loopback):
     public_url = ""
     if ds["enabled"] and active:
         if public_verified:
-            public_url = "https://" + ds["domain"]
+            public_url = "https://" + ds["domain"] + port_suffix
         elif wan_state == "public" and wan_ip:
-            public_url = "https://" + wan_ip
+            public_url = "https://" + wan_ip + port_suffix
     if public_verified:
         outside_reach = "verified"
         next_step = ""
@@ -2684,17 +2745,20 @@ def dhd_state_payload(cfg, for_loopback):
         outside_reach = "unverified"
         if wan_state == "behind-nat":
             wan_note = "The address the internet sees for this home (" + wan_ip + ") is itself a private or carrier-NAT address - this machine sits behind another router/NAT, so it is not directly reachable from outside."
-            next_step = "Forward ports 443 and 80 on the outer router to this machine, or add your domain - outside reach stays unverified until the public path is proven."
+            next_step = "Forward ports " + str(ds["https_port"]) + " and " + str(ds["http_port"]) + " on the outer router to this machine, or add your domain - outside reach stays unverified until the public path is proven."
         elif wan_state == "undetected":
             wan_note = "Apex could not detect this home's public address (the echo lookup did not answer)."
-            next_step = "Forward ports 443 and 80 on your router to this machine, or add your domain - outside reach stays unverified until the public path is proven."
+            next_step = "Forward ports " + str(ds["https_port"]) + " and " + str(ds["http_port"]) + " on your router to this machine, or add your domain - outside reach stays unverified until the public path is proven."
         else:
             wan_note = ""
-            next_step = "Forward ports 443 and 80 on your router to this machine (" + lan_ip + "), or add your domain - outside reach stays unverified until the public path is proven."
+            next_step = "Forward ports " + str(ds["https_port"]) + " and " + str(ds["http_port"]) + " on your router to this machine (" + lan_ip + "), or add your domain - outside reach stays unverified until the public path is proven."
     return {
         "enabled": ds["enabled"],
         "active": active,
         "domain": ds["domain"],
+        "bind": ds["bind"],
+        "httpPort": ds["http_port"],
+        "httpsPort": ds["https_port"],
         "mode": mode,
         "status": status,
         "publicUrl": public_url,
@@ -2837,7 +2901,12 @@ def dhd_manual_commands(piece, family=None):
     if piece == "lowport":
         return dhd_lowport_commands()
     if piece in ("port80", "port443"):
-        port = "80" if piece == "port80" else "443"
+        # The piece ids are historic (the door's plain and
+        # TLS legs); the port they name is the configured
+        # one (v0.8.7e) — 80/443 unless the dhd block moved
+        # the door.
+        ds = dhd_settings(load_config())
+        port = str(ds["http_port"] if piece == "port80" else ds["https_port"])
         return [
             "sudo ss -ltnp 'sport = :" + port + "'",
             "# Stop the process named above (or move it to another port), then flip the DHD switch again.",
@@ -2851,9 +2920,10 @@ def dhd_failure_commands(stage, error, domain=""):
     family, _label = detect_distro_family()
     if "cap_net_bind_service" in low or "ports below 1024" in low or "permission" in low and ("proxy step" in low or "port" in low):
         return dhd_lowport_commands()
-    if "port 80 is not free" in low:
+    ds = dhd_settings(load_config())
+    if ("port " + str(ds["http_port"]) + " is not free") in low:
         return dhd_manual_commands("port80", family)
-    if "port 443 is not free" in low:
+    if ("port " + str(ds["https_port"]) + " is not free") in low:
         return dhd_manual_commands("port443", family)
     if "openssl" in low or "certificate" in low or "acme step" in low:
         return dhd_manual_commands("openssl", family)
@@ -2861,20 +2931,20 @@ def dhd_failure_commands(stage, error, domain=""):
         return [
             'dig +short "' + domain + '"',
             'curl -I "http://' + domain + '/.well-known/acme-challenge/test"',
-            "# The first command should return this machine's public IP; the second should reach Apex on port 80.",
+            "# The first command should return this machine's public IP; the second should reach Apex on port " + str(ds["http_port"]) + ".",
         ]
     if stage == "proxy":
         return dhd_manual_commands("proxy", family)
     return []
 
 
-def _dhd_port_state(port):
+def _dhd_port_state(port, bind="0.0.0.0"):
     if DHD_STATE.get("running"):
         return "ok", "In use by Apex's DHD proxy - this door working."
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
-        sock.bind(("0.0.0.0", port))
+        sock.bind((bind, port))
         return "ok", "Port " + str(port) + " is free."
     except PermissionError:
         return "permission", "Port " + str(port) + " needs the low-port capability on this Linux setup."
@@ -2932,8 +3002,9 @@ def dhd_prereq_check():
         "detail": cert_detail, "installable": True,
         "commands": dhd_manual_commands("certhome", family),
     })
-    for port, piece in ((80, "port80"), (443, "port443")):
-        state, detail = _dhd_port_state(port)
+    ds = dhd_settings(load_config())
+    for port, piece in ((ds["http_port"], "port80"), (ds["https_port"], "port443")):
+        state, detail = _dhd_port_state(port, ds["bind"])
         commands = dhd_lowport_commands() if state == "permission" else dhd_manual_commands(piece, family)
         out.append({
             "id": piece, "name": "Port " + str(port) + " availability", "ok": state == "ok",
@@ -3153,7 +3224,8 @@ def _run_dhd_enable_op(op_id, sudo_password=""):
                 op_set(op_id, step_id, "done", "Already live.")
             op_finish(op_id, "done", "DHD is already on.")
             return
-        op_set(op_id, "prerequisites", "running", "Checking the proxy component, OpenSSL, certificate home, and ports 80/443.")
+        _ds = dhd_settings(cfg)
+        op_set(op_id, "prerequisites", "running", "Checking the proxy component, OpenSSL, certificate home, and ports " + str(_ds["http_port"]) + "/" + str(_ds["https_port"]) + ".")
         check = dhd_prereq_check()
         missing = [item for item in check["items"] if not item["ok"]]
         installable = [item for item in missing if item["installable"]]
@@ -3205,7 +3277,7 @@ def _run_dhd_enable_op(op_id, sudo_password=""):
         cfg = load_config()
         payload = dhd_state_payload(cfg, True)
         if ok:
-            op_set(op_id, "reachability", "done", "Local check passed: the proxy answered on 443 on this machine (answered on this machine). Outside reach is reported separately on the DHD page." + (" The domain certificate is still pending; the door is answering on the self-signed certificate meanwhile." if payload.get("certPending") else ""))
+            op_set(op_id, "reachability", "done", "Local check passed: the proxy answered on " + str(payload.get("httpsPort") or 443) + " on this machine (answered on this machine). Outside reach is reported separately on the DHD page." + (" The domain certificate is still pending; the door is answering on the self-signed certificate meanwhile." if payload.get("certPending") else ""))
             summary = _dhd_on_summary(payload)
             op_finish(op_id, "done", summary)
         else:
@@ -3238,8 +3310,8 @@ def dhd_resume_enable_operation():
         payload = dhd_state_payload(cfg, True)
         op_set(op["id"], "prerequisites", "done", "Every prerequisite is present.")
         op_set(op["id"], "certificate", "done", "Certificate ready (" + payload.get("mode", "self-signed") + ").")
-        op_set(op["id"], "proxy", "done", "The proxy is listening on 80/443.")
-        op_set(op["id"], "reachability", "done", "Local check passed: the proxy answered on 443 on this machine (answered on this machine).")
+        op_set(op["id"], "proxy", "done", "The proxy is listening on " + str(payload.get("httpPort") or 80) + "/" + str(payload.get("httpsPort") or 443) + ".")
+        op_set(op["id"], "reachability", "done", "Local check passed: the proxy answered on " + str(payload.get("httpsPort") or 443) + " on this machine (answered on this machine).")
         op_finish(op["id"], "done", _dhd_on_summary(payload))
     elif DHD_STATE.get("last_error"):
         detail = DHD_STATE["last_error"]
@@ -60604,7 +60676,7 @@ if __name__ == "__main__":
         if dhd_bring_up(load_config()):
             _dp = dhd_state_payload(load_config(), True)
             print("DHD is ON: " + _dhd_on_summary(_dp)
-                  + " The proxy on 80/443 is the only public face; visitors need the access code.", flush=True)
+                  + " The proxy on " + str(_dp.get("httpPort") or 80) + "/" + str(_dp.get("httpsPort") or 443) + " is the only public face; visitors need the access code.", flush=True)
         else:
             print("DHD is saved ON but did not come up: " + DHD_STATE["last_error"], flush=True)
         # If an enable operation was waiting on this restart, its

@@ -2,6 +2,47 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.8.7
+
+Release tag: v0.8.7e — Chapter 0.8's seventh
+build: the DHD door learns to move. Its
+listen address — bind and ports — rides the
+config's dhd block, defaulting to the
+wildcard and 80/443 it has always bound, so
+the door can sit behind a front-door proxy
+without giving up its gate.
+
+- The DHD proxy's listen ports are
+  configurable. The door's gate — access
+  code, trusted-device registry, per-device
+  session tokens, throttling and lockout —
+  lives in the proxy handler in front of the
+  bridge backend, and its ports were
+  hardcoded literals (0.0.0.0:80 and
+  0.0.0.0:443), so no external proxy could
+  take the public 443 without either
+  bypassing the gate or re-implementing it.
+  The dhd block now carries bind, http_port
+  and https_port; unset, they read as the
+  wildcard and 80/443, and an unconfigured
+  install behaves byte-for-byte as before.
+  Malformed values read as unset — a typo
+  can never move the door somewhere
+  unintended or silence it. Everything that
+  names the door's ports — the bring-up
+  ladder, the prerequisite check, the
+  failure remedies, the state payload's own
+  addresses — names the configured ports, so
+  no surface reports the door somewhere it
+  is not. The gate itself, the ACME
+  self-renewal, the /__gate flow and the
+  /mesh/* refusal are untouched: the proxy
+  still terminates the door and forwards to
+  the same loopback backend, and a front
+  door in front of it passes through to the
+  moved proxy — never to the ungated
+  backend.
+
 ## 0.8.6
 
 Release tag: v0.8.6e — Chapter 0.8's sixth
