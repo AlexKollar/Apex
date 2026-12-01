@@ -466,6 +466,127 @@ DEFAULT_PERSONA = (
 )
 
 
+# v0.8.8e (#489): the mesh/federation slice ledger — the
+# class-closer for the admit-evaporation defect. save_config's
+# merge-at-write (#348, below) preserves top-level keys a
+# writer never knew, but a writer that DOES carry "mesh" or
+# "federation" overwrites that slice wholesale with its own
+# snapshot, however old. The account-sync round holds its
+# config across seconds of network work, and any federation
+# or mesh mutation landing mid-round — an admit, an expel, a
+# deny, a knock, a pairing — was silently reverted when the
+# round's snapshot saved: six admits and two expulsions
+# between 2026-11-18 and 2026-12-01 never persisted, while
+# the audit log (a separate file no snapshot carries) claimed
+# each one. _STATE_REV counts bridge-truth writes but carries
+# no per-slice provenance, so the guard keeps it per slice.
+# load_config stamps every config it hands out with the
+# fingerprints of the guarded slices it was loaded FROM —
+# the writer's base. At write time a writer is stale FOR A
+# SLICE when the disk's slice no longer equals its base: it
+# based its work on superseded truth, and the disk's slice
+# stands (the writer's other keys still land). A writer whose
+# base IS the disk's current slice always wins — even when
+# its change restores an older state byte-for-byte, as a
+# deny does when it removes the only pending knock and the
+# slice returns to its pre-knock bytes: provenance, not
+# content, is the judge. After a save, the
+# saver's base is re-stamped to what was written, so a
+# load → save → save flow keeps its footing. Writers whose
+# config never came through load_config carry no base; for
+# them the observation ledger stands behind: every guarded
+# slice state read from or written to disk is fingerprinted
+# in observation order, and a slice byte-identical to a state
+# the disk has already moved past is stale, while a novel
+# slice — any genuine mutation — always wins.
+_SLICE_GUARD_KEYS = ("mesh", "federation")
+_SLICE_LEDGER = {k: {} for k in _SLICE_GUARD_KEYS}
+_SLICE_SEQ = {k: 0 for k in _SLICE_GUARD_KEYS}
+_SLICE_BASES = {}
+_SLICE_BASES_CAP = 128
+_SLICE_LOCK = threading.Lock()
+_SLICE_LEDGER_CAP = 4096
+_SLICE_ABSENT = object()
+
+
+def _slice_fp(value):
+    try:
+        blob = json.dumps(value, sort_keys=True,
+                          separators=(",", ":"), default=str).encode()
+    except Exception:
+        return None
+    return hashlib.sha256(blob).hexdigest()
+
+
+def _slice_observe(key, value):
+    # Record a slice state as observed disk truth — read from
+    # the file or written to it — and return its fingerprint.
+    # Observation order is the ledger's clock: of two observed
+    # states, the one observed later is the newer truth.
+    fp = _slice_fp(value)
+    if fp is None:
+        return None
+    try:
+        with _SLICE_LOCK:
+            led = _SLICE_LEDGER[key]
+            if fp not in led:
+                if len(led) >= _SLICE_LEDGER_CAP:
+                    # Bound the memory: forget the oldest half
+                    # of the observed states. A snapshot old
+                    # enough to be forgotten sits far outside
+                    # any live round's reach.
+                    _old = sorted(led.items(), key=lambda kv: kv[1])
+                    for _ofp, _oseq in _old[: len(_old) // 2]:
+                        led.pop(_ofp, None)
+                _SLICE_SEQ[key] += 1
+                led[fp] = _SLICE_SEQ[key]
+    except Exception:
+        return None
+    return fp
+
+
+def _slice_base_stamp(cfg, source):
+    # Remember the guarded slices of `source` as cfg's base —
+    # the disk truth cfg's work derives from. The registry
+    # holds a reference to cfg itself, so its id cannot be
+    # recycled by a different dict while the entry lives;
+    # entries are bounded, oldest first out, and an evicted
+    # writer simply falls back to the ledger's judgement.
+    try:
+        entry = {}
+        for k in _SLICE_GUARD_KEYS:
+            entry[k] = _slice_fp(source[k]) if k in source else _SLICE_ABSENT
+        with _SLICE_LOCK:
+            _SLICE_BASES[id(cfg)] = (cfg, entry)
+            while len(_SLICE_BASES) > _SLICE_BASES_CAP:
+                _SLICE_BASES.pop(next(iter(_SLICE_BASES)))
+    except Exception:
+        pass
+
+
+def _slice_stale(key, cfg, writer_value, disk_value):
+    # The verdict the merge asks: is the writer stale for this
+    # slice — did it base its work on a state the disk has
+    # already moved past? A writer with a known base is judged
+    # by it alone: base equal to the disk's current slice is
+    # never stale, however its output compares to older
+    # states. A writer with no base falls to the ledger: only
+    # two observed states can be judged, and anything novel
+    # (never observed) is a genuine mutation, never stale.
+    wfp = _slice_fp(writer_value)
+    dfp = _slice_fp(disk_value)
+    if wfp is None or dfp is None or wfp == dfp:
+        return False
+    with _SLICE_LOCK:
+        _entry = _SLICE_BASES.get(id(cfg))
+        base = _entry[1].get(key) if _entry is not None else None
+        wseq = _SLICE_LEDGER[key].get(wfp)
+        dseq = _SLICE_LEDGER[key].get(dfp)
+    if base is not None:
+        return base != dfp
+    return wseq is not None and dseq is not None and wseq < dseq
+
+
 def load_config():
     # v0.6.11e (#339): a torn read must never become a reset.
     # The config is the most-written file in the system (door
@@ -481,7 +602,17 @@ def load_config():
     for _attempt in (1, 2):
         try:
             with open(CONFIG_PATH) as f:
-                return json.load(f)
+                _loaded = json.load(f)
+            if isinstance(_loaded, dict):
+                # #489: what the disk holds is the ledger's
+                # truth — observe the guarded slices, and
+                # stamp this snapshot with its base, before it
+                # goes out into the world.
+                for _key in _SLICE_GUARD_KEYS:
+                    if _key in _loaded:
+                        _slice_observe(_key, _loaded[_key])
+                _slice_base_stamp(_loaded, _loaded)
+            return _loaded
         except Exception:
             if _attempt == 1:
                 time.sleep(0.05)
@@ -561,6 +692,19 @@ def save_config(cfg):
                 if isinstance(_disk, dict):
                     merged = dict(_disk)
                     merged.update(cfg)
+                    # v0.8.8e (#489): the slice guard (see
+                    # _SLICE_LEDGER above). A writer carrying a
+                    # guarded slice it loaded before another
+                    # writer's save landed does not get to
+                    # resurrect the older slice — the disk's
+                    # stands, and the writer's other keys land
+                    # exactly as the merge arranged.
+                    for _key in _SLICE_GUARD_KEYS:
+                        if _key in cfg and _key in _disk:
+                            _slice_observe(_key, _disk[_key])
+                            if _slice_stale(_key, cfg, cfg[_key],
+                                            _disk[_key]):
+                                merged[_key] = _disk[_key]
             except Exception:
                 merged = cfg
         # v0.6.12e (rowsgate1, campaign-caught): the tmp name is
@@ -577,6 +721,16 @@ def save_config(cfg):
                 json.dump(merged, f, indent=2)
             os.replace(tmp, CONFIG_PATH)
             _bump_state_rev()
+            if isinstance(merged, dict):
+                # #489: what now stands on disk is the ledger's
+                # truth for the guarded slices — and the saver's
+                # base is re-stamped to it, so its next save is
+                # judged against the state it actually wrote.
+                for _key in _SLICE_GUARD_KEYS:
+                    if _key in merged:
+                        _slice_observe(_key, merged[_key])
+                if isinstance(cfg, dict):
+                    _slice_base_stamp(cfg, merged)
         except Exception:
             try:
                 os.remove(tmp)
@@ -32445,7 +32599,16 @@ def _sync_apply_deck(cfg, fetched, summary):
                 # save over the admission (and vice versa).
                 gateway_cards.append((rel.split("/", 1)[1], data))
                 continue
-            _sync_apply_deck_card(cfg, rel.split("/", 1)[1], data,
+            # v0.8.8e (#489): pairing cards land on a freshly
+            # loaded config too. The add saves the config
+            # itself, and this round's snapshot — loaded before
+            # the fetch, held across the network work — must
+            # not be the base it saves from: a federation admit
+            # that landed while the round was in flight was
+            # silently reverted by exactly that save. The
+            # gateway cards below have always worked this way;
+            # pairing cards now follow the same law.
+            _sync_apply_deck_card(load_config(), rel.split("/", 1)[1], data,
                                   summary, before_peers, before_feds)
             continue
         if rel in ("chips/installed.json", "rag-packs/installed.json"):
