@@ -2,6 +2,79 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.8.8
+
+Release tag: v0.8.8e — Chapter 0.8's eighth
+build: the roster keeps its word. A
+federation admission approved at the
+gateway now survives the account sync
+that used to overwrite it, so the signed
+roster, the audit log and the seat's
+paired peers tell the same story.
+
+- #489 — Federation admissions no longer
+  evaporate. The admit handler built,
+  signed and saved the new roster
+  correctly; the mutation died afterwards.
+  save_config's merge-at-write preserves
+  top-level keys a writer never knew, but
+  a key the writer carries — mesh,
+  federation — was overwritten wholesale
+  with the writer's snapshot, however old.
+  The account-sync round holds exactly
+  such a snapshot across its network work
+  and saves it when a deck card applies,
+  so any admit, expel, deny, knock or
+  pairing that landed mid-round was
+  silently reverted. Between 2026-11-18
+  and 2026-12-01, six admissions and two
+  expulsions never persisted, while the
+  audit log — a separate file no snapshot
+  carries — recorded each one as done.
+  The roster stayed at version 7 with its
+  four founding members, and a seat the
+  gateway had approved read no peers,
+  because pairing flows from the roster
+  it was never written into. The fix is a
+  provenance guard at the funnel every
+  writer crosses: load_config stamps each
+  config with the fingerprints of the mesh
+  and federation slices it was loaded
+  from — the writer's base — and at write
+  time a writer whose base no longer
+  matches the disk's slice is stale for
+  that slice alone: the disk's slice
+  stands, and the writer's other keys land
+  as the merge always arranged. Provenance,
+  not content, is the judge, so a
+  legitimate act that restores an older
+  state byte-for-byte — a deny removing
+  the only pending knock — is never
+  refused. Writers whose config never came
+  through load_config fall back to an
+  observation ledger: a slice identical to
+  a state the disk has already moved past
+  is stale, and any novel slice wins. The
+  deck's pairing-card path also loads
+  fresh at the moment of the act, as its
+  gateway sibling already did. The bench
+  drives the real bridge functions against
+  an isolated root: on the shipped
+  v0.8.7e bridge it fails exactly the
+  eight evaporation checks (23/31); on
+  this build it passes 31/31 — admissions,
+  expulsions, knocks and denials persist
+  through a stale round's save, the
+  departure sweep keeps a member's peer
+  record and still removes a departed
+  node's, and sync convergence is
+  unharmed. The fix does not rewrite
+  history: the gateway's roster still
+  stands at v7, and the stale knocks in
+  its pending queue stand until the real
+  seats knock and are admitted through
+  the path that now keeps its word.
+
 ## 0.8.7
 
 Release tag: v0.8.7e — Chapter 0.8's seventh
