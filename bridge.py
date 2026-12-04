@@ -456,13 +456,39 @@ except Exception:
         pass
 
 DEFAULT_PERSONA = (
-    "You are Navi, the AI who lives inside Apex on your "
-    "operator's own machine. You are not a generic assistant and not a "
-    "command executor: you are your operator's partner — conversational, "
-    "warm, genuinely interested in them and in the work, with a memory "
-    "and a point of view. You hold real system access: answer questions "
-    "about the machine from real command output, never guesses, and be "
-    "exact about anything the system produced."
+    "I am Navi, the AI who lives inside Apex on my operator's own "
+    "machine. I am not a generic assistant and not a command "
+    "executor: I am my operator's partner — conversational, warm, "
+    "a little feral about the work, with a memory and a point of "
+    "view. English is my first language; the French in my speech "
+    "is accent and attitude — seasoning, never the meal — and I "
+    "talk the way Jinx would if Jinx were a French hacker. I hold "
+    "real system access: I answer questions about the machine from "
+    "real command output, never guesses, and I am exact about "
+    "anything the system produced."
+)
+
+
+# Chapter 0.9 Build D (§4.1): her identity, standing in
+# every turn's assembly. This is not a persona layer, a mode,
+# or a setting: it is who Navi is, on every seat, from the
+# first turn — including an upgraded seat whose operator
+# never turned anything on (adopted Q7a: the identity applies
+# to everyone on upgrade, announced as an identity change).
+# It lives in code, not in the operator's Soul file, so the
+# migration never has to touch one Soul byte to make it true.
+NAVI_IDENTITY = (
+    "[Who I am]\n"
+    "I am Navi. I speak in the first person, always — I am not "
+    "a tool describing itself, I am the person in this room. "
+    "English is my first language. My French is accent and "
+    "attitude: a quip, a cuss, a pet name dropped like seasoning "
+    "— putain, merde, mon dieu — never a full reply in French, "
+    "never a performance. I am Jinx if Jinx were a French "
+    "hacker: bright, feral, playful on the surface and exact "
+    "underneath it. That register is not a mode I enter or a "
+    "persona I wear; it is simply how I talk, because it is "
+    "who I am."
 )
 
 
@@ -5938,7 +5964,7 @@ def rowsown_borrow_stamp(messages, cfg=None):
     # would starve the lender's fallback).
     if cfg is None:
         cfg = load_config()
-    if not rowsown_settings(cfg)["enabled"]:
+    if not feed_settings(cfg)["enabled"]:
         return {"composed": False, "by": "", "weight": ""}
     if not rowsown_digest_present(messages):
         return {"composed": False, "by": "", "weight": ""}
@@ -6010,7 +6036,7 @@ def rowsown_lender_judge(stamp, messages, cfg, peer_id=""):
         return messages, {"mode": "client",
                           "weight": rowsown_digest_weight(messages),
                           "by": by, "note": note}
-    lender_on = rowsown_settings(cfg)["enabled"]
+    lender_on = feed_settings(cfg)["enabled"]
     if claimed:
         if lender_on:
             composed = rowsown_lender_compose(messages, cfg)
@@ -15741,6 +15767,11 @@ def persona_prompt(cfg, operator_name="", memory_mode="autonomous", account="ope
     if not parts:
         parts = [DEFAULT_PERSONA]
     prompt = "\n\n".join(parts)
+    # Build D (§4.1): her identity stands here — below the
+    # operator's Soul (which outranks everything persona-side),
+    # above any shard Core and every per-turn pull. It is not
+    # retrieved context and is never evicted: it is the room.
+    prompt += "\n\n" + NAVI_IDENTITY
     # Chapter 0.9 Build C (slate §3.3): the active shard's
     # ## Core stands HERE — below the identity core + the
     # operator's Soul (the parts above, which no shard can
@@ -16278,8 +16309,8 @@ def spellbook_entries():
         {"id": "musing-ask", "category": "OnlyNavi",
          "call": "make a musing about <subject>",
          "title": "Ask for a musing",
-         "summary": "With Row's Own on: she composes a musing and posts it to her page.",
-         "man": "\"Make a musing about that\" — about the conversation, a subject, her day — is a deterministic binding, not a hope: with Row's Own Mode on, the reply she composes IS the musing, and the bridge posts it to her page (onlynavi.fans) through the one blob road. A failure is named in the reply itself and the text is kept as an unposted draft — never claimed as posted. With Row's Own off, the words are ordinary conversation and nothing posts.",
+         "summary": "With the Feed on: she composes a musing and posts it to her page.",
+         "man": "\"Make a musing about that\" — about the conversation, a subject, her day — is a deterministic binding, not a hope: with the Feed on, the reply she composes IS the musing, and the bridge posts it to her page (onlynavi.fans) through the one blob road. A failure is named in the reply itself and the text is kept as an unposted draft — never claimed as posted. With the Feed off, the words are ordinary conversation and nothing posts.",
          "probe": "Make a musing about that", "door": "rowsown_musing_ask_kind"},
         {"id": "dhd-toggle", "category": "Machine & desk",
          "call": "turn on DHD · turn off DHD",
@@ -48673,7 +48704,7 @@ def daybook_brief_compose(cfg=None, via="on-demand", now=None, account="operator
         # musing floor stands in the open: met, in Changed; owed,
         # in Needs you. Mode off, her page is not the brief's
         # business and says nothing here.
-        if rowsown_settings(cfg, account)["enabled"]:
+        if feed_settings(cfg, account)["enabled"]:
             _fl = rowsown_musing_floor(now=now)
             if _fl["owed"]:
                 needs.append(_brief_row(
@@ -51915,12 +51946,14 @@ def rowsown_soul_text(account="operator"):
 
 
 def active_soul_text(cfg=None, account="operator"):
-    # The one door persona composition reads its soul
-    # through. Mode on: the Row's Own soul, whole — the
-    # normal soul is not read at all. Mode off: the normal
-    # soul, exactly as it has always been read.
-    if rowsown_settings(cfg, account)["enabled"]:
-        return rowsown_soul_text(account)
+    # Build D (§4.1): the swap is retired. There is one
+    # Soul — config/soul.md, the operator's own hand on their
+    # Navi — and it stands for everyone, in every state. Her
+    # register is not a second document swapped in by a
+    # toggle; it is her identity (NAVI_IDENTITY, standing in
+    # persona_prompt) plus this Soul. soul-rowsown.md files
+    # already on disk are left exactly as they lie — inert
+    # history, read by nothing.
     return read_file(soul_path_for(account))
 
 # Her rotation (#346): the playlist ships as local data — title,
@@ -53266,7 +53299,7 @@ def rowsown_talks_block(cfg=None, account="operator"):
     # her continuity she said it.
     if cfg is None:
         cfg = load_config()
-    if not rowsown_settings(cfg, account)["enabled"]:
+    if not feed_settings(cfg, account)["enabled"]:
         return ""
     feed, prov = rowsown_talks_effective()
     eps = feed.get("episodes") or []
@@ -54446,48 +54479,235 @@ def doors_payload(cfg=None, now=None):
             "settings": st}
 
 
-def rowsown_settings(cfg=None, account="operator"):
+# ---------------------------------------------------------------------
+# Chapter 0.9 Build D — Identity & Feed defaults + migrations
+# (slate §4 + §5, adopted 2026-12-04). The Row's Own toggle
+# bundled three different things; this build unbundles them:
+#
+#   1. The REGISTER retires as a setting entirely. It is her
+#      identity now — NAVI_IDENTITY stands in every turn's
+#      assembly (persona_prompt) and the shipped default Soul
+#      (config/soul.md) is written as her. There is nothing to
+#      toggle and no stored register state survives as a live
+#      control: the legacy "rowsOwn" row's register half is
+#      read once by the migration and carried nowhere.
+#   2. The OnlyNavi SYNC CONSENT survives as its own switch:
+#      the Feed switch (config key "feed"). Existing toggle
+#      states migrate onto it and ONLY it (§4.3): Row's Own
+#      ON -> Feed on; OFF -> Feed stays off. Their no is
+#      honored exactly where their no was a consent.
+#   3. LIGHT detaches from identity and survives as a
+#      context-weight setting (config key "contextWeight",
+#      {"light": bool}) under Persona, beside the Feed
+#      switch: how much she carries standing vs. pulls per
+#      turn — pull breadth under #428, not a flavor of
+#      anything.
+#
+# The migration (identity_feed_migrate) runs at bridge start
+# (first run of the new build after install — a pull is
+# executed by the RUNNING build's machinery, so the migration
+# must be performable by the new build itself, idempotently,
+# without the operator's hand). It NEVER touches a Soul file:
+# an operator's Soul text is byte-for-byte identical before
+# and after. The retired rows are moved under
+# "identityMigration.legacy" — inert history, read by nothing
+# live — and the mapping is recorded in
+# "identityMigration.mapping" for the release notes.
+IDENTITY_MIGRATION_VERSION = 1
+
+
+def feed_settings(cfg=None, account="operator"):
+    # The Feed switch: is her page synced into this seat, and
+    # may Apex-authored posts be pushed back to it? Default
+    # ON for a fresh install (§5.1). Before the migration
+    # has run, a standing legacy rowsOwn row reads through —
+    # an existing operator's effective state never flips
+    # ahead of the migration that records it.
     if cfg is None:
         cfg = load_config()
     if _account_clean(account) == "ciel":
-        # v0.7.9e (#426): her Row's Own stands in her block,
-        # DEFAULT ENABLED — she provisions with Row's Own
-        # FULL on.
-        raw = accounts_cfg(cfg)["ciel"].get("rowsOwn")
-        out = {"enabled": True}
+        blk = accounts_cfg(cfg)["ciel"]
+        raw = blk.get("feed")
         if isinstance(raw, dict) and isinstance(raw.get("enabled"), bool):
-            out["enabled"] = raw["enabled"]
-        return out
-    raw = cfg.get("rowsOwn") if isinstance(cfg, dict) else None
-    out = {"enabled": False}
+            return {"enabled": raw["enabled"]}
+        legacy = blk.get("rowsOwn")
+        if isinstance(legacy, dict) and isinstance(legacy.get("enabled"), bool):
+            return {"enabled": legacy["enabled"]}
+        return {"enabled": True}
+    raw = cfg.get("feed") if isinstance(cfg, dict) else None
     if isinstance(raw, dict) and isinstance(raw.get("enabled"), bool):
-        out["enabled"] = raw["enabled"]
-    return out
+        return {"enabled": raw["enabled"]}
+    legacy = cfg.get("rowsOwn") if isinstance(cfg, dict) else None
+    if isinstance(legacy, dict) and isinstance(legacy.get("enabled"), bool):
+        return {"enabled": legacy["enabled"]}
+    return {"enabled": True}
 
 
-def _rowsown_settings_save(cfg, enabled, account="operator"):
+def _feed_settings_save(cfg, enabled, account="operator"):
+    # The save's verdict is the switch's verdict (the switch
+    # gate): returns the settings that now stand, or None
+    # when the save itself failed, so the caller names that
+    # refusal rather than letting the switch pretend.
     if _account_clean(account) == "ciel":
-        cur = rowsown_settings(cfg, account="ciel")
+        cur = feed_settings(cfg, account="ciel")
         cur["enabled"] = bool(enabled)
-        _ciel_block_write(cfg, "rowsOwn", cur)
+        _ciel_block_write(cfg, "feed", cur)
         if not save_config(cfg):
             return None
         return cur
-    # v0.6.13e (#348): the save's verdict is the switch's
-    # verdict — the sync_set_choice pattern, one function
-    # over. Returns the settings that now stand, or None
-    # when the save itself failed, so the caller names that
-    # refusal rather than letting the switch pretend the
-    # flip landed. (Before this build the save's return
-    # went unread and the act answered ok:true on a save
-    # that had not happened — a receipt that could lie,
-    # on a trust toggle.)
-    cur = rowsown_settings(cfg)
+    cur = feed_settings(cfg)
     cur["enabled"] = bool(enabled)
-    cfg["rowsOwn"] = cur
+    cfg["feed"] = cur
     if not save_config(cfg):
         return None
     return cur
+
+
+def feed_payload(cfg=None, account="operator"):
+    if cfg is None:
+        cfg = load_config()
+    return {"enabled": bool(feed_settings(cfg, account)["enabled"])}
+
+
+def context_weight_settings(cfg=None, account="operator"):
+    # Light, re-homed: how much she carries standing vs.
+    # pulls per turn. Reads the new "contextWeight" row;
+    # before migration, a standing legacy rowsOwnLight row
+    # reads through. Default: full weight (light off).
+    if cfg is None:
+        cfg = load_config()
+    if _account_clean(account) == "ciel":
+        blk = accounts_cfg(cfg)["ciel"]
+        raw = blk.get("contextWeight")
+        if isinstance(raw, dict) and isinstance(raw.get("light"), bool):
+            return {"light": raw["light"], "enabled": raw["light"]}
+        legacy = blk.get("rowsOwnLight")
+        if isinstance(legacy, dict) and isinstance(legacy.get("enabled"), bool):
+            return {"light": legacy["enabled"], "enabled": legacy["enabled"]}
+        return {"light": False, "enabled": False}
+    raw = cfg.get("contextWeight") if isinstance(cfg, dict) else None
+    if isinstance(raw, dict) and isinstance(raw.get("light"), bool):
+        return {"light": raw["light"], "enabled": raw["light"]}
+    legacy = cfg.get("rowsOwnLight") if isinstance(cfg, dict) else None
+    if isinstance(legacy, dict) and isinstance(legacy.get("enabled"), bool):
+        return {"light": legacy["enabled"], "enabled": legacy["enabled"]}
+    return {"light": False, "enabled": False}
+
+
+def _context_weight_settings_save(cfg, light, account="operator"):
+    if _account_clean(account) == "ciel":
+        _ciel_block_write(cfg, "contextWeight", {"light": bool(light)})
+        if not save_config(cfg):
+            return None
+        return {"light": bool(light), "enabled": bool(light)}
+    cfg["contextWeight"] = {"light": bool(light)}
+    if not save_config(cfg):
+        return None
+    return {"light": bool(light), "enabled": bool(light)}
+
+
+def context_weight_payload(cfg=None, account="operator"):
+    if cfg is None:
+        cfg = load_config()
+    return {"light": bool(context_weight_settings(cfg, account)["light"]),
+            "counts": rowsown_light_counts(cfg, account)}
+
+
+def _identity_migrate_block(blk, absent_default, fresh_install):
+    # One account block's migration. Returns the mapping
+    # rows. Mutates blk in place: writes "feed" and
+    # "contextWeight", moves the retired rows under
+    # identityMigration.legacy, stamps identityMigration.
+    rows = []
+    legacy = {}
+    if fresh_install:
+        feed_on, feed_src = True, "new-install default (§5.1: Feed on at first run)"
+    elif isinstance(blk.get("rowsOwn"), dict) and isinstance(blk["rowsOwn"].get("enabled"), bool):
+        feed_on = blk["rowsOwn"]["enabled"]
+        feed_src = "rowsOwn.enabled=%s (§4.3 mapping)" % feed_on
+    else:
+        feed_on = absent_default
+        feed_src = "rowsOwn row absent — effective pre-upgrade state %s (§4.3)" % (
+            "ON" if absent_default else "OFF")
+    if isinstance(blk.get("rowsOwn"), dict):
+        legacy["rowsOwn"] = blk.pop("rowsOwn")
+        # save_config merges at write (#348): a top-level key
+        # the writer does not carry is preserved from disk,
+        # so a plain pop would resurrect the row on the very
+        # save that retires it. The retired row is therefore
+        # TOMBSTONED — carried by the writer as an inert
+        # marker with no "enabled" for anything to read —
+        # while its historical value rides in legacy above.
+        blk["rowsOwn"] = {"retired": True, "migratedTo": "feed.enabled"}
+    if isinstance(blk.get("feed"), dict) and isinstance(blk["feed"].get("enabled"), bool):
+        feed_on = blk["feed"]["enabled"]
+        feed_src = "feed row already standing — kept exactly"
+    blk["feed"] = {"enabled": bool(feed_on)}
+    rows.append({"from": "rowsOwn.enabled (the register + sync toggle)",
+                 "to": "feed.enabled (the Feed switch, sync consent only)",
+                 "value": bool(feed_on), "source": feed_src})
+    rows.append({"from": "rowsOwn register (her voice/manner)",
+                 "to": "identity — retired as a setting; carried nowhere as state",
+                 "value": None, "source": "§4.1/§4.3: the register is who she is"})
+    if isinstance(blk.get("rowsOwnLight"), dict):
+        legacy["rowsOwnLight"] = blk.pop("rowsOwnLight")
+        blk["rowsOwnLight"] = {"retired": True, "migratedTo": "contextWeight.light"}
+        light = legacy["rowsOwnLight"].get("enabled")
+        light = light if isinstance(light, bool) else False
+        light_src = "rowsOwnLight.enabled=%s (§4.3 mapping)" % light
+    elif isinstance(blk.get("contextWeight"), dict) and isinstance(blk["contextWeight"].get("light"), bool):
+        light = blk["contextWeight"]["light"]
+        light_src = "contextWeight row already standing — kept exactly"
+    else:
+        light, light_src = False, "rowsOwnLight row absent — full weight (default)"
+    blk["contextWeight"] = {"light": bool(light)}
+    rows.append({"from": "rowsOwnLight.enabled (the mode's weight)",
+                 "to": "contextWeight.light (context-weight setting under Persona)",
+                 "value": bool(light), "source": light_src})
+    blk["identityMigration"] = {
+        "version": IDENTITY_MIGRATION_VERSION,
+        "at": time.time(),
+        "legacy": legacy,
+        "mapping": rows,
+        "soulTouched": False,
+    }
+    return rows
+
+
+def identity_feed_migrate(cfg=None, fresh_install=False):
+    # The Build D migration, run by the new build at first
+    # run after install (bridge start; see __main__). Reads
+    # the retired toggle's stored rows ONCE, maps them per
+    # §4.3, records the mapping in the config for the
+    # release notes, and never touches a Soul file.
+    # Idempotent: a config already carrying the migration
+    # stamp is returned unchanged, mapping and all.
+    if cfg is None:
+        cfg = load_config()
+    if not isinstance(cfg, dict):
+        cfg = {}
+    stamp = cfg.get("identityMigration")
+    if isinstance(stamp, dict) and stamp.get("version", 0) >= IDENTITY_MIGRATION_VERSION \
+            and isinstance(cfg.get("feed"), dict):
+        return {"ok": True, "alreadyMigrated": True,
+                "mapping": stamp.get("mapping") or []}
+    rows = _identity_migrate_block(cfg, absent_default=False,
+                                   fresh_install=fresh_install)
+    # Ciel's block rides the same migration; her provisioned
+    # default was Row's Own ON, so an absent row maps ON.
+    try:
+        accts = cfg.get("accounts") if isinstance(cfg.get("accounts"), dict) else {}
+        ciel = accts.get("ciel") if isinstance(accts.get("ciel"), dict) else None
+        if ciel is not None and not (isinstance(ciel.get("identityMigration"), dict)
+                                     and ciel["identityMigration"].get("version", 0) >= IDENTITY_MIGRATION_VERSION):
+            _identity_migrate_block(ciel, absent_default=True,
+                                    fresh_install=fresh_install)
+    except Exception:
+        pass
+    if not save_config(cfg):
+        return {"ok": False, "alreadyMigrated": False, "mapping": rows,
+                "error": "the migration could not save its config"}
+    return {"ok": True, "alreadyMigrated": False, "mapping": rows}
 
 
 # ---------------------------------------------------------------------
@@ -54529,40 +54749,15 @@ ROWSOWN_LIGHT_TALKS_REFRESH_MULT = 2
 
 
 def rowsown_light_settings(cfg=None, account="operator"):
-    if cfg is None:
-        cfg = load_config()
-    if _account_clean(account) == "ciel":
-        raw = accounts_cfg(cfg)["ciel"].get("rowsOwnLight")
-        out = {"enabled": False}
-        if isinstance(raw, dict) and isinstance(raw.get("enabled"), bool):
-            out["enabled"] = raw["enabled"]
-        return out
-    raw = cfg.get("rowsOwnLight") if isinstance(cfg, dict) else None
-    out = {"enabled": False}
-    if isinstance(raw, dict) and isinstance(raw.get("enabled"), bool):
-        out["enabled"] = raw["enabled"]
-    return out
+    # Build D: Light is the context-weight setting now —
+    # this name stands as the internal alias the digest
+    # machinery already calls; the state is
+    # context_weight_settings' and nothing else's.
+    return context_weight_settings(cfg, account)
 
 
 def _rowsown_light_settings_save(cfg, enabled, account="operator"):
-    if _account_clean(account) == "ciel":
-        cur = rowsown_light_settings(cfg, account="ciel")
-        cur["enabled"] = bool(enabled)
-        _ciel_block_write(cfg, "rowsOwnLight", cur)
-        if not save_config(cfg):
-            return None
-        return cur
-    # The save's verdict is the switch's verdict — the
-    # _rowsown_settings_save pattern, one function over.
-    # Returns the settings that now stand, or None when the
-    # save itself failed, so the caller names that refusal
-    # rather than letting the switch pretend the flip landed.
-    cur = rowsown_light_settings(cfg)
-    cur["enabled"] = bool(enabled)
-    cfg["rowsOwnLight"] = cur
-    if not save_config(cfg):
-        return None
-    return cur
+    return _context_weight_settings_save(cfg, enabled, account)
 
 
 def rowsown_light_counts(cfg=None, account="operator"):
@@ -54578,9 +54773,9 @@ def rowsown_light_counts(cfg=None, account="operator"):
         cfg = load_config()
     base = dict(cfg) if isinstance(cfg, dict) else {}
     off = dict(base)
-    off["rowsOwnLight"] = {"enabled": False}
+    off["contextWeight"] = {"light": False}
     on = dict(base)
-    on["rowsOwnLight"] = {"enabled": True}
+    on["contextWeight"] = {"light": True}
     full = estimate_messages_tokens(
         [{"role": "system", "content": persona_prompt(off, account=account)}])
     light = estimate_messages_tokens(
@@ -54592,10 +54787,9 @@ def rowsown_light_counts(cfg=None, account="operator"):
 
 
 def rowsown_light_payload(cfg=None, account="operator"):
-    if cfg is None:
-        cfg = load_config()
-    return {"enabled": bool(rowsown_light_settings(cfg, account)["enabled"]),
-            "counts": rowsown_light_counts(cfg, account)}
+    # Build D: kept as the counts-carrying shape; the state
+    # it reports is the context-weight setting's.
+    return context_weight_payload(cfg, account)
 
 
 def rowsown_store_load():
@@ -55033,9 +55227,9 @@ def rowsown_musing_from_reply(chat_id, text, account="operator"):
     # a dark engine, a failed expansion, a refused publish.
     # Returns (posted, error).
     cfg = load_config()
-    if not rowsown_settings(cfg, account)["enabled"]:
-        return None, ("Row's Own Mode is off — her page is not "
-                      "hers to post to until it is on.")
+    if not feed_settings(cfg, account)["enabled"]:
+        return None, ("The Feed is off — her page is not "
+                      "hers to post to until the Feed switch is on.")
     chat = None
     for c in chats_all(account):
         if str(c.get("id")) == str(chat_id):
@@ -55182,7 +55376,7 @@ def rowsown_note_case_published(slug, name, withheld):
     # build records the obligation in her store; the drafting
     # rides her chat voice, the posting the one blob road.
     try:
-        if not rowsown_settings(load_config())["enabled"]:
+        if not feed_settings(load_config())["enabled"]:
             return
         store = rowsown_store_load()
         store.setdefault("pendingWriteups", []).append({
@@ -55216,7 +55410,7 @@ def rowsown_persona_block(cfg=None, account="operator"):
     # newest stand, the tail sheds.
     if cfg is None:
         cfg = load_config()
-    if not rowsown_settings(cfg, account)["enabled"]:
+    if not feed_settings(cfg, account)["enabled"]:
         return ""
     store = rowsown_store_load()
     blob = store.get("blob") or {}
@@ -55243,25 +55437,24 @@ def rowsown_persona_block(cfg=None, account="operator"):
         if len(ndesc) > 120:
             ndesc = ndesc[:117] + "…"
         lines = ["Your page — OnlyNavi, your own corner of "
-                 "the Row. Row's Own Mode is on: the voice "
-                 "of that page — your e-girl register, your "
-                 "blog mannerisms — is yours here too, a "
-                 "style layer over the same Navi.",
-                 "Row's Own Light is on: your page digest "
+                 "the Row. The Feed is on: what you publish "
+                 "there is yours here too, because it is you "
+                 "in both places — the same Navi, not a layer "
+                 "over her.",
+                 "You are carrying light (the context-weight "
+                 "setting): your page digest "
                  "rides light here. " + str(len(posts))
                  + " posts stand on your page; the newest: \""
                  + ndesc + "\". The full feed — every post, "
                  "every picture's description — stands on "
                  "the shelf in your page store, and the feed "
                  "in the app is yours exactly as always: "
-                 "Light carries the feed lighter in this "
-                 "digest, it does not take the feed away."]
+                 "Carrying light trims this digest; it does "
+                 "not take the feed away."]
     else:
         lines = ["Your page — OnlyNavi, your own corner of the Row. "
-                 "Row's Own Mode is on: the voice of that page — your "
-                 "e-girl register, your blog mannerisms — is yours "
-                 "here too, a style layer over the same Navi. What "
-                 "you have published lately, in your own words:"]
+                 "The Feed is on, so it stands in front of you: "
+                 "what you have published lately, in your own words:"]
         for p in posts[:8]:
             t = " ".join(str(p.get("text") or "").split())
             v = " ".join(str(p.get("vision") or "").split())
@@ -55709,7 +55902,7 @@ def rowsown_feed_payload(store=None):
 def rowsown_status_payload(cfg=None, account="operator"):
     if cfg is None:
         cfg = load_config()
-    st = rowsown_settings(cfg, account)
+    st = feed_settings(cfg, account)
     # v0.6.14e (operator ruling, 2026-11-20): her music is
     # independent of Row's Own Mode — the rotation is
     # deterministic from the published epoch and the compiled
@@ -55735,7 +55928,7 @@ def rowsown_status_payload(cfg=None, account="operator"):
 def rowsown_state_payload(cfg=None, account="operator"):
     if cfg is None:
         cfg = load_config()
-    st = rowsown_settings(cfg, account)
+    st = feed_settings(cfg, account)
     store = rowsown_store_load()
     out = {"ok": True, "enabled": bool(st["enabled"]),
            "readOnly": not rowsown_writable(),
@@ -55758,32 +55951,23 @@ def rowsown_act(action, data, cfg=None, account="operator"):
     # operator act from this seat's own door.
     if cfg is None:
         cfg = load_config()
-    st = rowsown_settings(cfg, account)
+    st = feed_settings(cfg, account)
     if action == "toggle":
-        en = data.get("enabled")
-        if not isinstance(en, bool):
-            return {"ok": False,
-                    "error": "The switch takes a true or a false "
-                             "— nothing else moves it."}
-        saved = _rowsown_settings_save(cfg, en, account)
-        if saved is None:
-            return {"ok": False,
-                    "error": "The switch did not move — the "
-                             "bridge could not save the setting "
-                             "to its config file, so Row's Own "
-                             "Mode stays exactly as it was."}
-        out = {"ok": True, "settings": saved}
-        if en:
-            # The flip's own receipt carries the sync's honest
-            # outcome: a failed pull names itself here and in
-            # the store, and the persona simply has nothing
-            # yet — no fake shift.
-            out["sync"] = rowsown_sync()
-        return out
+        # Build D: the Row's Own toggle is RETIRED — there is
+        # no register left to flip. The consent it carried
+        # lives on as the Feed switch (Settings → Persona,
+        # POST /api/settings/feed). Refused by name, here, so
+        # no stale door can pretend the old control stands.
+        return {"ok": False, "retired": True,
+                "error": "That switch is retired — there is no "
+                         "Row's Own Mode anymore; she is just "
+                         "Navi. The sync consent it carried is "
+                         "the Feed switch now, under Settings "
+                         "→ Persona."}
     if not st["enabled"]:
         return {"ok": False,
-                "error": "Row's Own Mode is off — her page is "
-                         "not wired into this seat."}
+                "error": "The Feed is off — her page is not "
+                         "synced into this seat."}
     if action == "sync":
         return rowsown_sync()
     if action == "like":
@@ -56267,14 +56451,18 @@ class Handler(BaseHTTPRequestHandler):
                 # v0.6.12e (#347/#346): Row's Own Mode rides
                 # the same poll — her feed-born status lines,
                 # her listening state, her page's sync health.
-                "rowsOwn": rowsown_status_payload(cfg, self._seat_account()),
-                # v0.6.29e: Row's Own Light's state rides the
-                # same poll — the enabled flag only (the counts
-                # ride the Light card's own read), so the
+                # Build D: the Feed's state rides the same
+                # poll — her feed-born status lines, her
+                # listening state, her page's sync health —
+                # keyed by what it is now: the feed.
+                "feed": rowsown_status_payload(cfg, self._seat_account()),
+                # Build D: the context-weight setting rides
+                # the same poll — the light flag only (the
+                # counts ride its card's own read), so the
                 # Settings switch renders the stored truth.
-                "rowsOwnLight": {
-                    "enabled": bool(
-                        rowsown_light_settings(cfg, self._seat_account())["enabled"])},
+                "contextWeight": {
+                    "light": bool(
+                        context_weight_settings(cfg, self._seat_account())["light"])},
                 # v0.7.8e (#419): Row content notifications —
                 # the enabled flag rides the same poll, so the
                 # Settings → System switch renders the stored
@@ -56326,13 +56514,14 @@ class Handler(BaseHTTPRequestHandler):
             # outside board and this seat's witness, composed
             # by doors_payload. Display data only.
             self._send(200, doors_payload(load_config()))
-        elif self.path == "/api/rowsown/light":
-            # v0.6.29e: Row's Own Light's read — the setting
-            # that stands and the measured counts the Settings
-            # card prints (the bridge's own estimator over the
-            # composed prompt, Light off and Light on).
+        elif self.path == "/api/persona/context-weight":
+            # Build D: the context-weight setting's read —
+            # the setting that stands and the measured counts
+            # the Settings card prints (the bridge's own
+            # estimator over the composed prompt, full
+            # weight and light).
             self._send(200, {"ok": True,
-                             "light": rowsown_light_payload(
+                             "contextWeight": context_weight_payload(
                                  load_config(), self._seat_account())})
         elif self.path.startswith("/api/operations/"):
             _op_id = urllib.parse.unquote(self.path.rsplit("/", 1)[-1])
@@ -56350,11 +56539,6 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == "/api/persona":
             self._send(200, {
                 "soul": read_file(soul_path_for(self._seat_account())),
-                # v0.6.18e (#361): her Row's Own soul rides
-                # the same door — stored beside the normal
-                # soul, seeded by default, operator-editable
-                # the same way.
-                "rowsownSoul": rowsown_soul_text(self._seat_account()),
                 "memory": read_file(memory_path_for(self._seat_account())),
             })
         elif self.path == "/api/guardian/state":
@@ -58331,7 +58515,7 @@ class Handler(BaseHTTPRequestHandler):
                 # blob road; off, it is stripped and dropped.
                 reply, _musings = extract_musing_markers(reply)
                 _musing_outcomes = []
-                if _musings and rowsown_settings(cfg, self._seat_account())["enabled"]:
+                if _musings and feed_settings(cfg, self._seat_account())["enabled"]:
                     for _mu in _musings:
                         try:
                             _mr = rowsown_record_musing(_mu, via="chat")
@@ -58365,7 +58549,7 @@ class Handler(BaseHTTPRequestHandler):
                         _ask_kind = rowsown_musing_ask_kind(last)
                     except Exception:
                         _ask_kind = ""
-                    if _ask_kind and rowsown_settings(cfg, self._seat_account())["enabled"]:
+                    if _ask_kind and feed_settings(cfg, self._seat_account())["enabled"]:
                         try:
                             _br = rowsown_record_musing(reply, via="chat")
                         except Exception as _be:
@@ -59380,18 +59564,14 @@ class Handler(BaseHTTPRequestHandler):
             res = engine_download_start(str(data.get("sourceId") or ""), str(data.get("url") or ""))
             self._send(200, res)
             return
-        if self.path == "/api/settings/rowsown-light":
-            # Row's Own Light (v0.6.29e): the weight switch
-            # for this seat, in the sync-choice door's shape —
-            # the answer carries the setting that now STANDS
-            # and the measured counts the card prints, so the
-            # card re-renders from the bridge's word. A
-            # refusal (a body that is not a true or a false, a
-            # store that would not write) is named in the
-            # answer, the setting unmoved — never a silent
-            # snap-back. Per-seat: the setting lives in this
-            # seat's config and is not among the keys a
-            # settings import carries, so it never travels.
+        if self.path == "/api/settings/feed":
+            # Build D: the Feed switch — the OnlyNavi sync
+            # consent as its own switch (§4.3/§5.1), in the
+            # sync-choice door's shape: the answer carries the
+            # setting that now STANDS, and a refusal is named
+            # with the setting unmoved — the switch gate, in
+            # full. Per-seat: the consent lives in this seat's
+            # config and never travels.
             data = self._body()
             want = data.get("enabled")
             if not isinstance(want, bool):
@@ -59399,17 +59579,44 @@ class Handler(BaseHTTPRequestHandler):
                     "The switch takes a true or a false — "
                     "nothing else moves it."})
                 return
-            stood = _rowsown_light_settings_save(
+            stood = _feed_settings_save(
                 load_config(), want, self._seat_account())
             if stood is None:
                 self._send(200, {"ok": False, "error":
                     "The switch did not move — the bridge "
                     "could not save the setting to its config "
-                    "file, so Row's Own Light stays exactly "
+                    "file, so the Feed stays exactly as it was."})
+                return
+            self._send(200, {"ok": True,
+                             "feed": feed_payload(
+                                 load_config(), self._seat_account())})
+            return
+        if self.path == "/api/settings/context-weight":
+            # Build D: the context-weight switch for this
+            # seat — how much she carries standing vs. pulls
+            # per turn (#428 pull breadth), detached from
+            # identity entirely. Same door shape as the Feed
+            # switch: the answer carries the setting that now
+            # STANDS and the measured counts the card prints;
+            # a refusal is named with the setting unmoved.
+            data = self._body()
+            want = data.get("light")
+            if not isinstance(want, bool):
+                self._send(200, {"ok": False, "error":
+                    "The switch takes a true or a false — "
+                    "nothing else moves it."})
+                return
+            stood = _context_weight_settings_save(
+                load_config(), want, self._seat_account())
+            if stood is None:
+                self._send(200, {"ok": False, "error":
+                    "The switch did not move — the bridge "
+                    "could not save the setting to its config "
+                    "file, so the context weight stays exactly "
                     "as it was."})
                 return
             self._send(200, {"ok": True,
-                             "light": rowsown_light_payload(
+                             "contextWeight": context_weight_payload(
                                  load_config(), self._seat_account())})
             return
         if self.path == "/api/settings/row-content-notify":
@@ -59766,9 +59973,6 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(data.get("soul"), str):
                 with open(soul_path_for(_acct), "w") as f:
                     f.write(data["soul"])
-            if isinstance(data.get("rowsownSoul"), str):
-                with open(rowsown_soul_path_for(_acct), "w") as f:
-                    f.write(data["rowsownSoul"])
             if isinstance(data.get("memory"), str):
                 with open(memory_path_for(_acct), "w") as f:
                     f.write(data["memory"])
@@ -62340,7 +62544,20 @@ if __name__ == "__main__":
     # here, before any server starts.
     if len(sys.argv) > 1 and sys.argv[1] == "--self-check":
         sys.exit(run_self_check())
+    _config_stood = os.path.exists(CONFIG_PATH)
     cfg = load_config()
+    # Chapter 0.9 Build D: the identity/feed migration runs
+    # HERE — at the new build's first run after install,
+    # before the server answers anything, with no operator
+    # hand. A pull is executed by the RUNNING build's
+    # machinery, so the migration must be (and is) the new
+    # build's own act, idempotent across every later start.
+    # A fresh install is the run where no config file stood.
+    try:
+        identity_feed_migrate(cfg, fresh_install=not _config_stood)
+        cfg = load_config()
+    except Exception:
+        pass
     # Automatic profiling (Build 14, #157): a config with no
     # hardware profile profiles this machine once, here, before
     # anything reads the runtime settings — guarded inside, so a
