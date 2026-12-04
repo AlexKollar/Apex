@@ -3540,6 +3540,11 @@ MESH_STATE = {
     "borrowed_resp": None,
     "borrowed_peer": "",
     "borrowed_started": 0.0,
+    # Chapter 0.9 Build B: borrowed generations ADMITTED and not
+    # yet settled — the concurrency cap's count (the adopted
+    # default cap is 1; borrowed_conn above remains the
+    # preemption handle for the most recent one).
+    "borrowed_active": 0,
     "lend_stop_stamp": 0.0,
     # Federation (Build 8): the fedinet an in-flight federation
     # borrow belongs to ("" for a pairwise borrow — those are
@@ -4207,6 +4212,14 @@ def mesh_settings(cfg):
             "perPeerPerHour": _mesh_int(lend.get("perPeerPerHour"), 10),
             "idleOnly": lend.get("idleOnly") is not False,
             "idleAfterSeconds": _mesh_int(lend.get("idleAfterSeconds"), 60),
+            # Chapter 0.9 Build B: the concurrency cap — adopted
+            # default 1 active borrowed session (queue-or-refuse
+            # named: this build refuses, by name) — and the
+            # thermal pause, the lender's named refusal when its
+            # hardware is throttled (set by the operator, or by
+            # the thermal signal file mesh_thermal_pause reads).
+            "maxConcurrentBorrows": max(1, min(8, _mesh_int(lend.get("maxConcurrentBorrows"), 1))),
+            "thermalPaused": lend.get("thermalPaused") is True,
         },
         "port": _mesh_int(m.get("port"), 8765),
         "listenPorts": _mesh_listen_ports(m.get("listenPorts"),
@@ -6250,9 +6263,16 @@ def mesh_handle_status(handler, body):
         return 401, {"ok": False, "reason": "unauthorized"}
     cfg = load_config()
     ms = mesh_settings(cfg)
+    _th_paused, _th_reason = mesh_thermal_pause(cfg)
     return 200, {
         "ok": True,
-        "lending": bool(ms["enabled"] and ms["lend"]["enabled"]),
+        "lending": bool(ms["enabled"] and ms["lend"]["enabled"]
+                        and not _th_paused),
+        # Build B: the thermal pause is REPORTED, not just felt —
+        # a borrower reads the named state here instead of
+        # discovering a silent lender at the borrow door.
+        "thermalPaused": _th_paused,
+        "thermalReason": _th_reason if _th_paused else "",
         "busy": mesh_busy(),
         "idle": mesh_idle_seconds() >= ms["lend"]["idleAfterSeconds"],
         "model": "navi",
@@ -6300,6 +6320,12 @@ def mesh_handle_borrow(handler, body):
     ms = mesh_settings(cfg)
     if not ms["enabled"] or not ms["lend"]["enabled"]:
         return 200, {"ok": False, "reason": "lending-off"}
+    _th_paused, _th_reason = mesh_thermal_pause(cfg)
+    if _th_paused:
+        # Build B: thermal pause — a throttled lender refuses
+        # BY NAME rather than degrading into silence.
+        return 200, {"ok": False, "reason": "thermal-pause",
+                     "detail": _th_reason}
     peer = mesh_authenticate(handler, body, request_id)
     if peer is None:
         return 401, {"ok": False, "reason": "unauthorized"}
@@ -6420,6 +6446,20 @@ def mesh_handle_borrow(handler, body):
         # wins admission (Q6: a local arrival never kills a running
         # borrowed generation — it just takes the next slot).
         return 200, {"ok": False, "reason": "busy"}
+    # Build B: the concurrency cap, taken as a slot BEFORE the
+    # generation starts (the adopted default is 1 active borrowed
+    # session). Queue-or-refuse is named: this build REFUSES, in
+    # words — an ask is never silently queued behind a stranger.
+    with MESH_LOCK:
+        _active = int(MESH_STATE.get("borrowed_active") or 0)
+        if _active >= lend["maxConcurrentBorrows"]:
+            return 200, {"ok": False, "reason": "concurrency-cap",
+                         "detail": "This lender is already serving "
+                         + str(_active) + " borrowed session(s) and its "
+                         "concurrency cap is "
+                         + str(lend["maxConcurrentBorrows"])
+                         + " — the ask is refused, not queued."}
+        MESH_STATE["borrowed_active"] = _active + 1
     endpoint = cfg.get("live", {}).get("llamafile_endpoint", "http://localhost:8080/v1")
     model = cfg.get("live", {}).get("model_name") or "navi"
     with MESH_LOCK:
@@ -6451,6 +6491,7 @@ def mesh_handle_borrow(handler, body):
             reply, usage = _gen[0], _gen[1]
             gen_timings = _gen[2] if len(_gen) > 2 else None
     except Exception:
+        _mesh_borrow_slot_release()
         wall_ms = int((time.time() - started) * 1000)
         if MESH_STATE["lend_stop_stamp"] != stop_stamp:
             # Instant-off landed mid-generation (R4): the ledger
@@ -6475,6 +6516,7 @@ def mesh_handle_borrow(handler, body):
         # The ledger records the abort and the borrower's
         # connection drops, so its fusion fallback (R3) speaks
         # instead of a reply the operator already revoked.
+        _mesh_borrow_slot_release()
         wall_ms = int((time.time() - started) * 1000)
         mesh_ledger_append({"peer": peer["nodeId"], "direction": "lent", "wallMs": wall_ms, "outcome": "aborted"})
         return "drop", None
@@ -6483,6 +6525,7 @@ def mesh_handle_borrow(handler, body):
         # contribution was being answered — the reply is NOT
         # served, and the refusal names it, so the asker's
         # answer badges the gap instead of silently thinning.
+        _mesh_borrow_slot_release()
         wall_ms = int((time.time() - started) * 1000)
         mesh_ledger_append({"peer": peer["nodeId"], "direction": "lent",
                             "wallMs": wall_ms, "outcome": "fleet-left",
@@ -6534,6 +6577,18 @@ def mesh_handle_borrow(handler, body):
         except Exception:
             pass
     mesh_ledger_append(entry)
+    _mesh_borrow_slot_release()
+    if fed_id:
+        # Build B: a lent turn under the federation posture is a
+        # default-grant act on the lender's side too — it lands
+        # in the audit log, in a sentence, beside the borrower's
+        # own entry.
+        _fi, _ffed = _fed_find(federation_settings(cfg), fed_id)
+        federation_audit("auto-borrow", (_ffed or {}).get("name") or "",
+                         "Lent a turn to "
+                         + str(peer.get("name") or peer["nodeId"][:12])
+                         + " under this node's federation posture ("
+                         + _fed_why + ").", "desk")
     payload = {"ok": True, "reply": reply, "wallMs": wall_ms}
     if isinstance(usage, dict):
         payload["usage"] = usage
@@ -6915,6 +6970,15 @@ def _fed_sanitize(raw):
         "rosterSyncedAt": _mesh_int(raw.get("rosterSyncedAt"), 0),
         "trustByDefault": raw.get("trustByDefault") is True,
         "lendToNew": raw.get("lendToNew") is True,
+        # Chapter 0.9 Build B (the Founding Grant): autoAdmit is
+        # the GATEWAY's standing instruction — a knock that proves
+        # its key is admitted on the spot, no operator act. It is
+        # the gateway operator's own tick, never a member's.
+        # foundingGrant marks a fedinet that arrived via the
+        # baked-in founding card (first run, trust-by-default ON)
+        # as opposed to an operator-imported card.
+        "autoAdmit": raw.get("autoAdmit") is True,
+        "foundingGrant": raw.get("foundingGrant") is True,
         "untrusted": _mesh_id_list(raw.get("untrusted")),
         "lendOverrides": _mesh_id_list(raw.get("lendOverrides")),
         "memberSince": since,
@@ -7701,6 +7765,17 @@ def federation_apply(cfg):
                 peer["autoPaired"] = True
                 peers.append(peer)
                 changed = True
+                # Build B: an auto-pair is a default-grant act —
+                # it is written down, in a sentence, like every
+                # trust-class act (the grant acts by default; it
+                # does not act silently).
+                federation_audit(
+                    "auto-pair", fed["name"],
+                    "Auto-paired with " + str(peer.get("name") or nid[:12])
+                    + " under the gateway's signature over roster version "
+                    + str(_fed_roster_version(fed)) + " — trust attaches "
+                    "to the signature over the roster, never to a "
+                    "member's say-so.", "desk")
             elif rec.get("viaFedinet") == fed["id"]:
                 # Refresh the federation-owned facts of a record
                 # the federation made (a member's new card facts
@@ -7796,6 +7871,355 @@ def federation_lend_ok(cfg, peer):
     if _fed_cap_hit(fed, member_ids):
         return False, "cap"
     return True, "member-tick" if since > fed.get("trustBaselineVersion", 0) else "trust-on"
+
+
+# -- Chapter 0.9 Build B: the Founding Grant, borrower side --------
+# federation_lend_ok above is the LENDER's question. This is the
+# BORROWER's mirror: may this seat borrow from this peer under a
+# default grant, right now? It judges only records the federation
+# itself made (autoPaired, via a fedinet) — a hand-made pairing
+# is pairwise and answers "pairwise" untouched, which is exactly
+# why a pairwise pairing survives an expulsion or a revocation:
+# it was never the grant's to give, so it is not the grant's to
+# take. The why-words match the lender side's, so a refusal reads
+# the same from either end of the road. Judged fresh from the
+# loaded config on every ask, so a revocation, an untrust, an
+# expulsion or a roster going stale lands on the NEXT turn —
+# named, never a hang.
+
+def federation_borrow_ok(cfg, peer):
+    fed_id = str((peer or {}).get("viaFedinet") or "")
+    if not fed_id or not (peer or {}).get("autoPaired"):
+        return True, "pairwise"
+    fedinets = federation_settings(cfg)
+    _idx, fed = _fed_find(fedinets, fed_id)
+    if fed is None:
+        return False, "no-fedinet"
+    nid = str(peer.get("nodeId") or "")
+    if nid in fed["untrusted"]:
+        return False, "untrusted"
+    if not fed["trustByDefault"]:
+        return False, "trust-off"
+    if not _fed_roster_fresh(fed):
+        # Pairing-only degradation: the pairing holds, the
+        # borrow waits for a roster sync (the Federation page
+        # carries the sentence — _fed_roster_stale_sentence).
+        return False, "roster-stale"
+    if _fed_member(fed, nid) is None and nid != fed["gatewayNodeId"]:
+        return False, "not-on-roster"
+    return True, "founding-grant"
+
+
+# -- Thermal pause (Build B) ----------------------------------------
+# A thermally throttled lender pauses lending with a NAMED
+# refusal rather than degrading into silence. Two honest signal
+# sources, either sufficient: the operator's own tick in the lend
+# block (mesh_settings' thermalPaused), and a signal file an
+# external thermal watchdog may write (the house gpu watchdog is
+# the natural writer on a GPU seat): config/mesh/thermal-pause.json
+# carrying {"paused": true, "reason": "..."}. No signal, no pause —
+# the bridge never guesses at thermals it cannot measure.
+
+THERMAL_PAUSE_PATH = os.path.join(ROOT, "config", "mesh", "thermal-pause.json")
+
+
+def mesh_thermal_pause(cfg):
+    ms = mesh_settings(cfg)
+    if ms["lend"]["thermalPaused"]:
+        return True, ("Lending is paused on this seat by its operator "
+                      "(thermal pause) — borrowed turns are refused "
+                      "until the pause lifts.")
+    try:
+        if os.path.isfile(THERMAL_PAUSE_PATH):
+            data = json.loads(read_file(THERMAL_PAUSE_PATH) or "{}")
+            if isinstance(data, dict) and data.get("paused") is True:
+                reason = str(data.get("reason") or "")[:200]
+                return True, ("Lending is thermally paused on this seat"
+                              + (": " + reason if reason else "")
+                              + " — borrowed turns are refused until "
+                              "the pause lifts.")
+    except Exception:
+        pass
+    return False, ""
+
+
+def _mesh_borrow_slot_release():
+    with MESH_LOCK:
+        MESH_STATE["borrowed_active"] = max(
+            0, int(MESH_STATE.get("borrowed_active") or 0) - 1)
+
+
+# -- Gateway auto-admit (Build B) -----------------------------------
+# The founding gateway's standing instruction, generalized: a
+# gateway whose operator has ticked autoAdmit admits a knock that
+# proves its key ON THE SPOT — roster entry, signed revision,
+# audit sentence — and the knock's answer carries the roster, so
+# the joiner is a member in one round trip. Unticked gateways
+# keep the shipped ceremony exactly: the knock waits in the
+# pending list for the operator's admit act.
+
+def _fed_gateway_auto_admit(cfg, fed, peer):
+    cfg2 = load_config()
+    existing = next((p for p in mesh_settings(cfg2)["borrow"]["peers"]
+                     if p["nodeId"] == peer["nodeId"]), None)
+    if existing is None:
+        peer = dict(peer)
+        peer["viaFedinet"] = fed["id"]
+        peer["autoPaired"] = True
+        mesh_add_peer(cfg2, peer)
+    fedinets = federation_settings(load_config())
+    idx, cur = _fed_find(fedinets, fed["id"])
+    if cur is None:
+        return fed
+    cur = dict(cur)
+    cur["pendingJoins"] = [p for p in (cur.get("pendingJoins") or [])
+                           if str(p.get("nodeId") or "") != peer["nodeId"]]
+    members = _fed_roster_members(cur)
+    nxt = max([int(m.get("n") or 0) for m in members
+               if isinstance(m, dict)] + [0]) + 1
+    cur["roster"] = dict(cur.get("roster") or {})
+    cur["roster"]["members"] = members + [
+        _fed_member_entry(load_config(), peer, nxt, int(time.time()))]
+    fedinets[idx] = cur
+    fed2 = _fed_gateway_publish(load_config(), fedinets, cur)
+    _fed_observe_members(fed2)
+    fedinets3 = federation_settings(load_config())
+    _i3, cur3 = _fed_find(fedinets3, fed2["id"])
+    if cur3 is not None:
+        cur3["memberSince"] = fed2["memberSince"]
+        fedinets3[_i3] = cur3
+        _federation_save(load_config(), fedinets3)
+    federation_audit("auto-admit", fed2["name"],
+                     "Admitted " + str(peer.get("name") or peer["nodeId"][:12])
+                     + " as Node " + str(nxt) + " under the gateway's "
+                     "standing instruction (auto-admit) — the knock "
+                     "proved its key and waited on no operator.", "desk")
+    return fed2
+
+
+# -- The founding card, baked in (Build B) --------------------------
+# Apex ships with the Rockport Mesh gateway card preloaded: the
+# card material lives at docker/gateway-card.png in the install
+# tree (the federation prep's file contract — the same path the
+# container image's first boot copies into the volume as the
+# waiting invitation). At first run the bridge imports it AS THE
+# FOUNDING GRANT: admission + introduction, trust-by-default ON,
+# Mesh enabled — no import act, no knock ceremony on the seat's
+# side. The card is public data (a pairing card's facts + the
+# gateway's signature); only the gateway can mint a real one. A
+# tree carrying no card (or a card that does not verify) starts
+# unfederated and says so in the audit log — nothing is ever
+# fabricated in its place.
+
+FOUNDING_CARD_PATHS = (
+    os.path.join(ROOT, "docker", "gateway-card.png"),
+)
+
+
+def _founding_card_path():
+    env = str(os.environ.get("APEX_FOUNDING_CARD") or "").strip()
+    if env:
+        return env
+    for p in FOUNDING_CARD_PATHS:
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+def federation_founding_first_run():
+    # Bridge start, once per install (the federation slice's
+    # foundingGrantApplied stamp is the memory; a departure
+    # tombstone is honored forever — the deck cannot re-deal
+    # what the operator left). Returns the fedinet's name when
+    # the grant landed this start, "" otherwise.
+    cfg = load_config()
+    raw = dict(_federation_slice(cfg))
+    if raw.get("foundingGrantApplied"):
+        return ""
+    path = _founding_card_path()
+    if not path:
+        return ""
+    raw["foundingGrantApplied"] = True
+    cfg["federation"] = raw
+    save_config(cfg)
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except Exception:
+        return ""
+    payload, err = parse_gateway_card_png(data)
+    if payload is None:
+        federation_audit("founding-grant", "",
+                         "The baked-in founding gateway card was "
+                         "refused: " + err, "desk")
+        return ""
+    fed_id = str(payload.get("fedinetId") or "")
+    if fed_id and _fed_departed(fed_id):
+        federation_audit("founding-grant", str(payload.get("name") or ""),
+                         "The baked-in founding card names a fedinet "
+                         "this node has departed — the departure "
+                         "stands; the card was not imported.", "desk")
+        return ""
+    cfg = load_config()
+    _idx, existing = _fed_find(federation_settings(cfg), fed_id) if fed_id else (-1, None)
+    if existing is not None:
+        # The fedinet already stands — the container preload's
+        # invitation import may have beaten this pass to it.
+        # The founding mark still lands, so the first-run join
+        # treats it as the grant's fedinet.
+        if not existing.get("foundingGrant"):
+            fedinets = federation_settings(cfg)
+            idx2, cur2 = _fed_find(fedinets, existing["id"])
+            if cur2 is not None:
+                cur2 = dict(cur2)
+                cur2["foundingGrant"] = True
+                fedinets[idx2] = cur2
+                _federation_save(load_config(), fedinets)
+        return ""
+    fed, err = _fed_import_gateway_payload(cfg, payload, trust_default=True)
+    if fed is None:
+        federation_audit("founding-grant", "",
+                         "The baked-in founding gateway card was "
+                         "refused: " + err, "desk")
+        return ""
+    # Mark the record as the Founding Grant's, and bring the
+    # Mesh up with it: Mesh-by-default is a FIRST-RUN state —
+    # an install whose config already carries an explicit Mesh
+    # choice keeps that choice exactly.
+    cfg = load_config()
+    fedinets = federation_settings(cfg)
+    idx, cur = _fed_find(fedinets, fed["id"])
+    if cur is not None:
+        cur = dict(cur)
+        cur["foundingGrant"] = True
+        fedinets[idx] = cur
+        _federation_save(cfg, fedinets)
+    cfg = load_config()
+    block = cfg.get("mesh") if isinstance(cfg.get("mesh"), dict) else {}
+    if "enabled" not in block:
+        block = dict(block)
+        block["enabled"] = True
+        cfg["mesh"] = block
+        save_config(cfg)
+    federation_audit("founding-grant", fed["name"],
+                     "The Founding Grant landed at first run: the "
+                     "baked-in gateway card was imported with "
+                     "trust-by-default ON and the Mesh enabled — "
+                     "no import act, no knock. One flip on the "
+                     "Federation page revokes it.", "desk")
+    return fed["name"]
+
+
+def _fed_knock_send(cfg, fed):
+    # The knock itself, shared by the Federation page's act and
+    # the first-run join: a signed join ask to the gateway's
+    # record. Returns (answer-dict-or-None, error-sentence).
+    ms = mesh_settings(cfg)
+    gw = next((p for p in ms["borrow"]["peers"]
+               if p["nodeId"] == fed["gatewayNodeId"]), None)
+    if gw is None:
+        return None, ("The gateway is not paired on this node — import "
+                      "its gateway card first.")
+    payload = {"action": "join", "fedinetId": fed["id"],
+               "card": mesh_card(cfg), "requestId": secrets.token_hex(8)}
+    body = json.dumps(payload).encode()
+    try:
+        _code, raw = _mesh_request(gw, "POST", "/mesh/roster", body,
+                                   payload["requestId"], 15)
+        ans = json.loads(raw.decode("utf-8", "replace"))
+    except Exception as e:
+        stage = _mesh_failure_stage(e)
+        if stage:
+            return None, ("The gateway did not answer the knock — "
+                          + stage + ". The road is dark, or the "
+                          "gateway is off.")
+        return None, ("The gateway did not answer the knock — the road "
+                      "is dark, or the gateway is off.")
+    if not isinstance(ans, dict) or not ans.get("ok"):
+        return None, ("The gateway refused the knock (" +
+                      str((ans or {}).get("reason") or "refused") + ").")
+    return ans, ""
+
+
+def federation_founding_join():
+    # First run, no knock — the seat's side of the grant: for
+    # each founding-grant fedinet this node is not yet rostered
+    # into, knock once (the founding gateway's standing
+    # instruction admits on the spot and the answer carries the
+    # roster), sync the roster, let the materializer auto-pair,
+    # and — on a seat with no engine and no stored engine choice
+    # — stand the engine source on Mesh, so Navi answers via the
+    # Mesh from the first turn. Every step is audited; a dark
+    # gateway is a named sentence, retried at the next start,
+    # never a hang. Returns the list of fedinet names joined.
+    joined = []
+    cfg = load_config()
+    # The seat mints its node identity at first boot — the
+    # knock's card and signature stand on it.
+    _ok_id, _err_id = mesh_ensure_identity(cfg)
+    if not _ok_id:
+        federation_audit("auto-join", "",
+                         "The first-run join could not mint this "
+                         "seat's Mesh identity: " + _err_id, "desk")
+        return joined
+    cfg = load_config()
+    own_id = mesh_node_id() or mesh_settings(cfg)["nodeId"]
+    for fed in federation_settings(cfg):
+        if not fed.get("foundingGrant") or fed["role"] == "gateway":
+            continue
+        if _fed_member(fed, own_id) is not None and fed.get("roster"):
+            continue
+        ans, err = _fed_knock_send(load_config(), fed)
+        if ans is None:
+            federation_audit("auto-join", fed["name"],
+                             "The first-run join did not land: " + err,
+                             "desk")
+            continue
+        if ans.get("roster"):
+            fedinets = federation_settings(load_config())
+            _i, cur = _fed_find(fedinets, fed["id"])
+            if cur is not None:
+                _f, aerr = _fed_accept_roster(load_config(), fedinets, cur,
+                                              ans["roster"])
+                if not aerr:
+                    _fed_observe_members(_f)
+                    fedinets2 = federation_settings(load_config())
+                    _i2, cur2 = _fed_find(fedinets2, fed["id"])
+                    if cur2 is not None:
+                        cur2["memberSince"] = _f["memberSince"]
+                        fedinets2[_i2] = cur2
+                        _federation_save(load_config(), fedinets2)
+        else:
+            _fed_roster_sync(load_config(), fed)
+        federation_apply(load_config())
+        cfg2 = load_config()
+        _i, cur = _fed_find(federation_settings(cfg2), fed["id"])
+        if cur is not None and _fed_member(cur, own_id) is not None:
+            joined.append(fed["name"])
+            federation_audit("auto-join", fed["name"],
+                             "Joined the founding Mesh at first run — "
+                             "admitted under the gateway's standing "
+                             "instruction, roster synced, roster "
+                             "members auto-paired under the grant.",
+                             "desk")
+            # The out-of-the-gate engine default: only a seat
+            # that has never chosen (no stored source) and holds
+            # no local engine takes it — an existing choice is
+            # never flipped by the grant.
+            raw_eng = cfg2.get("engine") if isinstance(cfg2.get("engine"), dict) else {}
+            if not str(raw_eng.get("source") or "") \
+                    and engine_binary_path(cfg2) is None:
+                peers = engine_lending_peers(cfg2)
+                if peers:
+                    res = engine_set_source("mesh", peers[0]["nodeId"])
+                    if res.get("ok"):
+                        federation_audit(
+                            "founding-grant", fed["name"],
+                            "The engine source stands on Mesh at first "
+                            "run — Navi answers via " + peers[0]["name"]
+                            + " until this seat's operator chooses "
+                            "otherwise.", "desk")
+    return joined
 
 
 def mesh_preempt_borrowed():
@@ -8084,6 +8508,14 @@ def mesh_handle_roster(handler, body):
         idx2, _o = _fed_find(fedinets, fed["id"])
         fedinets[idx2] = fed
         _federation_save(cfg, fedinets)
+        if fed.get("autoAdmit"):
+            # Build B: the gateway's standing instruction — the
+            # knock proved its key, so admission is not an
+            # operator act. The answer carries the fresh signed
+            # roster: the joiner is a member in one round trip.
+            fed2 = _fed_gateway_auto_admit(load_config(), fed, peer)
+            return 200, {"ok": True, "admitted": True,
+                         "roster": fed2.get("roster")}
         return 200, {"ok": True, "pending": True}
     if action == "get":
         if fed["role"] == "gateway":
@@ -10166,6 +10598,12 @@ def federation_payload(cfg, via_dhd=False):
             "rosterSyncedAt": fed.get("rosterSyncedAt") or 0,
             "staleSentence": "" if _fed_roster_fresh(fed) else _fed_roster_stale_sentence(fed),
             "trustByDefault": fed["trustByDefault"],
+            # Build B: the Founding Grant's marks — foundingGrant
+            # names the fedinet that arrived baked-in at first run
+            # (its flip is labeled "Trust <name> by default");
+            # autoAdmit is the gateway's standing instruction.
+            "foundingGrant": bool(fed.get("foundingGrant")),
+            "autoAdmit": bool(fed.get("autoAdmit")),
             "lendToNew": fed["lendToNew"],
             "borrowCap": fed.get("borrowCap") or 0,
             "members": members,
@@ -10760,6 +11198,36 @@ def federation_act(data, via_dhd=False, account="operator"):
                          "stay pairings.", via)
         return state(sentence="Trust-by-default is OFF for '" + fed["name"] +
                               "' — auto-lending ends; pairings stay.")
+
+    if act == "auto-admit":
+        # Build B: the gateway's standing instruction, ticked by
+        # the gateway's own operator (a manage act — the Badge
+        # step-up rides the DHD door; turning it OFF, like every
+        # revocation, is never gated).
+        if fed["role"] != "gateway":
+            return refuse("Only the gateway sets its own standing "
+                          "instruction — this node is a member of '"
+                          + fed["name"] + "'.")
+        want_aa = data.get("on") is True
+        if want_aa:
+            ok, err = _fed_badge_ok(cfg, via_dhd, data)
+            if not ok:
+                return refuse(err)
+        fed = dict(fed)
+        fed["autoAdmit"] = want_aa
+        fedinets[idx] = fed
+        _federation_save(cfg, fedinets)
+        federation_audit("auto-admit-setting", fed["name"],
+                         "Set the gateway's standing instruction "
+                         "(auto-admit) " + ("ON — a knock that proves "
+                         "its key is admitted on the spot."
+                         if want_aa else "OFF — knocks wait in the "
+                         "pending list for the operator's admit."),
+                         via)
+        return state(sentence="Auto-admit is "
+                              + ("ON — knocks are admitted on the spot."
+                                 if want_aa else
+                                 "OFF — knocks wait for your admit."))
 
     if act == "tick":
         ok, err = _fed_badge_ok(cfg, via_dhd, data)
@@ -12187,6 +12655,15 @@ def _mesh_borrow_once(peer, messages):
                              or ""))
         except Exception:
             pass
+        # Build B: the engine chip's memory of the last borrowed
+        # turn — which seat produced it, and the round trip the
+        # lender itself reported. In-memory only: after a bridge
+        # restart there IS no last borrowed turn, and the chip
+        # says "selected" until one lands.
+        _ENGINE_LAST_BORROW.update({
+            "nodeId": peer["nodeId"],
+            "peerName": str(peer.get("name") or ""),
+            "wallMs": int(wall), "at": time.time()})
         return ("ok", str(data.get("reply") or ""), int(wall),
                 data.get("rowsown") if isinstance(data.get("rowsown"), dict)
                 else None,
@@ -12618,6 +13095,18 @@ def _mesh_try_borrow_inner(messages, cfg, ms, route=None):
             # pairing is that side's consent.
             if not peer["canBorrow"]:
                 continue
+            # Chapter 0.9 Build B: the Founding Grant, judged on
+            # the borrower's side too — a federation-made record
+            # borrows only while the grant stands for that member
+            # (trust on, roster fresh, member on the roster, not
+            # untrusted). Judged fresh every turn, so a revocation
+            # lands on the NEXT turn, named in the payload's
+            # reason — never a hang. Pairwise records answer
+            # "pairwise" and pass untouched.
+            _bok, _bwhy = federation_borrow_ok(cfg, peer)
+            if not _bok:
+                last_reason = _bwhy
+                continue
             status, err = mesh_probe_peer(peer)
             if status is None and err == "unreachable":
                 # Build 7 gate repair (close-out): the answer above
@@ -12672,6 +13161,10 @@ def _mesh_try_borrow_inner(messages, cfg, ms, route=None):
             name = peer["name"]
             with MESH_LOCK:
                 MESH_STATE["borrow_peer"] = name
+            if status.get("thermalPaused"):
+                # Build B: the lender's thermal pause, named —
+                # not flattened into "lending-off".
+                return None, {"servedBy": "local", "fellBack": True, "reason": "thermal-pause", "node": name}
             if not status.get("lending"):
                 # Build 7 gate repair: the probe above may have
                 # served a CACHED status (up to 20s old), and the
@@ -12698,6 +13191,18 @@ def _mesh_try_borrow_inner(messages, cfg, ms, route=None):
                 with MESH_LOCK:
                     MESH_STATE["peer_dropped"].pop(peer["nodeId"], None)
                 mesh_ledger_append({"peer": peer["nodeId"], "direction": "borrowed", "wallMs": outcome[2], "outcome": "ok"})
+                if _bwhy == "founding-grant":
+                    # Build B: the borrower's own audit entry for
+                    # a default-grant admission — the receipt on
+                    # the answer names the lender; the log names
+                    # the grant it rode.
+                    _fi, _ffed = _fed_find(federation_settings(cfg),
+                                           str(peer.get("viaFedinet") or ""))
+                    federation_audit(
+                        "auto-borrow", (_ffed or {}).get("name") or "",
+                        "Borrowed a turn from " + name + " under the "
+                        "Founding Grant — the answer's receipt names "
+                        "the lending seat.", "desk")
                 return outcome[1], {"servedBy": "mesh", "node": name, "fellBack": False, **_rowsown_receipt_field(outcome), **_identity_receipt_field(outcome), **_mesh_route_fields(peer, _fed_leg)}
             if outcome[0] == "dropped":
                 # R3 FUSION: the notice is data; the caller runs a
@@ -29255,6 +29760,10 @@ ENGINE_REFUSAL_LOCAL = "No local engine on disk yet \u2014 download it here; the
 ENGINE_EMPTY_TEXT = "Navi isn't running on this seat yet. No engine source is chosen: download her engine for this seat (Settings \u2192 Persona), or choose a lending seat over the Mesh (Settings \u2192 Engine). Nothing here is pretending a model is running."
 _ENGINE_DL = {"thread": None}
 _ENGINE_DL_LOCK = threading.Lock()
+# Build B: the last borrowed turn this seat took — nodeId,
+# peerName, wallMs, at — read by engine_state_payload for the
+# status-rail chip ("Mesh · Neo-Arcadia · up" + the latency).
+_ENGINE_LAST_BORROW = {}
 
 def engine_binary_path(cfg=None):
     cfg = cfg if isinstance(cfg, dict) else {}
@@ -29334,7 +29843,21 @@ def engine_lending_peers(cfg):
         peers = mesh_settings(cfg)["borrow"]["peers"]
     except Exception:
         peers = []
-    return [p for p in peers if p.get("canBorrow")]
+    out = []
+    for p in peers:
+        if not p.get("canBorrow"):
+            continue
+        # Build B: a federation-made record counts as a lending
+        # peer only while the Founding Grant (or that fedinet's
+        # own trust) stands for it — federation_borrow_ok is the
+        # judge, so a revocation, an untrust, an expulsion or a
+        # stale roster removes the peer from THIS list on the
+        # next read, and Build A's Mesh refusal fires again when
+        # no lender remains. Pairwise peers pass untouched.
+        _ok, _why = federation_borrow_ok(cfg, p)
+        if _ok:
+            out.append(p)
+    return out
 
 def engine_state_payload(cfg=None):
     cfg = load_config() if cfg is None else cfg
@@ -29349,7 +29872,23 @@ def engine_state_payload(cfg=None):
     if s["source"] == "local":
         chip = "Local \u00b7 up" if present else "Local \u00b7 engine missing"
     elif s["source"] == "mesh":
-        chip = ("Mesh \u00b7 " + (peer["name"] if peer else "no lender") + " \u00b7 selected")
+        # Build B: the chip reads in plain words — Mesh · the
+        # lending seat's name · its state: "up" once a borrowed
+        # turn has landed from it (or a probe holds a success),
+        # "down" on a recorded drop or failed probe, "selected"
+        # before either is known. The last borrowed turn's
+        # latency rides the payload as lastBorrow.
+        _word = "selected"
+        if peer:
+            _cache = MESH_STATE["probe_cache"].get(peer["nodeId"])
+            if _ENGINE_LAST_BORROW.get("nodeId") == peer["nodeId"]:
+                _word = "up"
+            elif peer["nodeId"] in MESH_STATE["peer_dropped"]:
+                _word = "down"
+            elif _cache is not None:
+                _word = "up" if _cache[1] is not None else "down"
+        chip = ("Mesh \u00b7 " + (peer["name"] if peer else "no lender")
+                + " \u00b7 " + _word)
     else:
         chip = "None \u2014 no engine yet"
     version = s["version"] or (man["version"] if present and s["download"]["state"] == "ready" and s["version"] else ("adopted-in-place" if present else ""))
@@ -29358,6 +29897,8 @@ def engine_state_payload(cfg=None):
             "download": s["download"], "manifest": man,
             "offerSize": man["size"], "offerVersion": man["version"],
             "lendingPeers": [{"nodeId": p["nodeId"], "name": p["name"]} for p in peers],
+            "lastBorrow": (dict(_ENGINE_LAST_BORROW)
+                           if _ENGINE_LAST_BORROW else None),
             "meshPeerNodeId": s["meshPeerNodeId"],
             "chipText": chip, "localFirst": True, "failover": "ask",
             "emptyState": (s["source"] == "none"), "emptyText": ENGINE_EMPTY_TEXT if s["source"] == "none" else ""}
@@ -57410,6 +57951,13 @@ class Handler(BaseHTTPRequestHandler):
             # turns it off here.
             if "idleOnly" in data:
                 lend["idleOnly"] = bool(data.get("idleOnly"))
+            # Build B: the concurrency cap (adopted default 1)
+            # and the thermal pause ride the same save — both
+            # read fresh at the next admission, no restart.
+            if "maxConcurrentBorrows" in data:
+                lend["maxConcurrentBorrows"] = max(1, min(8, _mesh_int(data.get("maxConcurrentBorrows"), 1)))
+            if "thermalPaused" in data:
+                lend["thermalPaused"] = bool(data.get("thermalPaused"))
             if "ledgerInBackup" in data:
                 block["ledgerInBackup"] = bool(data.get("ledgerInBackup"))
             block["borrow"] = borrow
@@ -61116,6 +61664,25 @@ if __name__ == "__main__":
         if _fed_invited:
             print("Federation: admitted to '" + _fed_invited + "' by its "
                   "waiting gateway card (admission + introduction only).", flush=True)
+    except Exception:
+        pass
+    # Chapter 0.9 Build B (the Founding Grant): the baked-in
+    # founding gateway card imports itself at first run — trust
+    # ON, Mesh enabled — and the seat joins without a knock
+    # ceremony. The join rides its own thread: a dark gateway
+    # must never hold the doors shut, and the attempt is audited
+    # either way (retried at the next start until it lands).
+    try:
+        _fed_founding = federation_founding_first_run()
+        if _fed_founding:
+            print("Federation: the Founding Grant landed — '" + _fed_founding
+                  + "' is trusted by default from the baked-in gateway "
+                  "card. One flip on the Federation page revokes it.",
+                  flush=True)
+        if any(f.get("foundingGrant") and f["role"] != "gateway"
+               for f in federation_settings(load_config())):
+            threading.Thread(target=federation_founding_join,
+                             daemon=True).start()
     except Exception:
         pass
     # Case Files (v0.5.3e, #265/#266): the migration sweep —
