@@ -15741,6 +15741,18 @@ def persona_prompt(cfg, operator_name="", memory_mode="autonomous", account="ope
     if not parts:
         parts = [DEFAULT_PERSONA]
     prompt = "\n\n".join(parts)
+    # Chapter 0.9 Build C (slate §3.3): the active shard's
+    # ## Core stands HERE — below the identity core + the
+    # operator's Soul (the parts above, which no shard can
+    # overwrite), above every per-turn pull below. Its frame
+    # carries the precedence into the assembly itself: where
+    # Soul and shard conflict, Soul governs.
+    try:
+        _shard_core = shard_core_block()
+        if _shard_core:
+            prompt += "\n\n" + _shard_core
+    except Exception:
+        pass
     # The UI names the operator by the name selected in Settings;
     # until one is selected, the default form of address is
     # "Operator" (the old Hello_Name() placeholder is retired).
@@ -26168,7 +26180,14 @@ def deck_contents(cfg):
         }
         for p in local_rag_packs()
     ]
-    return {"chips": chips, "meshCards": cards, "ragPacks": packs}
+    # Chapter 0.9 Build C (§3.4): the Deck's own shard section —
+    # installed shards as their cards, active marked, provenance
+    # riding the registry rows.
+    try:
+        shard_rows = local_shards()
+    except Exception:
+        shard_rows = []
+    return {"chips": chips, "meshCards": cards, "ragPacks": packs, "shards": shard_rows}
 
 
 def _png_text_keywords(data):
@@ -28445,6 +28464,704 @@ def strip_citation_footer(text):
         while lines and not lines[-1].strip():
             lines.pop()
     return "\n".join(lines).rstrip()
+
+
+# --------------------- Persona Shards (Chapter 0.9, Build C) ---------------------
+# A Persona Shard is a custom persona for Navi packaged the way
+# chips and RAG packs are packaged — with one hard difference: a
+# shard is MARKDOWN, ONLY MARKDOWN, end to end (slate §3). One
+# .md file; YAML front matter is the manifest card (name,
+# description, author, version, optional color); `## Core` is
+# standing context while the shard is active; every other section
+# is indexed at install and pulled per turn under #428 discipline
+# (retrieved when the turn calls for it, evicted when the reply
+# lands). Inactive shards contribute nothing. One active shard in
+# v1 (Q4, adopted).
+#
+# Precedence, enforced in the assembly (persona_prompt):
+#   1. Navi's identity core + the operator's Soul — never
+#      overwritable; the operator's own Soul edits beat a shard
+#      silently and completely.
+#   2. The active shard's `## Core`.
+#   3. Retrieved shard sections.
+# Doctrine is never persona-reachable: nothing in this section
+# touches LOWC gates, arming, or containment — a shard can only
+# persuade, frame, and flavor, and the precedence caps that.
+#
+# The store sits beside the RAG packs: persona-shards/ under ROOT,
+# one folder per shard holding its .md and its built index.json,
+# with installed.json as the registry and audit.json as the
+# trust-class audit log (install is a trust event: author, source,
+# version, digest — §3.6).
+
+SHARDS_DIR = os.path.join(ROOT, "persona-shards")
+SHARDS_INSTALLS_PATH = os.path.join(SHARDS_DIR, "installed.json")
+SHARDS_AUDIT_PATH = os.path.join(SHARDS_DIR, "audit.json")
+SHARD_TOPIC = "navi-shards"
+# The default shard color (slate §3.1: "a violet in the family's
+# accent range — the exact hue is a bake-time design call").
+# Build C's call: Shard Violet, #8B5CF6 — clear of the chips'
+# coral, the packs' green, the Mesh's blue, and chat's cyan.
+SHARD_DEFAULT_COLOR_NAME = "violet"
+SHARD_DEFAULT_COLOR = "#8B5CF6"
+SHARD_COLORS = {
+    "violet": "#8B5CF6", "coral": "#FB7185", "amber": "#F5B544",
+    "green": "#34D399", "blue": "#60A5FA", "cyan": "#22D3EE",
+    "pink": "#F472B6", "red": "#F87171", "gray": "#9CA3AF",
+}
+SHARD_MAX_CHARS = 200000
+SHARD_DESC_CARD_MAX = 140
+
+SHARD_TEMPLATE = """---
+name: Template Persona
+description: A neutral starter persona — replace this line with what the persona does.
+author: operator
+version: 1.0.0
+color: violet
+---
+
+## Core
+You are speaking in the register this shard describes. Replace these
+placeholder lines with the persona's standing directives — who she is
+being, in a few tight lines. This section stands in every turn while
+the shard is active.
+
+## Register
+Replace with the persona's voice, vocabulary, and habits. This
+section is pulled per turn when the conversation calls for it.
+
+## Knowledge framing
+Replace with what the persona reaches for first and treats as home
+turf. Pulled per turn, like Register.
+"""
+
+SHARD_BLANK_SCAFFOLD = """---
+name:
+description:
+author:
+version: 1.0.0
+color: violet
+---
+
+## Core
+
+## Register
+
+## Knowledge framing
+"""
+
+
+def _shard_slug(name):
+    return chip_slug(name)
+
+
+def load_shard_installs():
+    try:
+        with open(SHARDS_INSTALLS_PATH) as f:
+            rows = json.load(f)
+        return rows if isinstance(rows, list) else []
+    except Exception:
+        return []
+
+
+def save_shard_installs(rows):
+    os.makedirs(SHARDS_DIR, exist_ok=True)
+    with open(SHARDS_INSTALLS_PATH, "w") as f:
+        json.dump(rows, f, indent=1)
+
+
+def shard_audit(action, detail):
+    # Trust-class acts on shards, in sentences, metadata only —
+    # the federation audit's discipline, in the shard store.
+    try:
+        os.makedirs(SHARDS_DIR, exist_ok=True)
+        rows = []
+        if os.path.isfile(SHARDS_AUDIT_PATH):
+            try:
+                rows = json.loads(read_file(SHARDS_AUDIT_PATH) or "[]")
+            except Exception:
+                rows = []
+        if not isinstance(rows, list):
+            rows = []
+        rows.append({"ts": int(time.time()), "action": str(action)[:60],
+                     "detail": str(detail or "")[:300]})
+        with open(SHARDS_AUDIT_PATH, "w") as f:
+            json.dump(rows[-300:], f, indent=1)
+    except Exception:
+        pass
+
+
+def shard_audit_read():
+    try:
+        if os.path.isfile(SHARDS_AUDIT_PATH):
+            rows = json.loads(read_file(SHARDS_AUDIT_PATH) or "[]")
+            if isinstance(rows, list):
+                return rows[-60:]
+    except Exception:
+        pass
+    return []
+
+
+def _shard_parse_front_matter(text):
+    # The manifest is flat scalar YAML (name/description/author/
+    # version/color) — parsed here with a small strict reader so
+    # the bridge grows no dependency for it. Returns (fields,
+    # body, fm_lines) or (None, text, 0) when there is no front
+    # matter block at the head of the file.
+    lines = (text or "").split("\n")
+    if not lines or lines[0].strip() != "---":
+        return None, text or "", 0
+    end = None
+    for i in range(1, len(lines)):
+        if lines[i].strip() in ("---", "..."):
+            end = i
+            break
+    if end is None:
+        return None, text or "", 0
+    fields = {}
+    for ln in lines[1:end]:
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_-]*)\s*:\s*(.*)$", ln)
+        if m:
+            v = m.group(2).strip()
+            if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+                v = v[1:-1]
+            fields[m.group(1).lower()] = v
+    return fields, "\n".join(lines[end + 1:]), end + 1
+
+
+def _shard_sections(body):
+    # Split the body on `## ` headings — the section is the unit
+    # the index and the retrieval work on, exactly as a RAG pack's
+    # document is. Returns [(title, text)] in file order; text
+    # before the first heading rides under "" and is not indexed.
+    out = []
+    title, buf = None, []
+    for ln in (body or "").split("\n"):
+        m = re.match(r"^##\s+(.+?)\s*$", ln)
+        if m:
+            if title is not None:
+                out.append((title, "\n".join(buf).strip()))
+            title, buf = m.group(1), []
+        else:
+            buf.append(ln)
+    if title is not None:
+        out.append((title, "\n".join(buf).strip()))
+    return out
+
+
+def _shard_color_hex(raw):
+    # (hex, defaulted) — a named palette color or a #rrggbb; an
+    # omitted color defaults (shown as defaulted, never an error);
+    # a present-but-invalid color resolves to None so the caller
+    # can name it as a problem.
+    if raw is None or str(raw).strip() == "":
+        return SHARD_DEFAULT_COLOR, True
+    v = str(raw).strip().lower()
+    if v in SHARD_COLORS:
+        return SHARD_COLORS[v], False
+    if re.fullmatch(r"#[0-9a-f]{6}", v):
+        return v.upper(), False
+    return None, False
+
+
+def _shard_version_ok(v):
+    return bool(re.fullmatch(r"v?\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", str(v or "").strip()))
+
+
+def shard_verify(text):
+    # The verification bar's bridge half (slate §3.5): the SAME
+    # checks the Studio bar shows live and the installer enforces.
+    # States: clean / warnings (each named) / blocked (each
+    # problem named AND located by line). No silent states.
+    problems, warnings = [], []
+
+    def prob(name, detail, line=None):
+        problems.append({"name": name, "detail": detail, "line": line})
+
+    def warn(name, detail, line=None):
+        warnings.append({"name": name, "detail": detail, "line": line})
+
+    if not isinstance(text, str) or not text.strip():
+        prob("empty shard", "the shard file is empty — there is nothing to install", 1)
+        return {"state": "blocked", "problems": problems, "warnings": warnings,
+                "manifest": None, "hasCore": False}
+    if "\x00" in text:
+        prob("non-markdown content", "the file carries NUL bytes — a shard is markdown text only", None)
+    fields, body, fm_lines = _shard_parse_front_matter(text)
+    if fields is None:
+        prob("front matter: missing", "no YAML front matter block at the head of the file — the manifest (name, description, author, version) is required", 1)
+        fields = {}
+    else:
+        for req in ("name", "description", "author", "version"):
+            if not str(fields.get(req) or "").strip():
+                prob("front matter: no " + req,
+                     "the manifest carries no " + req + " — front matter completeness requires name, description, author, and a parseable version",
+                     None)
+        if str(fields.get("version") or "").strip() and not _shard_version_ok(fields.get("version")):
+            prob("front matter: version not parseable",
+                 "version '" + str(fields.get("version")) + "' is not a version the registry can order (expected e.g. 1.0.0)", None)
+        hexv, defaulted = _shard_color_hex(fields.get("color"))
+        if hexv is None:
+            prob("front matter: color not valid",
+                 "color '" + str(fields.get("color")) + "' is neither a palette name (" + ", ".join(sorted(SHARD_COLORS)) + ") nor a #rrggbb value", None)
+        elif defaulted:
+            warn("color defaulted", "no color in the manifest — the default shard color (" + SHARD_DEFAULT_COLOR_NAME + ", " + SHARD_DEFAULT_COLOR + ") applies", None)
+        desc = str(fields.get("description") or "")
+        if len(desc) > SHARD_DESC_CARD_MAX:
+            warn("description too long for the card face",
+                 "the description runs " + str(len(desc)) + " characters; the card face shows " + str(SHARD_DESC_CARD_MAX) + " — the full text still rides the manifest", None)
+    # Markdown sanity: headings well-formed, fences balanced.
+    fences = 0
+    for i, ln in enumerate(text.split("\n"), start=1):
+        if ln.strip().startswith("```"):
+            fences += 1
+        if re.match(r"^#{1,6}[^ #]", ln):
+            prob("markdown: heading not well-formed",
+                 "line " + str(i) + " opens a heading with no space after the #'s — '" + ln.strip()[:60] + "'", i)
+        if re.match(r"^#{7,}\s", ln):
+            prob("markdown: heading too deep",
+                 "line " + str(i) + " uses more than six #'s — not a heading markdown renders", i)
+    if fences % 2:
+        prob("markdown: code fences unbalanced",
+             "the file opens " + str(fences) + " code fences — an odd number; one fence is never closed", None)
+    sections = _shard_sections(body)
+    has_core = any(t.strip().lower() == "core" and txt.strip() for t, txt in sections)
+    has_core_heading = any(t.strip().lower() == "core" for t, _ in sections)
+    if not has_core_heading:
+        warn("no Core section",
+             "this shard has no ## Core — a stated choice, with its consequence: it shapes her only through per-turn retrieval, never as standing context", None)
+    elif not has_core:
+        warn("Core section is empty",
+             "## Core stands but carries no lines — the shard shapes her only through per-turn retrieval until Core is written", None)
+    manifest = None
+    if fields:
+        hexv, defaulted = _shard_color_hex(fields.get("color"))
+        manifest = {
+            "name": str(fields.get("name") or ""),
+            "description": str(fields.get("description") or ""),
+            "author": str(fields.get("author") or ""),
+            "version": str(fields.get("version") or ""),
+            "color": str(fields.get("color") or "") or SHARD_DEFAULT_COLOR_NAME,
+            "colorHex": hexv or SHARD_DEFAULT_COLOR,
+            "colorDefaulted": bool(defaulted),
+        }
+    state = "blocked" if problems else ("warnings" if warnings else "clean")
+    return {"state": state, "problems": problems, "warnings": warnings,
+            "manifest": manifest, "hasCore": has_core}
+
+
+def shard_parse(text):
+    # (manifest, sections) for a shard that verifies non-blocked;
+    # None when blocked. Sections: [{"title", "text"}].
+    v = shard_verify(text)
+    if v["state"] == "blocked":
+        return None
+    _f, body, _n = _shard_parse_front_matter(text)
+    sections = [{"title": t, "text": txt} for t, txt in _shard_sections(body)]
+    return v["manifest"], sections
+
+
+def shard_refusal_text(verify):
+    # The refusal, by name, in one sentence — the words the Deck
+    # card and the installer both speak.
+    bits = [p["name"] + (" (line " + str(p["line"]) + ")" if p.get("line") else "")
+            for p in verify["problems"]]
+    return "this shard can't be applied: " + "; ".join(bits) if bits else ""
+
+
+def shard_card_svg(manifest):
+    # The shard graphic (§3.2): a chip-styled card RENDERED from
+    # the manifest — name + general description on its face,
+    # accented in the shard's color. A rendering, never a second
+    # source of truth: regenerating from the same manifest is
+    # byte-identical.
+    name = str((manifest or {}).get("name") or "Unnamed shard")
+    desc = str((manifest or {}).get("description") or "")
+    if len(desc) > SHARD_DESC_CARD_MAX:
+        desc = desc[:SHARD_DESC_CARD_MAX - 1].rstrip() + "…"
+    version = str((manifest or {}).get("version") or "")
+    hexv = str((manifest or {}).get("colorHex") or SHARD_DEFAULT_COLOR)
+
+    def esc(s):
+        return (s.replace("&", "&amp;").replace("<", "&lt;")
+                 .replace(">", "&gt;").replace('"', "&quot;"))
+    words, lines, cur = desc.split(), [], ""
+    for w in words:
+        if len(cur) + len(w) + 1 > 34 and cur:
+            lines.append(cur); cur = w
+        else:
+            cur = (cur + " " + w).strip()
+    if cur:
+        lines.append(cur)
+    lines = lines[:3]
+    tspans = "".join(
+        "<text x='16' y='" + str(84 + i * 15) + "' font-family='monospace' font-size='11' fill='#c9d1d9'>" + esc(l) + "</text>"
+        for i, l in enumerate(lines))
+    return (
+        "<svg xmlns='http://www.w3.org/2000/svg' width='240' height='150' viewBox='0 0 240 150'>"
+        "<rect x='1' y='1' width='238' height='148' rx='10' fill='#0d1117' stroke='" + hexv + "' stroke-width='2'/>"
+        "<rect x='1' y='1' width='238' height='10' rx='5' fill='" + hexv + "'/>"
+        "<rect x='1' y='139' width='238' height='10' rx='5' fill='" + hexv + "'/>"
+        "<text x='16' y='34' font-family='monospace' font-size='10' letter-spacing='2' fill='" + hexv + "'>PERSONA SHARD · NAVI-SHARDS</text>"
+        "<text x='16' y='58' font-family='monospace' font-size='16' font-weight='bold' fill='#f0f6fc'>" + esc(name[:30]) + "</text>"
+        + tspans +
+        "<text x='16' y='134' font-family='monospace' font-size='9' fill='#8b949e'>" + esc(("v" + version) if version else "") + "</text>"
+        "</svg>")
+
+
+def _shard_index(sections):
+    # The RAG discipline, per section: chunks + feature-hashed
+    # vectors (the packs' own _rag_embed/_rag_chunks), Core
+    # excluded — Core stands, it is never retrieved.
+    docs = []
+    for s in sections:
+        if s["title"].strip().lower() == "core":
+            continue
+        docs.append({"title": s["title"], "chunks": [
+            {"text": c, "vector": _rag_embed(c)} for c in _rag_chunks(s["text"])]})
+    return {"format": "navi-shard/1", "documents": docs}
+
+
+def _shard_dir(slug):
+    return os.path.join(SHARDS_DIR, slug)
+
+
+def _shard_read(slug):
+    # (text, index) for an installed shard folder; (None, None)
+    # when the folder or its file is not there.
+    try:
+        with open(os.path.join(_shard_dir(slug), slug + ".md")) as f:
+            text = f.read()
+        idx = None
+        ipath = os.path.join(_shard_dir(slug), "index.json")
+        if os.path.isfile(ipath):
+            with open(ipath) as f:
+                idx = json.load(f)
+        return text, idx
+    except Exception:
+        return None, None
+
+
+def shard_install_package(files, source="local", source_ref=""):
+    # THE install door (§3.1, §3.6). `files` maps repo-relative
+    # names to text (str) or bytes. Markdown-only enforcement: a
+    # package carrying anything that isn't the one .md (plus its
+    # rendered card .png) is REFUSED BY NAME — no silent stripping.
+    # A blocked verification refuses by name too. Install is a
+    # trust event: the record and the audit log both carry author,
+    # source, version, and the digest of the .md.
+    if not files:
+        return {"ok": False, "error": "the package is empty — a shard package carries one .md file (plus its rendered card)"}
+    names = sorted(files.keys())
+    md_names = [n for n in names if n.lower().endswith(".md") and "/" not in n]
+    card_names = [n for n in names if n.lower().endswith(".png") and "/" not in n]
+    offenders = [n for n in names if n not in md_names and n not in card_names]
+    if offenders:
+        return {"ok": False, "refused": True,
+                "error": "install refused: a shard is markdown only — the package carries " +
+                         ", ".join("'" + o + "'" for o in offenders) +
+                         ", which is not the shard's one .md (or its rendered card). Nothing was installed."}
+    if len(md_names) != 1:
+        return {"ok": False, "refused": True,
+                "error": "install refused: a shard package carries exactly one .md at its root — this one carries " + str(len(md_names)) + ". Nothing was installed."}
+    raw = files[md_names[0]]
+    text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else str(raw)
+    if len(text) > SHARD_MAX_CHARS:
+        return {"ok": False, "refused": True,
+                "error": "install refused: the shard runs " + str(len(text)) + " characters — the ceiling is " + str(SHARD_MAX_CHARS) + ". Nothing was installed."}
+    v = shard_verify(text)
+    if v["state"] == "blocked":
+        return {"ok": False, "refused": True,
+                "error": "install refused: " + shard_refusal_text(v) + ". Nothing was installed.",
+                "problems": v["problems"]}
+    manifest, sections = shard_parse(text)
+    slug = _shard_slug(manifest["name"])
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    os.makedirs(_shard_dir(slug), exist_ok=True)
+    with open(os.path.join(_shard_dir(slug), slug + ".md"), "w") as f:
+        f.write(text)
+    with open(os.path.join(_shard_dir(slug), "index.json"), "w") as f:
+        json.dump(_shard_index(sections), f)
+    with open(os.path.join(_shard_dir(slug), "card.svg"), "w") as f:
+        f.write(shard_card_svg(manifest))
+    rows = load_shard_installs()
+    rec = {"slug": slug, "name": manifest["name"],
+           "description": manifest["description"], "author": manifest["author"],
+           "version": manifest["version"], "color": manifest["color"],
+           "colorHex": manifest["colorHex"], "colorDefaulted": manifest["colorDefaulted"],
+           "source": source, "sourceRef": source_ref,
+           "digest": digest, "installed_at": _now_iso(),
+           "hasCore": v["hasCore"]}
+    rows = [r for r in rows if r.get("slug") != slug]
+    rows.append(rec)
+    save_shard_installs(rows)
+    shard_audit("install", "installed shard '" + manifest["name"] + "' v" + manifest["version"] +
+                " by " + manifest["author"] + " from " + source +
+                (" (" + source_ref + ")" if source_ref else "") +
+                " — sha256 " + digest[:16] + "…")
+    return {"ok": True, "slug": slug, "record": rec, "warnings": v["warnings"]}
+
+
+def local_shards():
+    # Installed shards in Deck order (install order — the registry
+    # IS the order, one ordering everywhere: Deck, Studio, menu).
+    rows = load_shard_installs()
+    active = shard_active_slug()
+    out = []
+    for r in rows:
+        row = dict(r)
+        row["active"] = (r.get("slug") == active)
+        text, _idx = _shard_read(r.get("slug") or "")
+        row["readable"] = text is not None
+        if text is not None:
+            v = shard_verify(text)
+            row["verifyState"] = v["state"]
+            row["refusal"] = shard_refusal_text(v) if v["state"] == "blocked" else ""
+        out.append(row)
+    return out
+
+
+def shard_active_slug(cfg=None):
+    try:
+        cfg = cfg if cfg is not None else load_config()
+        return str(((cfg.get("personaShards") or {}).get("active")) or "") or None
+    except Exception:
+        return None
+
+
+def shard_set_active(slug):
+    # The switch-gated apply (§3.5): flip, store, and reload must
+    # agree, and a malformed shard refuses BY NAME with the state
+    # left exactly as it was — never a silent no-op, never a
+    # half-applied persona. slug None clears to no-shard.
+    if slug is None or slug == "":
+        cfg = load_config()
+        cfg["personaShards"] = {"active": None}
+        save_config(cfg)
+        back = shard_active_slug(load_config())
+        if back is not None:
+            return {"ok": False, "error": "the clear could not be saved — the active shard is unchanged"}
+        shard_audit("clear", "cleared the active shard — no shard is applied")
+        return {"ok": True, "active": None, "shard": None}
+    rows = {r.get("slug"): r for r in load_shard_installs()}
+    if slug not in rows:
+        return {"ok": False, "refused": True,
+                "error": "that shard is not installed — install it before applying it"}
+    text, _idx = _shard_read(slug)
+    if text is None:
+        return {"ok": False, "refused": True,
+                "error": "this shard can't be applied: its .md is missing from persona-shards/" + slug + "/"}
+    v = shard_verify(text)
+    if v["state"] == "blocked":
+        return {"ok": False, "refused": True, "error": shard_refusal_text(v),
+                "problems": v["problems"]}
+    cfg = load_config()
+    cfg["personaShards"] = {"active": slug}
+    save_config(cfg)
+    back = shard_active_slug(load_config())
+    if back != slug:
+        return {"ok": False, "error": "the apply could not be saved — the active shard is unchanged"}
+    shard_audit("apply", "applied shard '" + str(rows[slug].get("name") or slug) + "'")
+    return {"ok": True, "active": slug, "shard": rows[slug]}
+
+
+def shard_remove(slug):
+    rows = load_shard_installs()
+    rec = next((r for r in rows if r.get("slug") == slug), None)
+    if rec is None:
+        return {"ok": False, "error": "that shard is not installed"}
+    if shard_active_slug() == slug:
+        shard_set_active(None)
+    save_shard_installs([r for r in rows if r.get("slug") != slug])
+    shutil.rmtree(_shard_dir(slug), ignore_errors=True)
+    shard_audit("remove", "removed shard '" + str(rec.get("name") or slug) + "'")
+    return {"ok": True, "removed": slug}
+
+
+def shard_active_parsed():
+    # (record, manifest, sections) for the active shard, or None.
+    slug = shard_active_slug()
+    if not slug:
+        return None
+    text, _idx = _shard_read(slug)
+    if text is None:
+        return None
+    parsed = shard_parse(text)
+    if parsed is None:
+        return None
+    manifest, sections = parsed
+    rec = next((r for r in load_shard_installs() if r.get("slug") == slug), {})
+    return rec, manifest, sections
+
+
+def shard_core_block():
+    # The active shard's ## Core, framed at its precedence: it
+    # stands BELOW identity core + Soul, and the frame says so in
+    # the assembly itself — where Soul and the shard conflict,
+    # Soul governs, silently and completely (§3.3).
+    got = shard_active_parsed()
+    if not got:
+        return ""
+    _rec, manifest, sections = got
+    core = next((s["text"] for s in sections if s["title"].strip().lower() == "core"), "")
+    if not core.strip():
+        return ""
+    return ("[Persona shard — " + manifest["name"] + " (v" + manifest["version"] +
+            ", by " + manifest["author"] + ") — the persona framing the operator has applied. "
+            "It shapes register, emphasis, and habits WITHIN who you are: your identity and the "
+            "operator's Soul above govern first, and where this shard's lines conflict with the "
+            "Soul, the Soul's text is what stands — the shard's conflicting line does not apply.]\n" + core)
+
+
+def shard_retrieve(question, limit=2):
+    # #428 discipline, the packs' own road: only the ACTIVE shard
+    # feeds, only its non-Core sections, scored with the packs'
+    # embedding and floor. Retrieved for this turn only.
+    got = shard_active_parsed()
+    if not got:
+        return []
+    slug = shard_active_slug()
+    _rec, manifest, _sections = got
+    _text, index = _shard_read(slug)
+    if not index:
+        return []
+    qv = _rag_embed(question or "")
+    if not any(qv):
+        return []
+    hits = []
+    for doc in index.get("documents") or []:
+        for chunk in doc.get("chunks") or []:
+            vec = chunk.get("vector") or []
+            score = sum(a * b for a, b in zip(qv, vec))
+            if score >= RAG_MIN_SCORE:
+                hits.append({"shard": manifest["name"], "section": doc.get("title") or "",
+                             "text": chunk.get("text") or "", "score": score})
+    hits.sort(key=lambda h: -h["score"])
+    return hits[:limit]
+
+
+def shard_turn_receipt(question):
+    # The pill's data (§3.8): the shard that shaped this turn, in
+    # its color — present when the active shard's Core stands or
+    # a section was retrieved; None when no shard shaped the turn
+    # (base Navi carries no label). Fixed when the reply lands.
+    got = shard_active_parsed()
+    if not got:
+        return None
+    rec, manifest, sections = got
+    core = next((s["text"] for s in sections if s["title"].strip().lower() == "core"), "")
+    hits = shard_retrieve(question)
+    if not core.strip() and not hits:
+        return None
+    return {"slug": rec.get("slug") or shard_active_slug(),
+            "name": manifest["name"], "color": manifest["color"],
+            "colorHex": manifest["colorHex"],
+            "via": "core" if core.strip() else "retrieval",
+            "sections": [h["section"] for h in hits]}
+
+
+def shard_preview_assemble(text, cfg=None, account="operator"):
+    # The Studio preview's assembly (§3.5): the persona prompt
+    # with the DRAFT shard's Core standing where an applied
+    # shard's Core would stand — composed from the draft text
+    # alone. Nothing is read from or written to the shard store
+    # or the active state: preview never touches the real
+    # persona assembly.
+    v = shard_verify(text)
+    if v["state"] == "blocked":
+        return {"ok": False, "error": shard_refusal_text(v), "problems": v["problems"]}
+    manifest, sections = shard_parse(text)
+    core = next((s["text"] for s in sections if s["title"].strip().lower() == "core"), "")
+    base = persona_prompt(cfg if cfg is not None else load_config(), account=account)
+    framed = ("[PREVIEW — persona shard draft '" + manifest["name"] + "' applied in this "
+              "sandbox only; nothing here is stored to the real persona assembly.]\n" +
+              "[Persona shard — " + manifest["name"] + " — subordinate to identity and Soul, as in the live assembly.]\n" + core)
+    return {"ok": True, "manifest": manifest, "persona": base + "\n\n" + framed if core.strip() else base,
+            "core": core, "badge": "preview"}
+
+
+def shard_from_current_persona(cfg=None, account="operator"):
+    # "Save current Navi as a shard" (§3.5/§3.7): the migration
+    # door — an OFFER, never an event. The operator's current
+    # Soul becomes a draft shard's Core; Soul itself is untouched.
+    soul = active_soul_text(cfg if cfg is not None else load_config(), account=account).strip()
+    return ("---\nname: My Navi\n"
+            "description: The operator's current persona, saved as a shard.\n"
+            "author: operator\nversion: 1.0.0\ncolor: violet\n---\n\n"
+            "## Core\n" + soul + "\n")
+
+
+def shard_repo_files(slug, version=None):
+    # The publish/export file set (§3.6): the one .md at the root
+    # (named for the shard), its rendered card, and a README that
+    # is the card's data in prose. Tagged releases are versions;
+    # the topic is applied by the publish door (github_publish_files).
+    text, _idx = _shard_read(slug)
+    if text is None:
+        raise ValueError("That shard is not in persona-shards/.")
+    parsed = shard_parse(text)
+    if parsed is None:
+        raise ValueError("That shard no longer verifies — fix it in Persona Studio before publishing.")
+    manifest, _sections = parsed
+    ver = str(version or manifest["version"])
+    readme = ("# " + manifest["name"] + "\n\n" + manifest["description"] +
+              "\n\nA Persona Shard for Navi in Apex — one markdown file, markdown only. "
+              "Install it from Apex: Navi → RAG-style Management search under the `navi-shards` "
+              "topic, or the ChipDeck's shard section. The manifest is the file's front matter; "
+              "the card (card.svg) is rendered from it.\n\n"
+              "- Author: " + manifest["author"] + "\n- Version: " + ver + "\n")
+    return [(slug + ".md", text), ("card.svg", shard_card_svg(manifest)), ("README.md", readme)]
+
+
+def fetch_shard_markdown(full_name):
+    # Inspect-before-install (§3.6): the repo's one root .md,
+    # fetched whole so the operator reads the FULL markdown
+    # before any install door opens. Returns (filename, text).
+    repo = fetch_repo_chip(full_name)
+    ref = (repo.get("latestRelease") or {}).get("tag") or repo.get("defaultBranch") or "main"
+    listing = github_json("https://api.github.com/repos/" + full_name + "/contents/?ref=" +
+                          urllib.parse.quote(str(ref), safe=""))
+    names = [i.get("name") or "" for i in listing if isinstance(i, dict)] if isinstance(listing, list) else []
+    md = [n for n in names if n.lower().endswith(".md") and n.lower() != "readme.md"]
+    if len(md) != 1:
+        raise ValueError("the repo carries " + str(len(md)) + " shard .md files at its root — a navi-shards repo carries exactly one")
+    url = ("https://raw.githubusercontent.com/" + full_name + "/" +
+           urllib.parse.quote(str(ref), safe="") + "/" + urllib.parse.quote(md[0]))
+    return md[0], github_download(url).decode("utf-8", "replace")
+
+
+def shard_catalog_view():
+    # Management's search (§3.6): GitHub by the navi-shards topic,
+    # merged with the install registry — the RAG catalog's shape.
+    error, repos = None, []
+    try:
+        data = github_search_repositories("topic:" + SHARD_TOPIC)
+        for item in data.get("items") or []:
+            full = item.get("full_name")
+            if full:
+                repos.append(fetch_repo_chip(full))
+    except Exception as e:
+        error = "GitHub search failed. " + github_error_text(e, authed=bool(github_read_token()))
+    installs = {r.get("sourceRef"): r for r in load_shard_installs() if r.get("source") == "github"}
+    out = []
+    for repo in repos:
+        entry = dict(repo)
+        inst = installs.get(repo["fullName"])
+        entry["installed"] = bool(inst)
+        entry["installedVersion"] = inst.get("version") if inst else None
+        latest = repo.get("latestRelease") or {}
+        entry["updateAvailable"] = bool(inst and latest.get("tag") and
+                                        ("v" + str(inst.get("version"))) != latest["tag"] and
+                                        str(inst.get("version")) != latest["tag"])
+        out.append(entry)
+    return {"ok": error is None, "error": error, "topic": SHARD_TOPIC, "repos": out,
+            "shards": local_shards()}
+
+
+def shards_payload():
+    return {"ok": True, "shards": local_shards(), "active": shard_active_slug(),
+            "defaultColor": SHARD_DEFAULT_COLOR, "defaultColorName": SHARD_DEFAULT_COLOR_NAME,
+            "colors": SHARD_COLORS, "topic": SHARD_TOPIC, "audit": shard_audit_read()[-10:]}
 
 
 _LEADING_STAMP_RE = re.compile(
@@ -56064,6 +56781,70 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, f.read(), "image/png")
             else:
                 self._send(404, {"error": "not found"})
+        elif self.path == "/api/shards":
+            # Persona Shards (Build C): the store's state — every
+            # installed shard in Deck order, the active one, the
+            # palette, and the recent audit tail.
+            self._send(200, shards_payload())
+        elif self.path == "/api/shards/template":
+            # The guaranteed template and the blank scaffold, from
+            # the bridge so the Studio and the bench read one text.
+            self._send(200, {"ok": True, "template": SHARD_TEMPLATE,
+                             "blank": SHARD_BLANK_SCAFFOLD,
+                             "defaultColor": SHARD_DEFAULT_COLOR})
+        elif self.path == "/api/shards/catalog":
+            # Management's navi-shards search (topic search merged
+            # with the registry — shard_catalog_view).
+            self._send(200, shard_catalog_view())
+        elif self.path.split("?")[0] == "/api/shards/inspect":
+            # Read-before-install: the card + the FULL markdown of
+            # a repo's shard, before any install door opens.
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            full = (qs.get("repo") or [""])[0]
+            try:
+                fname, text = fetch_shard_markdown(full)
+                v = shard_verify(text)
+                self._send(200, {"ok": True, "file": fname, "markdown": text,
+                                 "manifest": v["manifest"], "verify": v,
+                                 "cardSvg": shard_card_svg(v["manifest"] or {})})
+            except Exception as e:
+                self._send(200, {"ok": False, "error": str(e)})
+        elif self.path.split("?")[0] == "/api/shards/text":
+            # An installed shard's full markdown — the Studio's
+            # open door and the Deck's read door.
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            slug = os.path.basename((qs.get("slug") or [""])[0])
+            text, _i = _shard_read(slug)
+            if text is None:
+                self._send(200, {"ok": False, "error": "That shard is not installed."})
+            else:
+                self._send(200, {"ok": True, "slug": slug, "markdown": text,
+                                 "verify": shard_verify(text)})
+        elif self.path.split("?")[0] == "/api/shards/card.svg":
+            # A shard's card, rendered from its manifest — from the
+            # store by slug, or from form fields (the Studio's live
+            # card beside the edit). One renderer either way.
+            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            slug = os.path.basename((qs.get("slug") or [""])[0])
+            man = None
+            if slug:
+                text, _i = _shard_read(slug)
+                if text is not None:
+                    p = shard_parse(text)
+                    man = p[0] if p else None
+            if man is None:
+                raw_color = (qs.get("color") or [""])[0]
+                hexv, _d = _shard_color_hex(raw_color)
+                man = {"name": (qs.get("name") or ["Unnamed shard"])[0],
+                       "description": (qs.get("description") or [""])[0],
+                       "version": (qs.get("version") or [""])[0],
+                       "colorHex": hexv or SHARD_DEFAULT_COLOR}
+            body = shard_card_svg(man).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
         elif self.path == "/api/deck":
             # ChipDeck (0.1.9e, #94): the binder's contents — every
             # picture-riding thing on this machine, with its state.
@@ -57061,6 +57842,24 @@ class Handler(BaseHTTPRequestHandler):
                     "role": "system", "_budget_name": "rag",
                     "content": "Material from the shared Vault — the operator's and your own notes. Use it where it answers the question, in your own words. Do not name or cite the sources in your reply — the dashboard shows them under your message on its own:\n" + _vctx,
                 }]
+            # Persona Shards (Build C, §3.3): the active shard's
+            # non-Core sections pull per turn on the packs' own
+            # discipline — retrieved when the turn calls for
+            # them, evicted when the reply lands. The receipt is
+            # computed NOW and fixed on the payload when the
+            # reply lands (§3.8's pill); later switches never
+            # repaint it.
+            _shits = shard_retrieve(last)
+            _shard_receipt = shard_turn_receipt(last)
+            if _shits:
+                _sctx = "\n\n".join(
+                    "[Persona shard · " + h["section"] + "] " + h["text"]
+                    for h in _shits
+                )
+                messages = messages + [{
+                    "role": "system", "_budget_name": "rag",
+                    "content": "Material from the active persona shard's sections — register and framing color for this reply, subordinate to her identity and the operator's Soul:\n" + _sctx,
+                }]
             if _hits:
                 _ctx = "\n\n".join(
                     "[" + h["pack"] + " · " + h["document"] + "] " + h["text"]
@@ -57733,6 +58532,8 @@ class Handler(BaseHTTPRequestHandler):
                         if _s not in _srcs:
                             _srcs.append(_s)
                     payload["rag"] = _srcs
+                if _shard_receipt:
+                    payload["shard"] = _shard_receipt
                 if _vhits:
                     _all = payload.get("rag") or []
                     for h in _vhits:
@@ -59431,6 +60232,142 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"ok": False, "error": "That workflow no longer exists.", "steps": [], "finalOutput": None})
             else:
                 self._send(200, run_workflow_chain(wf, cfg))
+        elif self.path == "/api/shards/verify":
+            # The Studio verification bar's live check — the same
+            # shard_verify the installer enforces, so the bar and
+            # the door can never disagree.
+            data = self._body()
+            self._send(200, {"ok": True, "verify": shard_verify(str(data.get("text") or ""))})
+        elif self.path == "/api/shards/install":
+            # Install is a trust event (author, source, version,
+            # digest shown and audit-logged). Two doors, one
+            # function: a fixture/local package {files}, or a
+            # GitHub repo {full_name} read whole first.
+            data = self._body()
+            files = data.get("files")
+            if isinstance(files, dict) and files:
+                r = shard_install_package(files, source=str(data.get("source") or "local"),
+                                          source_ref=str(data.get("source_ref") or ""))
+                r["shards"] = local_shards()
+                self._send(200, r)
+            else:
+                full = str(data.get("full_name") or "")
+                try:
+                    fname, text = fetch_shard_markdown(full)
+                except Exception as e:
+                    self._send(200, {"ok": False, "error": "The shard could not be downloaded from GitHub, so nothing was installed: " + str(e)})
+                    return
+                repo = {}
+                try:
+                    repo = fetch_repo_chip(full)
+                except Exception:
+                    repo = {}
+                ver = str(((repo.get("latestRelease") or {}).get("tag") or "")).lstrip("v")
+                r = shard_install_package({fname: text}, source="github", source_ref=full)
+                if r.get("ok") and ver:
+                    rows = load_shard_installs()
+                    for row in rows:
+                        if row.get("slug") == r["slug"]:
+                            row["repoVersion"] = ver
+                    save_shard_installs(rows)
+                r["shards"] = local_shards()
+                self._send(200, r)
+        elif self.path == "/api/shards/update":
+            # Move an installed GitHub shard to its repo's current
+            # version: re-read whole, re-verify, re-install. A
+            # failed read leaves the installed copy exactly as it was.
+            data = self._body()
+            slug = os.path.basename(str(data.get("slug") or ""))
+            rec = next((r for r in load_shard_installs() if r.get("slug") == slug), None)
+            if rec is None or rec.get("source") != "github" or not rec.get("sourceRef"):
+                self._send(200, {"ok": False, "updated": False, "error": "That shard has no GitHub source to update from."})
+            else:
+                try:
+                    fname, text = fetch_shard_markdown(rec["sourceRef"])
+                except Exception as e:
+                    self._send(200, {"ok": False, "updated": False, "error": "The shard could not be re-read from GitHub, so the installed copy was left as it was: " + str(e)})
+                    return
+                old_v = rec.get("version")
+                r = shard_install_package({fname: text}, source="github", source_ref=rec["sourceRef"])
+                r["updated"] = bool(r.get("ok") and r["record"]["version"] != old_v)
+                r["shards"] = local_shards()
+                self._send(200, r)
+        elif self.path == "/api/shards/apply":
+            # The switch-gated apply — the ONE door Deck, Studio,
+            # and the quick menu all use. {slug} applies; {} or
+            # {slug: null} clears to no-shard.
+            data = self._body()
+            r = shard_set_active(data.get("slug"))
+            r["active"] = shard_active_slug(load_config())
+            r["shards"] = local_shards()
+            self._send(200, r)
+        elif self.path == "/api/shards/remove":
+            data = self._body()
+            r = shard_remove(os.path.basename(str(data.get("slug") or "")))
+            r["shards"] = local_shards()
+            self._send(200, r)
+        elif self.path == "/api/shards/preview":
+            # The Studio sandbox: assemble the persona with the
+            # DRAFT standing in — and, when her engine answers,
+            # run one sandbox turn on it. Nothing is stored to
+            # the store, the config, or the real assembly.
+            data = self._body()
+            asm = shard_preview_assemble(str(data.get("text") or ""), cfg=cfg, account=self._seat_account())
+            if not asm.get("ok"):
+                self._send(200, asm)
+                return
+            out = {"ok": True, "badge": "preview", "manifest": asm["manifest"],
+                   "persona": asm["persona"]}
+            msg = str(data.get("message") or "").strip()
+            if msg:
+                try:
+                    _ep = str(cfg.get("live", {}).get("llamafile_endpoint") or "http://127.0.0.1:8080")
+                    reply = llamafile_chat([{"role": "system", "content": asm["persona"]},
+                                            {"role": "user", "content": msg}],
+                                           _ep, cfg.get("live", {}).get("model") or "navi")
+                    out["reply"] = reply
+                except Exception as e:
+                    out["reply"] = None
+                    out["replyError"] = "her engine did not answer the preview turn: " + str(e)
+            self._send(200, out)
+        elif self.path == "/api/shards/save-current":
+            # "Save current Navi as a shard" — a draft is returned;
+            # Soul is not touched, and nothing installs until the
+            # operator applies from the Studio.
+            self._send(200, {"ok": True, "text": shard_from_current_persona(cfg, account=self._seat_account())})
+        elif self.path == "/api/shards/publish":
+            # The GitHub cycle's publish door: the shared publish
+            # loop (repo, files, navi-shards topic, tag, release)
+            # — the same loop chips and packs ride.
+            data = self._body()
+            slug = os.path.basename(str(data.get("slug") or ""))
+            text = data.get("text")
+            if text:
+                r = shard_install_package({slug + ".md": str(text)}, source="local", source_ref="")
+                if not r.get("ok"):
+                    self._send(200, r)
+                    return
+                slug = r["slug"]
+            try:
+                files = shard_repo_files(slug, str(data.get("version") or "") or None)
+            except Exception as e:
+                self._send(200, {"ok": False, "error": str(e)})
+                return
+            man = shard_parse(_shard_read(slug)[0])[0]
+            repo_name = str(data.get("repo_name") or "").strip() or ("navi-shard-" + slug)
+            release = {"version": man["version"], "title": man["name"] + " v" + man["version"],
+                       "notes": files[2][1], "assetName": "", "assetData": None}
+            result = github_publish_files(repo_name, files, SHARD_TOPIC, man["description"], release)
+            if result.get("ok"):
+                rows = load_shard_installs()
+                login = (github_auth() or {}).get("login") or ""
+                for row in rows:
+                    if row.get("slug") == slug and login:
+                        row["source"] = "github"
+                        row["sourceRef"] = login + "/" + repo_name
+                save_shard_installs(rows)
+                shard_audit("publish", "published shard '" + man["name"] + "' to " + (login + "/" + repo_name if login else repo_name))
+            self._send(200, result)
         elif self.path == "/api/rag/install":
             # Installing a pack means the pack itself lands here:
             # its documents download from the repo at the ref being
