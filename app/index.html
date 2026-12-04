@@ -603,8 +603,16 @@
   #spellbook-shade { position:absolute; inset:0; z-index:118; background:rgba(0,0,0,.45); }
   #spellbook-panel { position:absolute; z-index:119; right:12px; bottom:84px; width:min(430px,calc(100% - 24px)); max-height:calc(100% - 108px); overflow-y:auto; overflow-x:hidden; background:var(--panel2); border:1px solid var(--line); border-radius:12px; box-shadow:0 14px 40px rgba(0,0,0,.45); padding:16px 18px calc(14px + env(safe-area-inset-bottom, 0px)); box-sizing:border-box; }
   .spell-entry { border:1px solid var(--line); border-radius:8px; margin-top:6px; }
-  .spell-head { display:flex; gap:10px; align-items:flex-start; width:100%; min-height:44px; padding:8px 10px; background:none; border:0; color:var(--text); font:inherit; text-align:left; cursor:pointer; }
-  .spell-call { flex:0 1 auto; min-width:0; overflow-wrap:anywhere; border:1px solid var(--line); border-radius:999px; padding:2px 9px; font-size:12px; color:var(--cy); }
+  .spell-head { display:flex; flex-direction:column; gap:6px; align-items:stretch; width:100%; min-height:44px; padding:8px 10px; background:none; border:0; color:var(--text); font:inherit; text-align:left; cursor:pointer; box-sizing:border-box; }
+  /* Chapter 0.9 Build C rider: the code pills are BOXES now.
+     Each reference stands on its own line in a box the full
+     width of its entry — uniform rhythm, aligned edges — sized
+     to the book's longest reference, measured in the code at
+     bake time: "/chip <name> · run the <name> chip · ./<name>"
+     at 45 characters, which at this 12px monospace (45ch =
+     324px + padding) fits the entry's inner width whole: no
+     truncation, no mid-reference wrap (white-space:nowrap). */
+  .spell-call { display:block; width:100%; box-sizing:border-box; white-space:nowrap; overflow:hidden; border:1px solid var(--line); border-radius:8px; padding:6px 9px; font-size:12px; color:var(--cy); background:var(--panel); }
   .spell-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:2px; overflow-wrap:anywhere; }
   .spell-man { white-space:pre-wrap; overflow-wrap:anywhere; margin:0; padding:10px 12px; border-top:1px solid var(--line); font-size:12px; }
   /* v0.7.16e (#456): the panel's horizontal axis is
@@ -620,6 +628,13 @@
      the long list needs is untouched. */
   @media (max-width:800px) {
     #spellbook-panel { left:10px; right:10px; bottom:76px; width:auto; max-height:74%; }
+    /* The box keeps the whole 45-character reference on one
+       line at phone widths too: 45ch at 10px monospace is
+       270px, inside the panel's inner width. */
+    .spell-call { font-size:10px; padding:6px 7px; }
+  }
+  @media (max-width:360px) {
+    .spell-call { font-size:8.5px; }
   }
   .rows-lb { position:fixed; inset:0; z-index:200; background:rgba(2,6,12,.95); display:flex; flex-direction:column; }
   .rows-lb-stage { flex:1; background-size:contain; background-position:center; background-repeat:no-repeat; margin:16px; cursor:pointer; }
@@ -2138,7 +2153,7 @@ function callTurnHtml(t) {
   // timestamp the chat thread wears, with the spoken marker kept.
   var m = { who: String((t && t.who) || "").toUpperCase(), ts: t && t.ts, text: t && t.text };
   var who = msgWhoHtml(m) + " &middot; SPOKEN";
-  return "<div class='msg'><div class='msg-row'>" + msgAvatarHtml(m) + "<div class='msg-body'><div class='who'>" + who + "</div>" + (t.text ? "<div>" + esc(t.who === "NAVI" ? stripCite(t.text) : t.text) + "</div>" : "") + (t.who === "NAVI" ? pillRow(null, t.sources) : "") + (t.exec ? execHtml(t.exec) : "") + "</div></div></div>";
+  return "<div class='msg'><div class='msg-row'>" + msgAvatarHtml(m) + "<div class='msg-body'><div class='who'>" + who + "</div>" + (t.text ? "<div>" + esc(t.who === "NAVI" ? stripCite(t.text) : t.text) + "</div>" : "") + (t.who === "NAVI" ? pillRow(null, t.sources, t.shard) : "") + (t.exec ? execHtml(t.exec) : "") + "</div></div></div>";
 }
 var badgeNodeName = "";
 function refreshBadgeInfo() {
@@ -2321,7 +2336,7 @@ function badgeForgeFinish(cv, cx, name, nodeName, cb) {
 }
 
 
-var NAV = ["Chat", "NocturneRow", "Chips", "ChipDeck", "RAG", "WarRoom", "Vault", "DHD", "Mesh", "Federation", "Seraph", "GitHub", "Docs", "Settings", "Guardian"];
+var NAV = ["Chat", "NocturneRow", "Chips", "ChipDeck", "RAG", "PersonaStudio", "WarRoom", "Vault", "DHD", "Mesh", "Federation", "Seraph", "GitHub", "Docs", "Settings", "Guardian"];
 // The grouped menu (0.1.9e Build 4): Chat pinned at the top; the
 // Network group (Federation / Mesh / DHD — Node and DHD both open
 // the DHD view, whose page holds the Node controls); the flat work
@@ -2352,7 +2367,7 @@ var NAV = ["Chat", "NocturneRow", "Chips", "ChipDeck", "RAG", "WarRoom", "Vault"
 var NAV_GROUPS = {
   network: { label: "Network", children: [["Federation", "Federation"], ["FediChat", "FediChat"], ["Mesh", "Mesh"], ["DHD", "DHD"], ["Doors", "Doors"]] },
   siem: { label: "SIEM", children: [["Seraph", "Seraph"]] },
-  navi: { label: "Navi", children: [["Chips", "Chips"], ["ChipDeck", "ChipDeck"], ["RAG", "RAG"], ["Nocturne Row", "NocturneRow"], ["War Room", "WarRoom"]] },
+  navi: { label: "Navi", children: [["Chips", "Chips"], ["ChipDeck", "ChipDeck"], ["RAG", "RAG"], ["Persona Studio", "PersonaStudio"], ["Nocturne Row", "NocturneRow"], ["War Room", "WarRoom"]] },
   // Build 9: the Threat Intelligence section wears a new display
   // name — The Wire — and the CTF Board's separate menu entry is
   // retired into the CTFs tab inside it (the board's home now).
@@ -9088,7 +9103,7 @@ function liveChat(text, speak) {
       }
       return r.text().then(function (t) { return handleChatBody(t, r.ok); });
     })
-    .then(function (j) { if (j.modelState) return j; vaultLoadedAt = 0; if (j.exec) lastChatExec = { command: j.exec.command, output: j.exec.output, at: Date.now() }; return { text: stripCite(j.reply), exec: j.exec ? { command: j.exec.command, output: j.exec.output, exit_code: typeof j.exec.exit_code === "number" ? j.exec.exit_code : 0 } : null, sources: (j.rag && j.rag.length) ? j.rag : null, mode: j.mode || "model", operation: j.operation || null, memorySaves: j.memorySaves || null, memoryRefused: !!j.memoryRefused, mesh: j.mesh || null, caseFilings: j.caseFilings || null, refPulls: j.refPulls || null, caseLog: j.caseLog || null, caseIntake: j.caseIntake || null, chatId: activeChatId }; })
+    .then(function (j) { if (j.modelState) return j; vaultLoadedAt = 0; if (j.exec) lastChatExec = { command: j.exec.command, output: j.exec.output, at: Date.now() }; return { text: stripCite(j.reply), exec: j.exec ? { command: j.exec.command, output: j.exec.output, exit_code: typeof j.exec.exit_code === "number" ? j.exec.exit_code : 0 } : null, sources: (j.rag && j.rag.length) ? j.rag : null, shard: j.shard || null, mode: j.mode || "model", operation: j.operation || null, memorySaves: j.memorySaves || null, memoryRefused: !!j.memoryRefused, mesh: j.mesh || null, caseFilings: j.caseFilings || null, refPulls: j.refPulls || null, caseLog: j.caseLog || null, caseIntake: j.caseIntake || null, chatId: activeChatId }; })
     .catch(function (e) {
       if (e && e.bridgeError) throw e;
       // The fetch itself failed — nothing answered at all. The
@@ -9536,7 +9551,7 @@ navMenu.appendChild(navUtil);
 // "DHD" child (the Node child is a shortcut entry to the same
 // view and never carries the active state — Build 4's honest
 // choice, noted in the build report).
-var NAV_ACTIVE_IDS = { Chat: "nav-Chat", WarRoom: "nav-child-navi-War Room", NocturneRow: "nav-child-navi-Nocturne Row", Chips: "nav-child-navi-Chips", ChipDeck: "nav-child-navi-ChipDeck", RAG: "nav-child-navi-RAG", CaseFiles: "nav-child-apps-Case Files", ThreatIntel: "nav-child-apps-The Wire", Vault: "nav-child-apps-Vault", GitHub: "nav-child-utilities-GitHub", Docs: "nav-child-utilities-Docs", Settings: "nav-child-utilities-Settings", Guardian: "nav-child-utilities-Guardian", Mesh: "nav-child-network-Mesh", DHD: "nav-child-network-DHD", Federation: "nav-child-network-Federation", FediChat: "nav-child-network-FediChat", Dossier: "nav-child-apps-The Dossier", Seraph: "nav-child-siem-Seraph" };
+var NAV_ACTIVE_IDS = { Chat: "nav-Chat", WarRoom: "nav-child-navi-War Room", NocturneRow: "nav-child-navi-Nocturne Row", Chips: "nav-child-navi-Chips", ChipDeck: "nav-child-navi-ChipDeck", RAG: "nav-child-navi-RAG", PersonaStudio: "nav-child-navi-Persona Studio", CaseFiles: "nav-child-apps-Case Files", ThreatIntel: "nav-child-apps-The Wire", Vault: "nav-child-apps-Vault", GitHub: "nav-child-utilities-GitHub", Docs: "nav-child-utilities-Docs", Settings: "nav-child-utilities-Settings", Guardian: "nav-child-utilities-Guardian", Mesh: "nav-child-network-Mesh", DHD: "nav-child-network-DHD", Federation: "nav-child-network-Federation", FediChat: "nav-child-network-FediChat", Dossier: "nav-child-apps-The Dossier", Seraph: "nav-child-siem-Seraph" };
 function syncNav() {
   var want = NAV_ACTIVE_IDS[view] || "";
   // Build 4 (#216): selection is SINGULAR. Home and The Wire
@@ -10566,7 +10581,17 @@ function meshPillHtml(mesh) {
   }
   return "<span class='meshpill' aria-label='Answered by " + esc(mesh.node || "a paired machine") + " via Apex | Mesh'><svg aria-hidden='true' focusable='false' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" + meshGlyphSvg() + "</svg>via " + esc(mesh.node || "a paired machine") + "</span>";
 }
-function pillRow(mesh, sources) {
+function shardPillHtml(shard) {
+  // Chapter 0.9 Build C (slate section 3.8): the shard pill —
+  // under Navi's post, in the shard's color, naming the shard
+  // that shaped the reply. Fixed on the message when the reply
+  // landed; a later switch never repaints it. No shard shaped
+  // the turn, no pill — base Navi carries no label.
+  if (!shard || !shard.name) return "";
+  var hex = shard.colorHex || "#8B5CF6";
+  return "<span class='srcpill shardpill' style='border-color:" + hex + ";color:" + hex + "' title='Persona shard applied for this reply'>◆ " + esc(shard.name) + "</span>";
+}
+function pillRow(mesh, sources, shard) {
   // Build 8 (#88): ONE row under a reply carries every pill —
   // the Mesh attribution FIRST, then the source pills. Before,
   // each kind rendered its own wrapping .srcs row, so a reply
@@ -10577,6 +10602,7 @@ function pillRow(mesh, sources) {
   // page sideways or stacking.
   var pills = "";
   if (mesh && mesh.servedBy === "mesh") pills += meshPillHtml(mesh);
+  pills += shardPillHtml(shard);
   pills += srcPills(sources);
   if (!pills) return "";
   var hasMesh = !!(mesh && mesh.servedBy === "mesh");
@@ -13878,8 +13904,8 @@ function callNaviTurn(text) {
   persist(); callState = "thinking"; render();
   var done = function (r) {
     if (!call) return;
-    call.turns.push({ who: "NAVI", text: r.text, exec: r.exec, sources: r.sources || null, ts: Date.now() });
-    messages.push({ who: "NAVI", text: r.text, exec: r.exec, sources: r.sources || null, ts: Date.now() });
+    call.turns.push({ who: "NAVI", text: r.text, exec: r.exec, sources: r.sources || null, shard: r.shard || null, ts: Date.now() });
+    messages.push({ who: "NAVI", text: r.text, exec: r.exec, sources: r.sources || null, shard: r.shard || null, ts: Date.now() });
     recordCallTurn("navi", r.text, r.exec);
     persist(); callState = "speaking"; render();
     // A CLI-routed turn carries no reply text — what she says on
@@ -14973,7 +14999,7 @@ function toolsRowsHtml() {
   rows += "<button type='button' class='tools-row' data-tools-act='upload'><span class='tools-ic'>" + uploadSvg() + "</span><span class='tools-label'>Attach</span></button>";
   rows += "<button type='button' class='tools-row' data-tools-act='spellbook'><span class='tools-ic'><img src='assets/spellbook-grimoire.webp' alt='' style='width:20px;height:20px;border-radius:4px;display:block'></span><span class='tools-label'>Spellbook</span></button>";
   if (!call && !callStarting) rows += "<button type='button' class='tools-row' data-tools-act='call'><span class='tools-ic'>" + phoneSvg() + "</span><span class='tools-label'>Call</span></button>";
-  rows += ragRowsHtml();
+  rows += quickSelectHtml();
   return rows;
 }
 function toolsAct(act) {
@@ -14994,6 +15020,66 @@ function toolsAct(act) {
     startCall();
     render();
   }
+}
+/* Chapter 0.9 Build C (slate section 3.8): the quick selection
+   menu reshaped — Personas and RAG are DROPDOWNS now, two
+   compact controls however large the library grows. Before
+   this build the menu listed every knowledge pack as its own
+   row under a "Knowledge packs" section (ragRowsHtml, retired
+   below) and carried no persona control at all. The Personas
+   dropdown: *No shard* first, then the installed shards in
+   Deck order, the active one marked, each entry carrying its
+   color (the select itself wears the active shard's color).
+   Picking a persona is the SAME switch-gated apply the Deck
+   uses (/api/shards/apply) — flip, store, reload agree, and a
+   refusal is written on the menu, never a lighter side path.
+   The RAG dropdown lists the packs the same way; choosing one
+   flips it through the same /api/rag/toggle door the RAG tab
+   uses. */
+var chatShards = null;         // the menu's own read of /api/shards
+var chatShardError = "";       // a refusal, written on the menu
+var chatShardBusy = false;     // an apply in flight; no second flip
+function quickSelectHtml() {
+  var h = "<div class='tools-sect'>Personas</div>";
+  if (CONFIG.backend !== "live") h += "<div class='tools-rag-line'>Personas ride the live bridge.</div>";
+  else if (!chatShards) h += "<div class='tools-rag-line'>Reading the shards on this machine…</div>";
+  else {
+    var act = chatShards.active;
+    var actRow = (chatShards.shards || []).filter(function (s) { return s.slug === act; })[0];
+    h += "<div class='tools-quick'><select id='tools-persona-sel' aria-label='Persona shard — quick selection' style='width:100%;" + (actRow ? "border-color:" + esc(actRow.colorHex || "#8B5CF6") + ";color:" + esc(actRow.colorHex || "#8B5CF6") : "") + "'" + (chatShardBusy ? " disabled" : "") + ">"
+      + "<option value=''" + (!act ? " selected" : "") + ">No shard</option>"
+      + (chatShards.shards || []).map(function (s) { return "<option value='" + esc(s.slug) + "'" + (s.slug === act ? " selected" : "") + ">" + (s.slug === act ? "● " : "") + esc(s.name) + " — " + esc(s.color || "") + "</option>"; }).join("")
+      + "</select>" + (chatShardError ? "<div class='tools-rag-note' style='color:#f87171'>" + esc(chatShardError) + "</div>" : "") + "</div>";
+  }
+  h += "<div class='tools-sect'>Knowledge packs</div>";
+  if (CONFIG.backend !== "live") return h + "<div class='tools-rag-line'>Knowledge packs ride the live bridge.</div>";
+  if (chatRagLoadError) return h + "<div class='tools-rag-line'>" + esc(chatRagLoadError) + "</div>";
+  if (!chatRagPacks) return h + "<div class='tools-rag-line'>Reading the packs on this machine…</div>";
+  if (!chatRagPacks.length) return h + "<div class='tools-rag-line'>No knowledge packs installed on this machine.</div>";
+  h += "<div class='tools-quick'><select id='tools-rag-sel' aria-label='Knowledge packs — quick selection' style='width:100%'>"
+    + "<option value=''>Packs — pick one to flip it on or off</option>"
+    + chatRagPacks.map(function (p) { var full = p.fullName || ""; var err = chatRagErrors[full]; return "<option value='" + esc(full) + "'>" + (p.active ? "● " : "○ ") + esc(p.name || full) + " — " + (p.active ? "On" : "Off") + (err ? " — " + esc(err) : "") + "</option>"; }).join("")
+    + "</select></div>";
+  return h;
+}
+function refreshMenuShards() {
+  if (CONFIG.backend !== "live") return;
+  fetch("/api/shards").then(gateGuard).then(function (r) { return r.json(); }).then(function (j) {
+    chatShards = j; if (chatToolsOpen) paintToolsMenu();
+  }).catch(function () { if (chatToolsOpen) paintToolsMenu(); });
+}
+function applyMenuShard(slug) {
+  if (chatShardBusy) return;
+  chatShardBusy = true; chatShardError = "";
+  if (chatToolsOpen) paintToolsMenu();
+  fetch("/api/shards/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug: slug || null }) })
+    .then(gateGuard).then(function (r) { return r.json(); })
+    .then(function (j) {
+      chatShardBusy = false;
+      if (j && j.ok) { chatShards = null; refreshMenuShards(); }
+      else { chatShardError = (j && j.error) || "The bridge refused that switch."; if (chatToolsOpen) paintToolsMenu(); }
+    })
+    .catch(function () { chatShardBusy = false; chatShardError = "The bridge did not answer — the active shard is unchanged."; if (chatToolsOpen) paintToolsMenu(); });
 }
 function ragRowsHtml() {
   var h = "<div class='tools-sect'>Knowledge packs</div>";
@@ -15051,10 +15137,15 @@ function paintToolsMenu() {
   holder.querySelectorAll("[data-rag-full]").forEach(function (row) {
     row.onclick = function () { toggleMenuRagPack(row.getAttribute("data-rag-full")); };
   });
+  var ps = holder.querySelector("#tools-persona-sel");
+  if (ps) ps.onchange = function () { applyMenuShard(ps.value); };
+  var rs = holder.querySelector("#tools-rag-sel");
+  if (rs) rs.onchange = function () { if (rs.value) toggleMenuRagPack(rs.value); };
 }
 function openChatTools() {
   chatToolsOpen = true;
   refreshMenuRagPacks();
+  refreshMenuShards();
   paintToolsMenu();
   var shade = document.getElementById("tools-shade");
   var menu = document.getElementById("tools-menu");
@@ -16898,6 +16989,176 @@ function deckSleeveRag(p) {
     + "<a class='ghost' href='/api/rag/cartridge.png?slug=" + encodeURIComponent(p.slug) + "' download='" + esc(p.slug) + "-cartridge.png'>Download picture</a>"
     + "<button class='ghost' data-deckragdelete='" + esc(p.fullName) + "' aria-label='Remove pack " + esc(p.name) + "'>Remove</button></div></div>";
 }
+/* ---------------- Persona Studio (Chapter 0.9 Build C) ----------------
+   The authoring surface for Persona Shards, in the Navi
+   section of the nav bar (slate section 3.5). The Deck holds
+   and applies; the Studio makes and publishes. The editor is
+   the system's own markdown editor — the same plain mono
+   textarea the Soul surface uses (Settings -> Persona's
+   #soul-doc) — reused as-is, no new editor component. Front
+   matter rides as a form above the body; the card renders
+   live beside the edit from the bridge's one renderer; the
+   verification bar is pinned at the editor's foot, live while
+   typing, named problems, no silent states; Apply and
+   Publish refuse while the bar reads blocked. */
+var psDraft = null;          // {text} — the draft being edited
+var psVerify = null;         // last /api/shards/verify answer's verify object
+var psMsg = "";
+var psPreview = null;        // last preview answer
+var psCatalog = null;        // last /api/shards/catalog answer
+var psInspect = null;        // {repo, markdown, manifest} read-before-install
+var psVerifyTimer = null;
+function psFm(text) {
+  var m = /^---\n([\s\S]*?)\n---/.exec(text || "");
+  var f = {};
+  if (m) m[1].split("\n").forEach(function (ln) { var kv = /^([A-Za-z_]+)\s*:\s*(.*)$/.exec(ln); if (kv) f[kv[1].toLowerCase()] = kv[2].replace(/^["']|["']$/g, ""); });
+  return f;
+}
+function psSyncFormToText() {
+  if (!psDraft) return;
+  var g = function (id) { var el = document.getElementById(id); return el ? el.value : ""; };
+  var fm = "---\nname: " + g("ps-name") + "\ndescription: " + g("ps-desc") + "\nauthor: " + g("ps-author") + "\nversion: " + g("ps-ver") + "\ncolor: " + g("ps-color") + "\n---";
+  var body = psDraft.text.replace(/^---\n[\s\S]*?\n---/, "").replace(/^\n+/, "");
+  psDraft.text = fm + "\n\n" + body;
+  var ta = document.getElementById("ps-doc"); if (ta) ta.value = psDraft.text;
+}
+function psPaintCard() {
+  var img = document.getElementById("ps-card");
+  if (!img || !psDraft) return;
+  var f = psFm(psDraft.text);
+  img.src = "/api/shards/card.svg?name=" + encodeURIComponent(f.name || "Unnamed shard") + "&description=" + encodeURIComponent(f.description || "") + "&version=" + encodeURIComponent(f.version || "") + "&color=" + encodeURIComponent(f.color || "");
+}
+function psPaintVerify() {
+  var bar = document.getElementById("ps-verify");
+  if (!bar) return;
+  if (!psVerify) { bar.innerHTML = "<span style='color:var(--dim)'>Checking the shard's shape…</span>"; return; }
+  var v = psVerify;
+  var head = v.state === "clean" ? "<b style='color:#34d399'>✓ CLEAN — well-formed and applicable</b>"
+    : v.state === "warnings" ? "<b style='color:#f5b544'>⚠ WARNINGS — applicable, with the following named</b>"
+    : "<b style='color:#f87171'>✗ BLOCKED — each problem named; Apply and Publish refuse while blocked</b>";
+  var items = (v.problems || []).map(function (p) { return "<div style='color:#f87171'>✗ " + esc(p.name) + (p.line ? " (line " + p.line + ")" : "") + " — " + esc(p.detail) + "</div>"; }).join("")
+    + (v.warnings || []).map(function (p) { return "<div style='color:#f5b544'>⚠ " + esc(p.name) + " — " + esc(p.detail) + "</div>"; }).join("");
+  bar.innerHTML = head + items;
+  ["ps-install", "ps-publish"].forEach(function (id) { var b = document.getElementById(id); if (b) b.disabled = (v.state === "blocked"); });
+}
+function psRunVerify() {
+  if (!psDraft) return;
+  clearTimeout(psVerifyTimer);
+  psVerifyTimer = setTimeout(function () {
+    fetch("/api/shards/verify", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: psDraft.text }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { psVerify = j.verify; psPaintVerify(); })
+      .catch(function () {});
+  }, 250);
+}
+function psSetDraft(text, msg) {
+  psDraft = { text: text }; psMsg = msg || ""; psVerify = null; psPreview = null;
+  if (view === "PersonaStudio") render();
+}
+function openShardInStudio(slug) {
+  fetch("/api/shards/text?slug=" + encodeURIComponent(slug)).then(function (r) { return r.json(); }).then(function (j) {
+    if (j.ok) { view = "PersonaStudio"; psSetDraft(j.markdown, "Opened from the Deck — edits install as a new copy when you press Install to Deck."); }
+    else { deckMsg = j.error || "That shard could not be opened."; render(); }
+  }).catch(function () { deckMsg = "The bridge did not answer."; render(); });
+}
+function personaStudioHtml() {
+  var h = "<h3>Persona Studio</h3>";
+  h += "<p style='color:var(--dim)'>Make a Persona Shard — one markdown file, markdown only. The Deck holds and applies; here you make and publish. A shard shapes register and framing within who Navi is: her identity and your Soul outrank it, always.</p>";
+  if (CONFIG.backend !== "live") { h += "<div class='card'>Persona Studio runs through the live bridge — switch the backend to Live in Settings.</div>"; return h; }
+  h += "<div class='row'><button class='ghost' id='ps-new-blank'>New — blank scaffold</button><button class='ghost' id='ps-new-template'>New — from the guaranteed template</button><button class='ghost' id='ps-from-current'>Save current Navi as a shard</button></div>";
+  if (psMsg) h += "<p>" + esc(psMsg) + "</p>";
+  if (!psDraft) { h += "<div class='card' style='margin-top:10px'>Start from the template — a shard built on it is guaranteed to install, apply, and stand in her assembly — or open a shard from the ChipDeck.</div>"; }
+  else {
+    var f = psFm(psDraft.text);
+    h += "<div style='display:flex;gap:14px;flex-wrap:wrap;margin-top:10px'><div class='card' style='flex:1 1 420px;min-width:300px'>"
+      + "<div class='row'><label class='grow'>Name<br><input id='ps-name' value='" + esc(f.name || "").replace(/'/g, "&#39;") + "' aria-label='Shard name'></label><label>Version<br><input id='ps-ver' value='" + esc(f.version || "1.0.0").replace(/'/g, "&#39;") + "' style='width:90px' aria-label='Shard version'></label></div>"
+      + "<div class='row' style='margin-top:6px'><label class='grow'>Description<br><input id='ps-desc' value='" + esc(f.description || "").replace(/'/g, "&#39;") + "' aria-label='Shard description'></label></div>"
+      + "<div class='row' style='margin-top:6px'><label class='grow'>Author<br><input id='ps-author' value='" + esc(f.author || "").replace(/'/g, "&#39;") + "' aria-label='Shard author'></label>"
+      + "<label>Color<br><select id='ps-color' aria-label='Shard color'>" + ["violet", "coral", "amber", "green", "blue", "cyan", "pink", "red", "gray"].map(function (c) { return "<option value='" + c + "'" + ((f.color || "violet") === c ? " selected" : "") + ">" + c + (c === "violet" ? " (default)" : "") + "</option>"; }).join("") + "</select></label></div>"
+      + "<textarea id='ps-doc' rows='16' class='mono' style='font-size:12px;width:100%;box-sizing:border-box;margin-top:8px' aria-label='Shard markdown editor — the same editor as the Soul surface'>" + esc(psDraft.text) + "</textarea>"
+      + "<div id='ps-verify' class='mono' style='font-size:11px;border-top:1px solid var(--line);margin-top:8px;padding-top:8px'></div>"
+      + "<div class='row' style='margin-top:8px'><button class='act' id='ps-install'>Install to Deck</button><button class='ghost' id='ps-publish'>Publish to GitHub</button><label>Repo <input id='ps-repo' placeholder='navi-shard-…' style='width:150px' aria-label='Publish repo name'></label></div>"
+      + "<div class='row' style='margin-top:8px'><input class='grow' id='ps-preview-msg' placeholder='Preview — ask her something, wearing the draft…' aria-label='Preview message'><button class='ghost' id='ps-preview-btn'>Preview turn</button></div>"
+      + (psPreview ? "<div class='card' style='margin-top:8px'><span class='srcpill' style='border-color:#f5b544;color:#f5b544'>PREVIEW — sandbox only, nothing stored</span><div style='margin-top:6px'>" + (psPreview.reply ? esc(psPreview.reply) : esc(psPreview.replyError || "The assembled preview persona stands ready; her engine did not answer.")) + "</div></div>" : "")
+      + "</div>"
+      + "<div class='card' style='flex:0 0 260px'><b style='font-size:12px;color:var(--dim)'>THE CARD, LIVE</b><br><img id='ps-card' alt='The shard card, rendered live from the manifest' style='width:240px;height:150px;margin-top:8px'></div></div>";
+  }
+  // Management — the navi-shards GitHub cycle (section 3.6)
+  h += "<div class='card' style='margin-top:14px'><b>Management — GitHub · topic: navi-shards</b> <button class='ghost' id='ps-cat-refresh'>Search GitHub</button>";
+  if (psInspect) h += "<div style='margin-top:8px'><b>" + esc(psInspect.repo) + "</b> — read it whole before installing:<pre class='mono' style='font-size:11px;white-space:pre-wrap;max-height:300px;overflow:auto'>" + esc(psInspect.markdown) + "</pre><button class='act' id='ps-inspect-install'>Install " + esc((psInspect.manifest || {}).name || "this shard") + "</button> <button class='ghost' id='ps-inspect-close'>Close</button></div>";
+  if (psCatalog && psCatalog.error) h += "<p style='color:#f87171'>" + esc(psCatalog.error) + "</p>";
+  else if (psCatalog) h += (psCatalog.repos || []).length ? (psCatalog.repos || []).map(function (r) {
+      return "<div class='row' style='margin-top:6px'><span class='grow'><b>" + esc(r.name) + "</b> <span style='color:var(--dim)'>" + esc(r.fullName) + (r.installed ? " · installed v" + esc(r.installedVersion || "") + (r.updateAvailable ? " · UPDATE AVAILABLE" : "") : "") + "</span></span><button class='ghost' data-ps-inspect='" + esc(r.fullName) + "'>Inspect</button>" + (r.installed ? (r.updateAvailable ? "<button class='ghost' data-ps-update='" + esc(r.fullName) + "'>Update</button>" : "") : "<button class='act' data-ps-install='" + esc(r.fullName) + "'>Install</button>") + "</div>";
+    }).join("") : "<p style='color:var(--dim)'>No navi-shards repos found yet.</p>";
+  else h += "<p style='color:var(--dim)'>Search GitHub for the navi-shards topic — inspect shows the card and the full markdown before any install.</p>";
+  return h + "</div>";
+}
+function wirePersonaStudio(mainEl) {
+  if (CONFIG.backend !== "live") return;
+  if (psDraft && !psVerify) { psRunVerify(); psPaintCard(); }
+  var post = function (path, body) { return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); }); };
+  var nb = document.getElementById("ps-new-blank");
+  if (nb) nb.onclick = function () { post("/api/shards/template", {}); fetch("/api/shards/template").then(function (r) { return r.json(); }).then(function (j) { psSetDraft(j.blank, "Blank scaffold — the verification bar names what the manifest still needs."); }); };
+  var nt = document.getElementById("ps-new-template");
+  if (nt) nt.onclick = function () { fetch("/api/shards/template").then(function (r) { return r.json(); }).then(function (j) { psSetDraft(j.template, "The guaranteed template — structurally certain to install, apply, and stand in the assembly; replace the placeholder prose with the persona."); }); };
+  var fc = document.getElementById("ps-from-current");
+  if (fc) fc.onclick = function () { post("/api/shards/save-current", {}).then(function (j) { if (j.ok) psSetDraft(j.text, "Your current Navi, as a draft shard — Soul itself is untouched; this is the migration offer, not an event."); else { psMsg = j.error || "That draft could not be made."; render(); } }); };
+  ["ps-name", "ps-desc", "ps-author", "ps-ver", "ps-color"].forEach(function (id) {
+    var el = document.getElementById(id);
+    if (el) el.oninput = function () { psSyncFormToText(); psPaintCard(); psRunVerify(); };
+  });
+  var ta = document.getElementById("ps-doc");
+  if (ta) ta.oninput = function () { psDraft.text = ta.value; psPaintCard(); psRunVerify(); };
+  var inst = document.getElementById("ps-install");
+  if (inst) inst.onclick = function () {
+    if (psVerify && psVerify.state === "blocked") { psMsg = "Blocked — the bar names the problems; Apply and Install refuse while blocked."; render(); return; }
+    var f = psFm(psDraft.text); var slug = (f.name || "shard").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "shard";
+    var files = {}; files[slug + ".md"] = psDraft.text;
+    post("/api/shards/install", { files: files, source: "local" }).then(function (j) { psMsg = j.ok ? "Installed to the Deck — application is a further deliberate act, there or here: the Deck's Apply, or the quick menu." : (j.error || "Install refused."); deckData = null; render(); });
+  };
+  var pub = document.getElementById("ps-publish");
+  if (pub) pub.onclick = function () {
+    if (psVerify && psVerify.state === "blocked") { psMsg = "Blocked — Publish refuses while the bar reads blocked."; render(); return; }
+    var repo = (document.getElementById("ps-repo") || {}).value || "";
+    post("/api/shards/publish", { text: psDraft.text, repo_name: repo }).then(function (j) { psMsg = j.ok ? "Published — the repo carries the navi-shards topic, the .md, and its rendered card." : (j.error || "Publish failed."); render(); });
+  };
+  var pv = document.getElementById("ps-preview-btn");
+  if (pv) pv.onclick = function () {
+    var msg = (document.getElementById("ps-preview-msg") || {}).value || "";
+    post("/api/shards/preview", { text: psDraft.text, message: msg }).then(function (j) { psPreview = j; if (!j.ok) psMsg = j.error || "Preview refused."; render(); });
+  };
+  var cr = document.getElementById("ps-cat-refresh");
+  if (cr) cr.onclick = function () { fetch("/api/shards/catalog").then(function (r) { return r.json(); }).then(function (j) { psCatalog = j; render(); }); };
+  mainEl.querySelectorAll("[data-ps-inspect]").forEach(function (b) { b.onclick = function () { var full = b.getAttribute("data-ps-inspect"); fetch("/api/shards/inspect?repo=" + encodeURIComponent(full)).then(function (r) { return r.json(); }).then(function (j) { if (j.ok) { psInspect = { repo: full, markdown: j.markdown, manifest: j.manifest }; } else psMsg = j.error || "Inspect failed."; render(); }); }; });
+  mainEl.querySelectorAll("[data-ps-install]").forEach(function (b) { b.onclick = function () { post("/api/shards/install", { full_name: b.getAttribute("data-ps-install") }).then(function (j) { psMsg = j.ok ? "Installed — find it in the ChipDeck's shard section." : (j.error || "Install refused."); deckData = null; render(); }); }; });
+  mainEl.querySelectorAll("[data-ps-update]").forEach(function (b) { b.onclick = function () { post("/api/shards/install", { full_name: b.getAttribute("data-ps-update") }).then(function (j) { psMsg = j.ok ? "Updated to the repo's current version." : (j.error || "Update refused."); deckData = null; render(); }); }; });
+  var ii = document.getElementById("ps-inspect-install");
+  if (ii) ii.onclick = function () { if (psInspect) post("/api/shards/install", { full_name: psInspect.repo }).then(function (j) { psMsg = j.ok ? "Installed — find it in the ChipDeck's shard section." : (j.error || "Install refused."); psInspect = null; deckData = null; render(); }); };
+  var ic = document.getElementById("ps-inspect-close");
+  if (ic) ic.onclick = function () { psInspect = null; render(); };
+}
+
+function deckSleeveShard(s) {
+  // Chapter 0.9 Build C (section 3.4): an installed shard's
+  // sleeve — its card (rendered from the manifest by the
+  // bridge), name, description, color accent, version, the
+  // active mark, and provenance (author / source / update via
+  // Management). A malformed shard's refusal stands ON ITS
+  // OWN CARD, by name — never a silent no-op.
+  var hex = s.colorHex || "#8B5CF6";
+  var prov = "by " + esc(s.author || "unknown") + " · " + esc(s.source === "github" ? (s.sourceRef || "GitHub") : "local");
+  return "<div class='sleeve' style='border:1px solid " + hex + "'>"
+    + "<img class='sleeve-img' src='/api/shards/card.svg?slug=" + encodeURIComponent(s.slug) + "' alt='The persona shard card for " + esc(s.name) + "' style='width:160px;height:100px;image-rendering:auto'>"
+    + "<div class='sleeve-name' style='color:" + hex + "'>" + esc(s.name) + (s.active ? " · ACTIVE" : "") + "</div>"
+    + "<div class='sleeve-state'>Persona shard · v" + esc(s.version || "") + "<br>" + esc(s.description || "") + "<br>" + prov + "<br>sha256 " + esc(String(s.digest || "").slice(0, 12)) + "…</div>"
+    + (s.refusal ? "<div class='sleeve-state' style='color:#f87171'>" + esc(s.refusal) + "</div>" : "")
+    + "<div class='deck-actions'>"
+    + (s.active ? "<button class='ghost' data-deckshardclear='1' aria-label='Clear the active shard — back to no shard'>Clear</button>"
+                : "<button class='act' data-deckshardapply='" + esc(s.slug) + "' aria-label='Apply shard " + esc(s.name) + "'>Apply</button>")
+    + "<button class='ghost' data-deckshardstudio='" + esc(s.slug) + "' aria-label='Open shard " + esc(s.name) + " in Persona Studio'>Studio</button>"
+    + "<button class='ghost' data-deckshardremove='" + esc(s.slug) + "' aria-label='Remove shard " + esc(s.name) + "'>Remove</button>"
+    + "</div></div>";
+}
 function deckHtml() {
   var h = "<h3>ChipDeck</h3>";
   h += "<p style='color:var(--dim)'>The binder: everything on this machine that rides a picture — chips, Apex | Mesh pairing cards, knowledge cartridges — each sleeve holding the actual picture, its state, and its actions. What never rides a picture stays out: Soul, Memory, settings, the Vault, and keys live in backups, never in cartridges.</p>";
@@ -16909,6 +17170,9 @@ function deckHtml() {
   h += deckData.chips.length ? "<div class='deck-grid'>" + deckData.chips.map(deckSleeveChip).join("") + "</div>" : "<p style='color:var(--dim)'>No chips yet — install one from Navi User Repo (NUR), forge one in Chip Studio, or drop its picture above.</p>";
   h += "<h3 style='margin-top:16px'>Apex | Mesh cards · " + deckData.meshCards.length + "</h3>";
   h += deckData.meshCards.length ? "<div class='deck-grid'>" + deckData.meshCards.map(deckSleeveMesh).join("") + "</div>" : "<p style='color:var(--dim)'>No pairing cards on file — cards land in config/mesh/cards/ when a backup restores them; your own card is on the Mesh page.</p>";
+  var shards = deckData.shards || [];
+  h += "<h3 style='margin-top:16px'>Persona shards · " + shards.length + "</h3>";
+  h += shards.length ? "<div class='deck-grid'>" + shards.map(deckSleeveShard).join("") + "</div>" : "<p style='color:var(--dim)'>No shards yet — make one in Persona Studio (Navi section), or install one through Management under the navi-shards topic.</p>";
   h += "<h3 style='margin-top:16px'>Knowledge cartridges · " + deckData.ragPacks.length + "</h3>";
   h += deckData.ragPacks.length ? "<div class='deck-grid'>" + deckData.ragPacks.map(deckSleeveRag).join("") + "</div>" : "<p style='color:var(--dim)'>No knowledge packs yet — forge or install one on the RAG tab and its cartridge picture shows here.</p>";
   return h;
@@ -17232,12 +17496,12 @@ function render() {
       } else if (m.who === "NAVI" && m.text) {
         var mt = stripLeadStamps(m.text);
         if (isBriefDoc(mt)) {
-          h += "<div class='brief-doc'>" + briefListHtml(mt, true) + "</div>"; if (m.who === "NAVI") h += pillRow(m.mesh, m.sources);
+          h += "<div class='brief-doc'>" + briefListHtml(mt, true) + "</div>"; if (m.who === "NAVI") h += pillRow(m.mesh, m.sources, m.shard);
         } else if (!isCurrent && isLongNavi(mt)) {
           var openAttr = chatFoldState[foldKey] ? " open" : "";
           var lineCount = String(mt).split("\n").length;
-          h += "<details class='foldcard' data-fold='" + esc(foldKey) + "'" + openAttr + "><summary>Navi reply · " + esc(firstHintLine(mt, true)) + " · " + lineCount + " lines · " + String(mt).length + " chars</summary><div class='md'>" + mdToHtml(stripCite(mt)) + "</div>" + pillRow(m.mesh, m.sources) + "</details>";
-        } else { h += "<div class='md'>" + mdToHtml(stripCite(mt)) + "</div>"; if (m.who === "NAVI") h += pillRow(m.mesh, m.sources); }
+          h += "<details class='foldcard' data-fold='" + esc(foldKey) + "'" + openAttr + "><summary>Navi reply · " + esc(firstHintLine(mt, true)) + " · " + lineCount + " lines · " + String(mt).length + " chars</summary><div class='md'>" + mdToHtml(stripCite(mt)) + "</div>" + pillRow(m.mesh, m.sources, m.shard) + "</details>";
+        } else { h += "<div class='md'>" + mdToHtml(stripCite(mt)) + "</div>"; if (m.who === "NAVI") h += pillRow(m.mesh, m.sources, m.shard); }
       } else if (m.text) h += "<div>" + esc(m.text) + "</div>";
       if (m.exec) {
         if (!isCurrent) {
@@ -17556,6 +17820,8 @@ function render() {
     }
   } else if (view === "ChipDeck") {
     h += deckHtml();
+  } else if (view === "PersonaStudio") {
+    h += personaStudioHtml();
   } else if (view === "NocturneRow") {
     h += rowViewHtml();
   } else if (view === "WarRoom") {
@@ -17932,7 +18198,7 @@ function sendChat(text) {
     // route to /api/chat even while the model is disconnected, so
     // command-line mode cannot swallow the request as a shell line.
     naviThinking = true; render();
-    liveChat(text).then(function (r) { naviThinking = false; if (r && r.modelState) { modelStateNotice = { state: r.modelState, note: r.modelStateNote || null }; render(); return; } messages.push({ who: "NAVI", text: r.text, exec: r.exec, sources: r.sources || null, operation: r.operation || null, ts: Date.now() }); persist(); render(); })
+    liveChat(text).then(function (r) { naviThinking = false; if (r && r.modelState) { modelStateNotice = { state: r.modelState, note: r.modelStateNote || null }; render(); return; } messages.push({ who: "NAVI", text: r.text, exec: r.exec, sources: r.sources || null, shard: r.shard || null, operation: r.operation || null, ts: Date.now() }); persist(); render(); })
       .catch(function () { naviThinking = false; messages.push({ who: "NAVI", text: "The bridge could not be reached to run that DHD operation.", exec: null, ts: Date.now() }); persist(); render(); });
     return;
   }
@@ -17971,7 +18237,7 @@ function sendChat(text) {
       // unorderable against clear epochs and merge sorts,
       // and the reply-leg cannot travel on equal standing
       // with the operator's (stamped) turns without one.
-      var nm = { who: "NAVI", text: r.text, exec: r.exec, sources: r.sources || null, operation: r.operation || null, mesh: r.mesh || null, ts: Date.now() };
+      var nm = { who: "NAVI", text: r.text, exec: r.exec, sources: r.sources || null, shard: r.shard || null, operation: r.operation || null, mesh: r.mesh || null, ts: Date.now() };
       // Navi Mesh (build .85): the first mesh-served reply of a
       // session raises the notice card under the message — the
       // operator should never learn borrowing happened only from
@@ -19154,6 +19420,8 @@ function wire() {
         .then(function (j) { ragForgeMsg = j.ok ? "Packaged — the pack is in rag-packs/, active and ready. Ask her something it knows, or list packs with /rag in chat." : (j.error || "Packaging failed."); if (j.ok) { ragForgeDocs = []; ragPacksState = null; ragTab = "packs"; } render(); })
         .catch(function () { ragForgeMsg = "The bridge didn't answer."; render(); });
     };
+  } else if (view === "PersonaStudio") {
+    wirePersonaStudio(mainEl);
   } else if (view === "ChipDeck") {
     if (CONFIG.backend === "live" && !deckData) {
       fetch("/api/deck").then(gateGuard).then(function (r) { return r.json(); }).then(function (j) { deckData = j; if (view === "ChipDeck") render(); }).catch(function () {});
@@ -19188,6 +19456,10 @@ function wire() {
     mainEl.querySelectorAll("[data-deckstudio]").forEach(function (b) { b.onclick = function () { loadChipIntoStudio(b.getAttribute("data-deckstudio"), function () { view = "Chips"; chipsTab = "studio"; deckMsg = ""; render(); }, function (msg) { deckMsg = msg; render(); }); }; });
     mainEl.querySelectorAll("[data-deckuninstall]").forEach(function (b) { b.onclick = function () { var full = b.getAttribute("data-deckuninstall"); var lc = deckData && deckData.chips ? deckData.chips.filter(function (x) { return (x.sourceKey || ("local/" + String(x.file || "").replace(/.png$/i, ""))) === full; })[0] : null; if (lc && lc.locallyEdited && !window.confirm("This chip has local edits — uninstalling removes the cartridge and your edits with it. Uninstall anyway?")) return; deckPost("/api/chips/delete", { full_name: full }, function (j) { deckMsg = j.ok ? "Uninstalled — cartridge and record are gone." : (j.error || "Uninstall failed."); }); }; });
     mainEl.querySelectorAll("[data-deckunpair]").forEach(function (b) { b.onclick = function () { deckPost("/api/mesh/peers/remove", { nodeId: b.getAttribute("data-deckunpair") }, function (j) { deckMsg = j.ok ? "Unpaired — the card picture stays in the binder; the pairing is gone." : "Unpair failed."; }); }; });
+    mainEl.querySelectorAll("[data-deckshardapply]").forEach(function (b) { b.onclick = function () { deckPost("/api/shards/apply", { slug: b.getAttribute("data-deckshardapply") }, function (j) { deckMsg = j.ok ? "Applied — the shard shapes her from the next turn, and its pill receipts it under her posts." : (j.error || "Apply refused."); }); }; });
+    mainEl.querySelectorAll("[data-deckshardclear]").forEach(function (b) { b.onclick = function () { deckPost("/api/shards/apply", { slug: null }, function (j) { deckMsg = j.ok ? "Cleared — no shard is applied; she answers as herself, unadorned." : (j.error || "Clear failed."); }); }; });
+    mainEl.querySelectorAll("[data-deckshardremove]").forEach(function (b) { b.onclick = function () { deckPost("/api/shards/remove", { slug: b.getAttribute("data-deckshardremove") }, function (j) { deckMsg = j.ok ? "Removed — the shard's file, index, and record are gone." : (j.error || "Remove failed."); }); }; });
+    mainEl.querySelectorAll("[data-deckshardstudio]").forEach(function (b) { b.onclick = function () { openShardInStudio(b.getAttribute("data-deckshardstudio")); }; });
     mainEl.querySelectorAll("[data-deckragtoggle]").forEach(function (b) { b.onclick = function () { deckPost("/api/rag/toggle", { full_name: b.getAttribute("data-deckragtoggle"), active: !b.getAttribute("data-active") }, function (j) { deckMsg = j.ok ? "" : (j.error || "Toggle failed."); }); }; });
     mainEl.querySelectorAll("[data-deckragdelete]").forEach(function (b) { b.onclick = function () { deckPost("/api/rag/delete", { full_name: b.getAttribute("data-deckragdelete") }, function (j) { deckMsg = j.ok ? "Removed — the pack's documents and index are gone." : (j.error || "Remove failed."); }); }; });
   } else if (view === "Settings") {
