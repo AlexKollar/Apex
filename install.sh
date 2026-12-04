@@ -1838,40 +1838,18 @@ WantedBy=default.target
 EOF_UNITS
 fi
 
-# The model file: carried across above when one exists; a first
-# install downloads it into the STAGE — a failed download aborts
-# here, with the live tree (if any) entirely untouched.
-if [ -f "$STAGE_DIR/navi.llamafile" ] && is_html_file "$STAGE_DIR/navi.llamafile"; then
-  rm -f "$STAGE_DIR/navi.llamafile"
-fi
-if [ ! -f "$STAGE_DIR/navi.llamafile" ]; then
-  echo "==> Downloading the Navi llamafile"
-  echo "    from: $LLAMAFILE_URL"
-  echo "    pinned sha256 (#184): $LLAMAFILE_SHA256"
-  # The download lands verified or not at all (#184): a temp
-  # name, sha256sum -c against the pin, a move into place only
-  # on a match — see fetch_llamafile_verified above. Its exit
-  # codes keep the two failures apart: 2 is a failed download,
-  # 1 is the named integrity refusal (already printed there).
-  _llama_rc=0
-  fetch_llamafile_verified "$STAGE_DIR/navi.llamafile" "$LLAMAFILE_URL" "$LLAMAFILE_SHA256" || _llama_rc=$?
-  if [ "$_llama_rc" -eq 1 ]; then
-    echo "ERROR: aborting on the llamafile integrity refusal above — the live tree is untouched." >&2
-    echo "       The staged tree is left at $STAGE_DIR for inspection; nothing was stopped or replaced." >&2
-    exit 1
-  fi
-  if [ "$_llama_rc" -ne 0 ]; then
-    echo "ERROR: the model download failed — aborting with the live tree untouched." >&2
-    echo "       The staged tree is left at $STAGE_DIR for inspection; nothing was stopped or replaced." >&2
-    exit 1
-  fi
-  echo "    llamafile verified against the pinned sha256 (#184) — in place."
-  if is_html_file "$STAGE_DIR/navi.llamafile"; then
-    rm -f "$STAGE_DIR/navi.llamafile"
-    echo "ERROR: the download produced an HTML page, not the llamafile binary." >&2
-    echo "       Expected the file itself from: $LLAMAFILE_URL" >&2
-    exit 1
-  fi
+# Chapter 0.9 Build A (engine decoupling): ZERO ENGINE BYTES.
+# The installer no longer downloads an engine, ever. An existing
+# seat's navi.llamafile was carried across above and is adopted
+# in place; a fresh seat installs complete and offline with no
+# engine, and the engine arrives only when the operator downloads
+# it from Settings -> Persona (bridge-managed, digest-verified
+# against the engine manifest) or is borrowed over the Mesh.
+# The updater/installer never deletes an engine file.
+if [ -f "$STAGE_DIR/navi.llamafile" ]; then
+  echo "    navi.llamafile present (carried/adopted in place) \u2014 no download, no re-fetch"
+else
+  echo "    no local engine on this seat \u2014 Apex installs complete without one (Settings -> Persona offers the download)"
 fi
 chmod +x "$STAGE_DIR/navi.llamafile" 2>/dev/null || true
 chmod +x "$STAGE_DIR/bridge.py" "$STAGE_DIR/start.sh" "$STAGE_DIR/run-llamafile.sh" 2>/dev/null || true
@@ -2968,7 +2946,8 @@ if [ "$STARTUP" = "boot" ]; then
   _svc_ok=1
   [ -n "$_aim_failed" ] && _svc_ok=""
   systemctl --user daemon-reload || _svc_ok=""
-  if [ -n "$_svc_ok" ]; then systemctl --user enable --now navi-llamafile.service || _svc_ok=""; fi
+  # Chapter 0.9 Build A: no engine on this seat = no engine unit enabled; the bridge stands alone.
+  if [ -n "$_svc_ok" ] && [ -f "$INSTALL_DIR/navi.llamafile" ]; then systemctl --user enable --now navi-llamafile.service || _svc_ok=""; fi
   if [ -n "$_svc_ok" ]; then systemctl --user enable --now navi-bridge.service || _svc_ok=""; fi
   if [ -n "$_svc_ok" ]; then
     echo "    services enabled: navi-llamafile.service, navi-bridge.service"

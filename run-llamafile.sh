@@ -26,4 +26,9 @@ except Exception:
 PY
 )"
 # shellcheck disable=SC2086
+# Chapter 0.9 Build A: no local engine is a stated fact, not a crash loop.
+if [ ! -x ./navi.llamafile ]; then
+  echo "run-llamafile: no navi.llamafile on this seat — engine source is Mesh/None until the operator downloads it (Settings -> Persona)" >&2
+  exit 0
+fi
 exec ./navi.llamafile --server --v2 $FLAGS

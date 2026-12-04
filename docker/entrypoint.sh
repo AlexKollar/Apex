@@ -31,12 +31,14 @@ fi
 cd "$APP"
 python3 docker/first_boot.py
 
-if [ ! -f ./navi.llamafile ]; then
-  echo "Apex container: downloading the model (navi.llamafile) — first run only; it is kept in the data volume."
-  curl -fL --retry 3 -o navi.llamafile.part \
-    "https://huggingface.co/saintssec/navi.llamafile/resolve/main/navi.llamafile"
-  chmod +x navi.llamafile.part
-  mv navi.llamafile.part navi.llamafile
+# Chapter 0.9 Build A: zero engine bytes — the container never
+# downloads an engine. A volume-carried navi.llamafile is adopted
+# in place; otherwise the node runs engineless (Mesh/None) until
+# the operator downloads from Settings -> Persona.
+if [ -f ./navi.llamafile ]; then
+  echo "Apex container: local engine present in the volume — adopted in place."
+else
+  echo "Apex container: no local engine — running engineless until the operator chooses one (Settings -> Persona / Engine)."
 fi
 
 exec ./start.sh --headless

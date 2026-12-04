@@ -13,10 +13,9 @@
 # volume, by the bridge's own machinery (docker/first_boot.py).
 # A shipped keypair would make every copy the same node; a
 # shipped access code would be a vulnerability, not a feature.
-# The model binary is not baked in either: the entrypoint
-# downloads navi.llamafile once, on first run, to the volume —
-# the installer's own pattern — so the image stays small and
-# the model persists across container replacements.
+# The model binary is not baked in and is never downloaded by
+# the image or entrypoint (Chapter 0.9): engines arrive only by
+# the operator's bridge-managed download, or are borrowed.
 #
 # The pristine tree rides at /opt/navi-apex-dist; the data
 # volume mounts at /opt/navi-apex and is seeded from it on

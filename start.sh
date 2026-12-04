@@ -134,7 +134,7 @@ else
     sleep 1
   done
   elif [ -z "$LLAMA_HANDLED" ] && [ -n "$LLAMA_MAY_SPAWN" ]; then
-  echo "navi.llamafile is not in $(pwd) — the model server cannot start until the installer downloads it." >&2
+  echo "navi.llamafile is not in $(pwd) — no local engine on this seat (Chapter 0.9: the installer ships zero engine bytes). The bridge runs at full strength; download the engine from Settings -> Persona, or choose a Mesh source in Settings -> Engine." >&2
   fi
 fi
 

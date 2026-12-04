@@ -499,7 +499,7 @@ DEFAULT_PERSONA = (
 # in observation order, and a slice byte-identical to a state
 # the disk has already moved past is stale, while a novel
 # slice — any genuine mutation — always wins.
-_SLICE_GUARD_KEYS = ("mesh", "federation")
+_SLICE_GUARD_KEYS = ("mesh", "federation", "engine")
 _SLICE_LEDGER = {k: {} for k in _SLICE_GUARD_KEYS}
 _SLICE_SEQ = {k: 0 for k in _SLICE_GUARD_KEYS}
 _SLICE_BASES = {}
@@ -29240,6 +29240,241 @@ def speak_reply(text, cfg):
         return {"ok": False, "error": "Playback failed: " + str(e)}
 
 
+# -- Engine decoupling (Chapter 0.9, Build A) --------------------
+# One bridge-owned engine state, read/written by every surface:
+# config["engine"] = {source, meshPeerNodeId, version, download{...}}
+# source in local|mesh|none. Adoption: no stored source + binary
+# on disk -> local; no binary -> none. A completed download NEVER
+# flips source. Failover is ask-first, never silent.
+ENGINE_HF_URL = "https://huggingface.co/saintssec/navi.llamafile/resolve/main/navi.llamafile"
+ENGINE_PIN_SHA256 = "d2d0858c7be2567b8d54d01ae606a62be4aae9f46447bd0450f4df141d0dbcd6"
+ENGINE_PIN_SIZE = 3274856644
+ENGINE_PIN_VERSION = "navi-llamafile-2026-11-16"
+ENGINE_REFUSAL_MESH = "No lending seat introduced yet \u2014 introduce one, or download the local engine"
+ENGINE_REFUSAL_LOCAL = "No local engine on disk yet \u2014 download it here; the source flips only when the engine is actually present and digest-verified."
+ENGINE_EMPTY_TEXT = "Navi isn't running on this seat yet. No engine source is chosen: download her engine for this seat (Settings \u2192 Persona), or choose a lending seat over the Mesh (Settings \u2192 Engine). Nothing here is pretending a model is running."
+_ENGINE_DL = {"thread": None}
+_ENGINE_DL_LOCK = threading.Lock()
+
+def engine_binary_path(cfg=None):
+    cfg = cfg if isinstance(cfg, dict) else {}
+    dirs = []
+    if cfg.get("install_dir"):
+        dirs.append(os.path.expanduser(str(cfg["install_dir"])))
+    dirs.append(ROOT)
+    for d in dirs:
+        for name in ("navi.llamafile", "navi.llamafile.exe"):
+            p = os.path.join(d, name)
+            if os.path.isfile(p):
+                return p
+    return None
+
+def engine_partial_path(cfg=None):
+    cfg = cfg if isinstance(cfg, dict) else {}
+    base = os.path.expanduser(str(cfg["install_dir"])) if cfg.get("install_dir") else ROOT
+    return os.path.join(base, "navi.llamafile.partial")
+
+def engine_manifest(cfg=None):
+    cfg = cfg if isinstance(cfg, dict) else {}
+    raw = cfg.get("engine") if isinstance(cfg.get("engine"), dict) else {}
+    man = raw.get("manifest") if isinstance(raw.get("manifest"), dict) else {}
+    sources = man.get("sources") if isinstance(man.get("sources"), list) and man.get("sources") else None
+    if not sources:
+        sources = [{"id": "huggingface", "label": "Hugging Face (public source of record)", "url": ENGINE_HF_URL}]
+        mirror = str(man.get("gitlabMirrorUrl") or raw.get("gitlabMirrorUrl") or os.environ.get("NAVI_ENGINE_GITLAB_MIRROR_URL") or "")
+        # House GitLab mirror URL is NOT present anywhere in the
+        # pre-0.9 tree [to confirm at bake time: no engine mirror
+        # URL exists in install.sh/bridge.py/config]. The slot is
+        # config/env driven; when unset it is named, never invented.
+        sources.append({"id": "gitlab-mirror", "label": "House GitLab mirror", "url": mirror, "configured": bool(mirror)})
+    return {"version": str(man.get("version") or ENGINE_PIN_VERSION),
+            "sha256": str(man.get("sha256") or ENGINE_PIN_SHA256).lower(),
+            "size": int(man.get("size") or ENGINE_PIN_SIZE),
+            "sources": sources}
+
+def engine_settings(cfg):
+    cfg = cfg if isinstance(cfg, dict) else {}
+    raw = cfg.get("engine") if isinstance(cfg.get("engine"), dict) else {}
+    present = engine_binary_path(cfg) is not None
+    source = str(raw.get("source") or "").strip().lower()
+    if source not in ("local", "mesh", "none"):
+        source = "local" if present else "none"
+    dl = raw.get("download") if isinstance(raw.get("download"), dict) else {}
+    state = str(dl.get("state") or ("ready" if present else "not_downloaded"))
+    if present and state in ("not_downloaded",):
+        state = "ready"
+    if not present and state == "ready":
+        state = "not_downloaded"
+    return {"source": source,
+            "meshPeerNodeId": str(raw.get("meshPeerNodeId") or ""),
+            "version": str(raw.get("version") or ""),
+            "download": {"state": state,
+                         "bytesDone": int(dl.get("bytesDone") or 0),
+                         "total": int(dl.get("total") or 0),
+                         "error": str(dl.get("error") or ""),
+                         "sourceId": str(dl.get("sourceId") or ""),
+                         "updatedAt": dl.get("updatedAt")}}
+
+def _engine_save(cfg, eng):
+    fresh = load_config()
+    fresh["engine"] = eng
+    save_config(fresh)
+    return engine_settings(load_config())
+
+def _engine_raw(cfg=None):
+    cfg = load_config() if cfg is None else cfg
+    raw = cfg.get("engine") if isinstance(cfg.get("engine"), dict) else {}
+    s = engine_settings(cfg)
+    out = dict(raw); out["source"] = s["source"]; out["meshPeerNodeId"] = s["meshPeerNodeId"]; out["download"] = s["download"]
+    if s["version"]: out["version"] = s["version"]
+    return out
+
+def engine_lending_peers(cfg):
+    try:
+        peers = mesh_settings(cfg)["borrow"]["peers"]
+    except Exception:
+        peers = []
+    return [p for p in peers if p.get("canBorrow")]
+
+def engine_state_payload(cfg=None):
+    cfg = load_config() if cfg is None else cfg
+    s = engine_settings(cfg); man = engine_manifest(cfg)
+    path = engine_binary_path(cfg); present = path is not None
+    size = 0
+    if present:
+        try: size = os.path.getsize(path)
+        except Exception: size = 0
+    peers = engine_lending_peers(cfg)
+    peer = next((p for p in peers if p["nodeId"] == s["meshPeerNodeId"]), peers[0] if peers else None)
+    if s["source"] == "local":
+        chip = "Local \u00b7 up" if present else "Local \u00b7 engine missing"
+    elif s["source"] == "mesh":
+        chip = ("Mesh \u00b7 " + (peer["name"] if peer else "no lender") + " \u00b7 selected")
+    else:
+        chip = "None \u2014 no engine yet"
+    version = s["version"] or (man["version"] if present and s["download"]["state"] == "ready" and s["version"] else ("adopted-in-place" if present else ""))
+    return {"source": s["source"], "present": present, "path": path or "",
+            "sizeOnDisk": size, "version": version,
+            "download": s["download"], "manifest": man,
+            "offerSize": man["size"], "offerVersion": man["version"],
+            "lendingPeers": [{"nodeId": p["nodeId"], "name": p["name"]} for p in peers],
+            "meshPeerNodeId": s["meshPeerNodeId"],
+            "chipText": chip, "localFirst": True, "failover": "ask",
+            "emptyState": (s["source"] == "none"), "emptyText": ENGINE_EMPTY_TEXT if s["source"] == "none" else ""}
+
+def engine_resolve(cfg=None):
+    """Per-turn resolution, once. Never silently changes source."""
+    cfg = load_config() if cfg is None else cfg
+    s = engine_settings(cfg); p = engine_state_payload(cfg)
+    if s["source"] == "local":
+        return {"route": "local" if p["present"] else "unavailable", "source": "local",
+                "error": "" if p["present"] else ENGINE_REFUSAL_LOCAL, "payload": p}
+    if s["source"] == "mesh":
+        peers = engine_lending_peers(cfg)
+        if not peers:
+            return {"route": "unavailable", "source": "mesh", "error": ENGINE_REFUSAL_MESH, "payload": p}
+        peer = next((x for x in peers if x["nodeId"] == s["meshPeerNodeId"]), peers[0])
+        return {"route": "mesh", "source": "mesh", "peer": peer, "error": "", "payload": p}
+    return {"route": "none", "source": "none", "error": ENGINE_EMPTY_TEXT, "payload": p}
+
+def engine_set_source(requested, peer_node_id=""):
+    requested = str(requested or "").strip().lower()
+    if requested not in ("local", "mesh", "none"):
+        return {"ok": False, "error": "Unknown engine source: " + requested, "engine": engine_state_payload()}
+    cfg = load_config(); before = engine_settings(cfg)
+    if requested == "mesh" and not engine_lending_peers(cfg):
+        return {"ok": False, "refused": True, "error": ENGINE_REFUSAL_MESH, "engine": engine_state_payload(cfg)}
+    if requested == "local" and not engine_binary_path(cfg):
+        return {"ok": False, "refused": True, "offerDownload": True, "error": ENGINE_REFUSAL_LOCAL, "engine": engine_state_payload(cfg)}
+    raw = _engine_raw(cfg); raw["source"] = requested
+    if peer_node_id: raw["meshPeerNodeId"] = str(peer_node_id)
+    stood = _engine_save(cfg, raw)
+    after = engine_state_payload()
+    return {"ok": stood["source"] == requested, "engine": after,
+            "previousSource": before["source"]}
+
+def _engine_dl_update(**kw):
+    cfg = load_config(); raw = _engine_raw(cfg)
+    dl = dict(raw.get("download") or {}); dl.update(kw); dl["updatedAt"] = time.time()
+    raw["download"] = dl; _engine_save(cfg, raw)
+
+def _engine_download_run(url, source_id=""):
+    man = engine_manifest(load_config()); total = man["size"]; want = man["sha256"]
+    partial = engine_partial_path(); dest = os.path.join(os.path.dirname(partial), "navi.llamafile")
+    done = 0
+    if os.path.isfile(partial):
+        try: done = os.path.getsize(partial)
+        except Exception: done = 0
+    _engine_dl_update(state="downloading", bytesDone=done, total=total, error="", sourceId=source_id)
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Apex-Engine-Download"})
+        if done:
+            req.add_header("Range", "bytes=%d-" % done)
+        try:
+            resp = urllib.request.urlopen(req, timeout=60)
+            status = getattr(resp, "status", 200)
+        except urllib.error.HTTPError as e:
+            if e.code == 416:
+                resp = None; status = 416
+            else: raise
+        if status == 200 and done:
+            done = 0  # server ignored Range: restart honestly
+        if resp is not None:
+            mode = "ab" if (done and status == 206) else "wb"
+            if mode == "wb": done = 0
+            with open(partial, mode) as f:
+                while True:
+                    chunk = resp.read(1024 * 256)
+                    if not chunk: break
+                    f.write(chunk); done += len(chunk)
+                    _engine_dl_update(state="downloading", bytesDone=done, total=total, error="", sourceId=source_id)
+        got = hashlib.sha256()
+        with open(partial, "rb") as f:
+            while True:
+                b = f.read(1024 * 1024)
+                if not b: break
+                got.update(b)
+        if got.hexdigest().lower() != want:
+            err = "digest mismatch: expected sha256 %s, got %s \u2014 download discarded, never marked ready; re-download offered" % (want, got.hexdigest())
+            try: os.remove(partial)
+            except Exception: pass
+            _engine_dl_update(state="failed", bytesDone=0, total=total, error=err, sourceId=source_id)
+            return {"ok": False, "error": err, "engine": engine_state_payload()}
+        os.replace(partial, dest)
+        try: os.chmod(dest, 0o755)
+        except Exception: pass
+        cfg = load_config(); raw = _engine_raw(cfg); raw["version"] = man["version"]
+        raw["download"] = {"state": "ready", "bytesDone": done, "total": total, "error": "", "sourceId": source_id, "updatedAt": time.time()}
+        _engine_save(cfg, raw)  # NOTE: source deliberately untouched
+        return {"ok": True, "engine": engine_state_payload()}
+    except Exception as e:
+        _engine_dl_update(state="failed", error="download failed: " + str(e), sourceId=source_id)
+        return {"ok": False, "error": "download failed: " + str(e), "engine": engine_state_payload()}
+
+def engine_download_start(source_id="", url_override=""):
+    man = engine_manifest(load_config())
+    src = next((x for x in man["sources"] if x.get("id") == source_id), None) if source_id else None
+    url = url_override or (src.get("url") if src else "") or man["sources"][0].get("url") or ""
+    if not url:
+        return {"ok": False, "error": "that engine source has no URL configured \u2014 the Hugging Face source is available", "engine": engine_state_payload()}
+    with _ENGINE_DL_LOCK:
+        t = _ENGINE_DL.get("thread")
+        if t is not None and t.is_alive():
+            return {"ok": True, "alreadyRunning": True, "engine": engine_state_payload()}
+        th = threading.Thread(target=lambda: _engine_download_run(url, source_id or "huggingface"), daemon=True)
+        _ENGINE_DL["thread"] = th; th.start()
+    return {"ok": True, "engine": engine_state_payload()}
+
+def engine_download_sync(source_id="", url_override=""):
+    """Synchronous download (bench + small/test manifests)."""
+    man = engine_manifest(load_config())
+    src = next((x for x in man["sources"] if x.get("id") == source_id), None) if source_id else None
+    url = url_override or (src.get("url") if src else "") or man["sources"][0].get("url") or ""
+    if not url:
+        return {"ok": False, "error": "no engine source URL configured", "engine": engine_state_payload()}
+    return _engine_download_run(url, source_id or "huggingface")
+# -- end engine decoupling (Build A) ------------------------------
+
 def llamafile_alive(endpoint):
     try:
         urllib.request.urlopen(endpoint.replace("/v1", "/"), timeout=2)
@@ -54809,6 +55044,7 @@ class Handler(BaseHTTPRequestHandler):
                 # renders it; config intent never speaks
                 # for the process here.
                 "engine": engine_compute_payload(cfg, endpoint),
+                "engineSource": engine_state_payload(cfg),
                 "publicServer": public_state_payload(cfg, self._client_is_loopback()),
                 # Build 15 (#161): the running case, read true —
                 # the status column shows which case is open the
@@ -54847,6 +55083,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"ok": True, "operation": _op})
             else:
                 self._send(404, {"ok": False, "error": "operation not found"})
+        elif self.path == "/api/engine/state":
+            self._send(200, {"ok": True, "engine": engine_state_payload(load_config())})
         elif self.path == "/api/hardware":
             self._send(200, {"profile": hardware_profile_view(load_config())})
         elif self.path == "/api/commands":
@@ -56226,7 +56464,7 @@ class Handler(BaseHTTPRequestHandler):
                     payload["spoken"] = speak_reply(_ireply, cfg)
                 self._send(200, payload)
                 return
-            if not llamafile_alive(endpoint):
+            if not llamafile_alive(endpoint) and engine_settings(cfg)["source"] != "mesh":
                 # Command-line mode: no model is connected, so the
                 # message itself is the command. A leading "$" is
                 # decoration and gets stripped.
@@ -56618,6 +56856,9 @@ class Handler(BaseHTTPRequestHandler):
                 _route = chat_route_get(str(data.get("chatId") or ""))
                 if data.get("meshLocal"):
                     _route = {"mode": "local"}
+                _eng_src = engine_settings(cfg)["source"]
+                if _eng_src == "none":
+                    _route = {"mode": "local"}  # empty state below; no borrow, no local
                 if not (_route and _route.get("mode") == "local"):
                     _ms = mesh_settings(cfg)
                     if _ms["enabled"] and _ms["borrow"]["enabled"] and _ms["borrow"]["peers"]:
@@ -56640,6 +56881,17 @@ class Handler(BaseHTTPRequestHandler):
                                 _case_open_text, _ibrief_text, _shared_brief),
                             cfg, _ms, route=_route)
                 if reply is None:
+                    _eng = engine_resolve(cfg)
+                    if _eng["route"] == "none":
+                        self._send(200, {"reply": ENGINE_EMPTY_TEXT, "exec": None, "mode": "engine-empty", "llamafile": "stopped", "engine": _eng["payload"]})
+                        return
+                    if _eng["route"] == "mesh":
+                        _offer = "local" if _eng["payload"]["present"] else None
+                        self._send(200, {"reply": "The Mesh engine source did not answer \u2014 no silent failover. " + (_eng["error"] or "The lending seat is unreachable."), "exec": None, "mode": "engine-failover", "llamafile": "stopped", "engineFailover": {"from": "mesh", "offer": _offer, "ask": True}, "engine": _eng["payload"]})
+                        return
+                    if _eng["route"] == "unavailable":
+                        self._send(200, {"reply": _eng["error"], "exec": None, "mode": "engine-unavailable", "llamafile": "stopped", "engine": _eng["payload"]})
+                        return
                     # Build 8 (#154): owner preemption — the
                     # owner's own work starting takes the machine
                     # from any FEDERATION borrow in flight (the
@@ -57768,6 +58020,16 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             self._send(200, {"ok": True, "doors": stood})
+            return
+        if self.path == "/api/engine/source":
+            data = self._body()
+            res = engine_set_source(data.get("source"), data.get("meshPeerNodeId") or "")
+            self._send(200, res)
+            return
+        if self.path == "/api/engine/download":
+            data = self._body()
+            res = engine_download_start(str(data.get("sourceId") or ""), str(data.get("url") or ""))
+            self._send(200, res)
             return
         if self.path == "/api/settings/rowsown-light":
             # Row's Own Light (v0.6.29e): the weight switch
