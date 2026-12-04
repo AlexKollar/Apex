@@ -10494,7 +10494,7 @@ function meshViewState() {
     tunnelPublicKey: m.tunnelPublicKey || "",
     borrowEnabled: b.enabled !== false, graceMs: b.graceMs != null ? b.graceMs : 2000,
     lendEnabled: !!l.enabled,
-    lend: { maxSharePercent: l.maxSharePercent != null ? l.maxSharePercent : 25, maxGenerationsPerHour: l.maxGenerationsPerHour != null ? l.maxGenerationsPerHour : 20, perPeerPerHour: l.perPeerPerHour != null ? l.perPeerPerHour : 10, idleOnly: l.idleOnly !== false, idleAfterSeconds: l.idleAfterSeconds != null ? l.idleAfterSeconds : 60 },
+    lend: { maxSharePercent: l.maxSharePercent != null ? l.maxSharePercent : 25, maxGenerationsPerHour: l.maxGenerationsPerHour != null ? l.maxGenerationsPerHour : 20, perPeerPerHour: l.perPeerPerHour != null ? l.perPeerPerHour : 10, idleOnly: l.idleOnly !== false, idleAfterSeconds: l.idleAfterSeconds != null ? l.idleAfterSeconds : 60, maxConcurrentBorrows: l.maxConcurrentBorrows != null ? l.maxConcurrentBorrows : 1, thermalPaused: l.thermalPaused === true },
     ledgerInBackup: !!m.ledgerInBackup, certNoticeSeen: !!m.certNoticeSeen, borrowing: false, lendingNow: false,
     headline: "",
     viaDhd: false,
@@ -11777,7 +11777,10 @@ function federationHtml() {
     }
     // Trust switches.
     h += "<div style='margin-top:12px;border-top:1px solid var(--line);padding-top:10px'><div style='color:var(--dim);font-size:11px;letter-spacing:.06em'>TRUST — THIS NODE'S POSTURE</div>" +
-      "<div class='row' style='margin-top:8px;flex-wrap:wrap;gap:8px'>" + fedSwitch(f.trustByDefault, "data-fed-trust='" + esc(f.id) + "'", "Trust-by-default for " + f.name) + "<span style='font-size:12px'><b>Trust-by-default (deep)</b> — the signed roster auto-pairs and auto-lends here. Turning it on is a crown act.</span></div>" +
+      "<div class='row' style='margin-top:8px;flex-wrap:wrap;gap:8px'>" + fedSwitch(f.trustByDefault, "data-fed-trust='" + esc(f.id) + "'", "Trust-by-default for " + f.name) + (f.foundingGrant
+        ? "<span style='font-size:12px'><b>Trust " + esc(f.name) + " by default</b> — the Founding Grant: this fedinet arrived baked into Apex and this flip stood ON at first run. The signed roster auto-pairs here, and this seat may borrow engine turns from roster members who lend. Turning it on again is a crown act; turning it OFF is never gated — it lands on the next turn, from any door.</span></div>"
+        : "<span style='font-size:12px'><b>Trust-by-default (deep)</b> — the signed roster auto-pairs and auto-lends here. Turning it on is a crown act.</span></div>") +
+      (f.role === "gateway" ? "<div class='row' style='margin-top:8px;flex-wrap:wrap;gap:8px'>" + fedSwitch(f.autoAdmit, "data-fed-autoadmit='" + esc(f.id) + "'", "Auto-admit knocks to " + f.name) + "<span style='font-size:12px'><b>Auto-admit (the gateway's standing instruction)</b> — a knock that proves its key is admitted on the spot and handed the signed roster; unticked, knocks wait in the pending list for your word.</span></div>" : "") +
       "<div class='row' style='margin-top:8px;flex-wrap:wrap;gap:8px'>" + fedSwitch(f.lendToNew, "data-fed-tick='" + esc(f.id) + "'", "Lend to new members automatically in " + f.name) + "<span style='font-size:12px'><b>Lend to new members automatically</b> — unticked, a member who joins later is pairing-only for this node until ticked.</span></div>" +
       "<div class='row' style='margin-top:8px;flex-wrap:wrap;gap:8px'><span style='font-size:12px'>Borrow cap (generations/hour across this fedinet, 0 = none)</span><input id='fed-cap-" + esc(f.id) + "' type='number' min='0' value='" + (f.borrowCap || 0) + "' style='width:90px;min-height:44px' aria-label='Borrow cap for " + esc(f.name) + "'><button class='ghost' data-fed-cap='" + esc(f.id) + "' style='min-height:44px'>Save cap</button></div>" +
       fedConfirmHtml(f.id) + "</div>";
@@ -11870,6 +11873,11 @@ function wireFederation() {
     var id = b.getAttribute("data-fed-tick");
     var f = (federationState.fedinets || []).filter(function (x) { return x.id === id; })[0];
     if (f) federationAct({ act: "tick", fedinetId: id, on: !f.lendToNew, badge: fedBadge() }, id);
+  }; });
+  qa("[data-fed-autoadmit]").forEach(function (b) { b.onclick = function () {
+    var id = b.getAttribute("data-fed-autoadmit");
+    var f = (federationState.fedinets || []).filter(function (x) { return x.id === id; })[0];
+    if (f) federationAct({ act: "auto-admit", fedinetId: id, on: !f.autoAdmit, badge: fedBadge() }, id);
   }; });
   qa("[data-fed-lend]").forEach(function (b) { b.onclick = function () {
     var pr = split(b.getAttribute("data-fed-lend"));
@@ -13247,7 +13255,9 @@ h += "<h4 style='margin:14px 0 0'>Lending</h4>";
       "<div class='row' style='margin-top:8px;flex-wrap:wrap;gap:6px'>" +
       "<label style='font-size:12px'>Share of each hour <input id='mesh-cap-share' type='number' min='1' max='100' step='1' value='" + (lend.maxSharePercent != null ? lend.maxSharePercent : 25) + "' aria-label='Lending cap — share of each hour, percent' style='width:84px;min-height:44px;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:4px;padding:8px'> %</label>" +
       "<label style='font-size:12px'>Generations per hour <input id='mesh-cap-gen' type='number' min='1' max='10000' step='1' value='" + (lend.maxGenerationsPerHour != null ? lend.maxGenerationsPerHour : 20) + "' aria-label='Lending cap — borrowed generations per hour' style='width:96px;min-height:44px;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:4px;padding:8px'></label>" +
-      "<label style='font-size:12px'>Per machine per hour <input id='mesh-cap-peer' type='number' min='1' max='10000' step='1' value='" + (lend.perPeerPerHour != null ? lend.perPeerPerHour : 10) + "' aria-label='Lending cap — borrowed generations per machine per hour' style='width:96px;min-height:44px;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:4px;padding:8px'></label></div>" +
+      "<label style='font-size:12px'>Per machine per hour <input id='mesh-cap-peer' type='number' min='1' max='10000' step='1' value='" + (lend.perPeerPerHour != null ? lend.perPeerPerHour : 10) + "' aria-label='Lending cap — borrowed generations per machine per hour' style='width:96px;min-height:44px;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:4px;padding:8px'></label>" +
+      "<label style='font-size:12px'>Borrowed sessions at once <input id='mesh-cap-conc' type='number' min='1' max='8' step='1' value='" + (lend.maxConcurrentBorrows != null ? lend.maxConcurrentBorrows : 1) + "' aria-label='Lending cap — borrowed sessions at once' style='width:84px;min-height:44px;background:var(--panel2);border:1px solid var(--line);color:var(--text);border-radius:4px;padding:8px'></label></div>" +
+      "<p style='color:var(--dim);font-size:12px'>Concurrency: the shipped default is <b>1</b> borrowed session at a time. Past the cap an ask is <b>refused by name</b> — never silently queued behind a stranger.</p>" +
       "<p style='color:var(--dim);font-size:12px'>Set these for the machine this is — a strong server can take far more than the shipped defaults (25%, 20 an hour, 10 per machine). Your card advertises what you set here, so a paired machine sees the real offer.</p>" +
       "<p style='color:var(--dim);font-size:12px'>Lending can only be turned ON here, on this machine's own dashboard — never through the DHD door. Turning it off works from anywhere you are signed in. When you lend, this machine's model reads prompts assembled on your paired machines to answer them; the bridge keeps none of their content — the ledger holds only who, which direction, and how long.</p>";
     // Build 7 (Fix F2): the idle-only override, in the same
@@ -13260,6 +13270,15 @@ h += "<h4 style='margin:14px 0 0'>Lending</h4>";
     h += lendIdleOnly
       ? "<p style='color:var(--dim);font-size:12px'>On: this machine lends only after " + (lend.idleAfterSeconds != null ? lend.idleAfterSeconds : 60) + " seconds of quiet. Turn it off and it lends without waiting to be idle.</p>"
       : "<p style='color:var(--dim);font-size:12px'>Off: this machine lends without waiting to be idle — borrowed generations run alongside your own work, and your own replies may slow down. The caps above still apply, and lending still serves one borrowed generation at a time.</p>";
+    // Build B: the thermal pause — the lender's named refusal
+    // when its hardware is throttled. The switch is the
+    // operator's own hand on it; a thermal watchdog's signal
+    // file can hold the same pause (the status row then reads
+    // thermally paused even with this switch off).
+    h += meshSwitchRow("mesh-thermal-pause", lend.thermalPaused === true, "Thermal pause", "Thermal pause — while on, borrowed turns are refused by name instead of degrading into silence");
+    h += lend.thermalPaused === true
+      ? "<p style='color:#f5b544;font-size:12px'>Paused: borrowers are told, by name, that lending is thermally paused here — and the Mesh status they probe says so too.</p>"
+      : "<p style='color:var(--dim);font-size:12px'>Off: no thermal pause stands. A throttled machine should pause rather than cook — and a borrower should hear the reason, not silence.</p>";
     if (m.lendEnabled) h += "<p><button type='button' class='ghost' id='mesh-stop' aria-label='Stop lending now — ends lending and aborts any borrowed generation in flight' style='min-height:44px;color:#f87171;border-color:#f87171'>Stop lending now</button></p>";
   h += "</div>";
   return h;
@@ -13356,6 +13375,8 @@ function wireMeshCard() {
   if (lend) lend.onclick = function () { var m = meshViewState(); meshSave({ lendEnabled: !m.lendEnabled }); };
   var idleOnly = document.getElementById("mesh-idle-only");
   if (idleOnly) idleOnly.onclick = function () { var m = meshViewState(); var l = m.lend || {}; meshSave({ idleOnly: l.idleOnly === false ? true : false }); };
+  var thermalPause = document.getElementById("mesh-thermal-pause");
+  if (thermalPause) thermalPause.onclick = function () { var m = meshViewState(); var l = m.lend || {}; meshSave({ thermalPaused: l.thermalPaused !== true }); };
   var save = document.getElementById("mesh-save");
   if (save) save.onclick = function () {
     var nameEl = document.getElementById("mesh-name");
@@ -13377,6 +13398,8 @@ function wireMeshCard() {
     if (shareEl) patch.maxSharePercent = parseInt(shareEl.value, 10);
     if (genEl) patch.maxGenerationsPerHour = parseInt(genEl.value, 10);
     if (peerCapEl) patch.perPeerPerHour = parseInt(peerCapEl.value, 10);
+    var concEl = document.getElementById("mesh-cap-conc");
+    if (concEl) patch.maxConcurrentBorrows = parseInt(concEl.value, 10);
     meshSave(patch);
   };
   var stop = document.getElementById("mesh-stop");
