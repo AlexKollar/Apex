@@ -2,8 +2,11 @@
 
 Apex opens in her own window — no web browser. Since v0.10.0e
 (the unfucked build) the window is a **Python shell**: PyGObject
-driving the operating system's own WebKitGTK (WebKit2 4.1 / GTK 3,
-or WebKitGtk 6.0 / GTK 4 where the seat carries the newer stack).
+driving the operating system's own WebKitGTK (WebKit 6.0 / GTK 4
+where the seat carries the newer stack, or WebKit2 4.1 / GTK 3).
+The backend loader probes the seat's typelib catalogue without
+pinning a Gtk version, then requires the chosen pair exactly
+once (v0.10.1e, #518).
 No Chromium is bundled, no Rust is compiled, and there is no shell
 binary at all — the installer verifies the runtime, stamps these
 sources, and start.sh runs `shell/apex_shell.py` with python3.

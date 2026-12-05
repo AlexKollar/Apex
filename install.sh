@@ -2729,7 +2729,7 @@ else
       fedora)  echo "  ***   dnf install python3-gobject gtk3 webkit2gtk4.1" >&2 ;;
       arch)    echo "  ***   pacman -S python-gobject gtk3 webkit2gtk-4.1" >&2 ;;
       bazzite) echo "  ***   a Fedora distrobox carrying python3-gobject + webkit2gtk4.1, or run Apex on a seat that carries them" >&2 ;;
-      *)       echo "  ***   python3 with PyGObject and the WebKitGTK introspection libraries (WebKit2 4.1 or WebKitGtk 6.0)" >&2 ;;
+      *)       echo "  ***   python3 with PyGObject and the WebKitGTK introspection libraries (WebKit 6.0 or WebKit2 4.1)" >&2 ;;
     esac
     echo "  *** Install them and re-run this installer, and her window verifies. Until then the" >&2
     echo "  *** dashboard still opens in your browser — nothing else about Apex changes." >&2

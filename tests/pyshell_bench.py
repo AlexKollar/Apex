@@ -39,17 +39,39 @@ no extraction, no harness crate:
      the three Python sources; the hash computes over the
      candidate sources, and one flipped byte changes it.
 
+  B. (v0.10.1e, #518) load_backend's decision, driven
+     with a fake gi that models a seat's typelib
+     catalogue and real gi's pinning: (a) no Gtk 4.0
+     typelib → the GTK 3 pair; (b) Gtk 4.0 + the WebKit
+     6.0 typelib → the GTK 4 pair via the "WebKit"
+     namespace (never "WebKitGtk"); (c) Gtk 4.0 present,
+     WebKit 6.0 absent — Alex's seat — → the GTK 3 pair
+     with no pin ever placed on Gtk 4.0; (d) neither pair
+     complete → BackendUnavailable naming the seat's
+     real gaps; (e) a chosen pair that still fails to
+     load → the refusal carries the REAL first failure.
+
+  R. (v0.10.1e, #518) start.sh's window step, run whole
+     against a fake seat (a stub shell whose --verify
+     verdict the bench controls, a stub bridge already
+     answering — adopted, as on the field seat): a verify
+     refusal lands the shell's own words on the terminal
+     and the browser fallback is attempted, with no
+     launch; a verify OK launches the shell.
+
 HONEST LEVEL: this sandbox has no PyGObject (import gi
 fails) and no display, so the GTK window itself is not
 opened here — load_backend's failure is itself asserted
 as the named BackendUnavailable the installer's --verify
 probe reports. What is proven: every decision the shell
 makes, the whole invoke door, the PTT state machine at
-its seams, the shim's contract, and the stamp contract.
-The live window — opens on Wayland, pop-out clicked,
-a real microphone transcribed — is Alex's field proof on
-the pulled build, named as owed in the release kit,
-never claimed here.
+its seams, the shim's contract, the stamp contract, the
+backend choice on the #518 seats, and the launcher's
+speaking window step. The live window — opens on
+Wayland, pop-out clicked, a real microphone
+transcribed — is Alex's field proof on the pulled
+build, named as owed in the release kit, never claimed
+here.
 
 Usage: python3 tests/pyshell_bench.py [tree dir]
 Exit 0 = all pass; 1 = a failure (named).
@@ -107,6 +129,109 @@ def main():
     else:
         check("P7: (seat carries PyGObject — backend load not benchable as a failure here)", True, "skipped by environment")
 
+    print("B: load_backend — the decision, driven with a fake gi (the #518 seats)")
+    import types as _types
+
+    def make_fake_gi(catalogue, fail_require=()):
+        # catalogue: {namespace: [versions]} — the seat's
+        # typelib catalogue, as GIRepository enumerates it.
+        # The fake models real gi's pinning exactly:
+        # require_version raises for an absent version and
+        # for a version contradicting an earlier pin.
+        calls = {"require": [], "imported": []}
+        repo_mod = _types.ModuleType("gi.repository")
+
+        class _Repo:
+            def enumerate_versions(self, ns):
+                return list(catalogue.get(ns, []))
+
+        class _GIRepository:
+            class Repository:
+                @staticmethod
+                def get_default():
+                    return _Repo()
+
+        repo_mod.GIRepository = _GIRepository
+        pins = {}
+
+        def repo_getattr(name):
+            if name in ("Gtk", "WebKit", "WebKit2", "GLib", "Gio"):
+                calls["imported"].append(name)
+                m = _types.ModuleType("gi.repository." + name)
+                m.__bench_ns__ = name
+                return m
+            raise AttributeError(name)
+
+        repo_mod.__getattr__ = repo_getattr
+        gi_mod = _types.ModuleType("gi")
+        gi_mod.repository = repo_mod
+
+        def require_version(ns, ver):
+            calls["require"].append((ns, ver))
+            if (ns, ver) in fail_require:
+                raise RuntimeError("bench: the %s %s typelib is corrupt" % (ns, ver))
+            if ns in pins and pins[ns] != ver:
+                raise ValueError("Namespace %s already requires version %s" % (ns, pins[ns]))
+            if ver not in catalogue.get(ns, []):
+                raise ValueError("Namespace %s not available for version %s" % (ns, ver))
+            pins[ns] = ver
+
+        gi_mod.require_version = require_version
+        return gi_mod, repo_mod, calls
+
+    def with_fake_gi(catalogue, fn, fail_require=()):
+        gi_mod, repo_mod, calls = make_fake_gi(catalogue, fail_require)
+        saved = {k: sys.modules.get(k) for k in ("gi", "gi.repository")}
+        sys.modules["gi"] = gi_mod
+        sys.modules["gi.repository"] = repo_mod
+        try:
+            return fn(gi_mod), calls
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    sys.modules.pop(k, None)
+                else:
+                    sys.modules[k] = v
+
+    be, calls = with_fake_gi({"Gtk": ["3.0"], "WebKit2": ["4.1"]},
+                             lambda g: mod.load_backend(gi=g))
+    check("B1 (a): no Gtk 4.0 typelib on the seat → the GTK 3 pair is chosen",
+          be["gtk4"] is False and calls["require"] == [("Gtk", "3.0"), ("WebKit2", "4.1")], str(calls["require"]))
+    be, calls = with_fake_gi({"Gtk": ["4.0", "3.0"], "WebKit": ["6.0"], "WebKit2": ["4.1"]},
+                             lambda g: mod.load_backend(gi=g))
+    check("B2 (b): Gtk 4.0 + the WebKit 6.0 typelib → the GTK 4 pair, required via the WebKit namespace",
+          be["gtk4"] is True and calls["require"] == [("Gtk", "4.0"), ("WebKit", "6.0")]
+          and "WebKit" in calls["imported"] and "WebKitGtk" not in calls["imported"], str(calls))
+    be, calls = with_fake_gi({"Gtk": ["4.0", "3.0"], "WebKit2": ["4.1"]},
+                             lambda g: mod.load_backend(gi=g))
+    check("B3 (c): Gtk 4.0 present, WebKit 6.0 absent (Alex's seat) → the GTK 3 pair, no pin ever placed on Gtk 4.0",
+          be["gtk4"] is False and ("Gtk", "4.0") not in calls["require"]
+          and calls["require"] == [("Gtk", "3.0"), ("WebKit2", "4.1")], str(calls["require"]))
+
+    def _both_incomplete(g):
+        try:
+            mod.load_backend(gi=g)
+            return ""
+        except mod.BackendUnavailable as e:
+            return str(e)
+
+    msg, calls = with_fake_gi({"Gtk": ["4.0"]}, _both_incomplete)
+    check("B4 (d): neither pair complete → BackendUnavailable naming the seat's real gaps, no pin mask",
+          "missing WebKit 6.0" in msg and "missing Gtk 3.0, WebKit2 4.1" in msg
+          and "already requires" not in msg, msg[:150])
+
+    def _chosen_fails(g):
+        try:
+            mod.load_backend(gi=g)
+            return ""
+        except mod.BackendUnavailable as e:
+            return str(e)
+
+    msg, calls = with_fake_gi({"Gtk": ["4.0"], "WebKit": ["6.0"]}, _chosen_fails,
+                              fail_require=(("WebKit", "6.0"),))
+    check("B5 (e): the chosen pair fails to load → the refusal carries the REAL first failure",
+          "GTK 4 / WebKit 6.0" in msg and "bench: the WebKit 6.0 typelib is corrupt" in msg, msg[:150])
+
     print("D: the invoke door — _dispatch over recorder windows")
     shell = object.__new__(mod.ApexShell)
     shell.be = {"gtk4": False}
@@ -160,6 +285,32 @@ def main():
         check("D9: shell_ptt_stop resolves from its worker with the transcript", bool(stop_hit) and stop_hit[0][1] is True and stop_hit[0][2].get("text") == "bench transcript", str(stop_hit))
         shell._dispatch(None, 11, "defenestrate", {})
         check("D10: an unknown command is refused BY NAME", resolved[-1] == (11, False, "unknown shell command: defenestrate"), str(resolved[-1]))
+
+        class FakeView:
+            def __init__(self): self.calls = []
+            def evaluate_javascript(self, *a): self.calls.append(("eval", a))
+            def run_javascript(self, *a): self.calls.append(("run", a))
+
+        shell.be = {"gtk4": True}
+        fv = FakeView()
+        shell._run_js(fv, "1+1")
+        check("D11: on the GTK 4 backend, _run_js speaks evaluate_javascript (the WebKit 6.0 name)",
+              fv.calls and fv.calls[0][0] == "eval" and fv.calls[0][1][0] == "1+1", str(fv.calls))
+        shell.be = {"gtk4": False}
+        fv2 = FakeView()
+        shell._run_js(fv2, "2+2")
+        check("D12: on the GTK 3 backend, _run_js speaks run_javascript (the WebKit2 4.1 name)",
+              fv2.calls == [("run", ("2+2", None, None))], str(fv2.calls))
+
+        class BareValue:
+            # The WebKit 6.0 script-message shape: the JSC
+            # value itself, no get_js_value() wrapper.
+            def to_string(self): return '{"id": 42, "cmd": "docs_window_open", "args": {}}'
+
+        before = len(resolved)
+        shell._on_message(None, BareValue())
+        check("D13: a bare JSC value (the WebKit 6.0 message shape) is read directly",
+              any(r[0] == 42 and r[1] is True for r in resolved[before:]), str(resolved[before:]))
     finally:
         mod.open_in_os_browser = real_browser
 
@@ -273,7 +424,7 @@ Promise.all([out.resolved, out.rejected]).then(([a, b]) => {
         j = json.loads(p.stdout.strip().splitlines()[-1])
     except Exception:
         j = {}
-    check("J1: the shim advertises the Python shell and its mic", j.get("flags") == {"python": True, "ptt": True, "shell": "0.10.0"}, json.dumps(j.get("flags")))
+    check("J1: the shim advertises the Python shell and its mic", j.get("flags") == {"python": True, "ptt": True, "shell": "0.10.1"}, json.dumps(j.get("flags")))
     check("J2: an invoke posts {id, cmd, args} to the shell's handler", (j.get("msg") or {}).get("cmd") == "open_docs_window" and isinstance((j.get("msg") or {}).get("id"), int), json.dumps(j.get("msg")))
     check("J3: a resolve lands the value on the promise", (j.get("resolved") or {}).get("ok") is True, json.dumps(j.get("resolved")))
     check("J4: a reject carries the shell's STRING verbatim (the page names strings)", (j.get("rejected") or {}).get("ok") is False and (j.get("rejected") or {}).get("e") == "the shell could not open a microphone: bench words", json.dumps(j.get("rejected")))
@@ -311,6 +462,117 @@ Promise.all([out.resolved, out.rejected]).then(([a, b]) => {
     open(cpath, "wb").write(raw)
     h2 = shell_hash(copy_dir, files)
     check("T5: one byte changed in apex_shell.py changes the stamp (the contract bites)", bool(h2) and h2 != h1, "%s vs %s" % (h1[:12], h2[:12]))
+
+    print("R: start.sh — the shell step always speaks (the #518 skip path, run whole)")
+    seat = os.path.join(scratch, "startsh-seat")
+    seat_shell = os.path.join(seat, "shell")
+    os.makedirs(seat_shell)
+    shutil.copy(os.path.join(tree, "start.sh"), os.path.join(seat, "start.sh"))
+    stub_shell = (
+        "#!/usr/bin/env python3\n"
+        "import os, sys\n"
+        "HERE = os.path.dirname(os.path.abspath(__file__))\n"
+        "MODE = os.environ.get('APEX_SHELL_STUB_MODE', 'ok')\n"
+        "if '--verify' in sys.argv:\n"
+        "    if MODE == 'refuse':\n"
+        "        print('apex-shell verify: her window cannot open on this seat: bench refusal words')\n"
+        "        sys.exit(3)\n"
+        "    print('apex-shell verify: OK (backend: bench)')\n"
+        "    sys.exit(0)\n"
+        "with open(os.path.join(HERE, 'launch.marker'), 'w') as f:\n"
+        "    f.write('launched')\n"
+        "sys.exit(0)\n")
+    with open(os.path.join(seat_shell, "apex_shell.py"), "w") as f:
+        f.write(stub_shell)
+    for dummy in ("bridge_shim.js", "ptt_recorder.py", "README.md"):
+        with open(os.path.join(seat_shell, dummy), "w") as f:
+            f.write("bench stub\n")
+    # The stamp, computed exactly as start.sh's
+    # shell_sources_hash computes it.
+    p = subprocess.run(
+        ["bash", "-c",
+         'files="apex_shell.py bridge_shim.js ptt_recorder.py"; '
+         'if [ -f shell/icons/icon.png ]; then files="$files icons/icon.png"; fi; '
+         'files="$files README.md"; '
+         '(cd shell && sha256sum $files | sha256sum)'],
+        cwd=seat, capture_output=True, text=True, timeout=30)
+    stamp = p.stdout.split()[0] if p.returncode == 0 and p.stdout.split() else ""
+    with open(os.path.join(seat, "navi-apex-shell.stamp"), "w") as f:
+        f.write(stamp + "\n")
+    # Stub openers: every opener fails but the last-resort
+    # browser binary, which records the attempt — the
+    # fallback becomes observable without opening anything.
+    stubbin = os.path.join(scratch, "startsh-bin")
+    os.makedirs(stubbin)
+    for opener in ("xdg-open", "gio", "sensible-browser", "open"):
+        with open(os.path.join(stubbin, opener), "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(os.path.join(stubbin, opener), 0o755)
+    with open(os.path.join(stubbin, "firefox"), "w") as f:
+        f.write('#!/bin/sh\necho "$@" >> "%s"\nexit 0\n' % os.path.join(seat, "browser.marker"))
+    os.chmod(os.path.join(stubbin, "firefox"), 0o755)
+    # A stub bridge already answering on 8675 — adopted by
+    # start.sh, never doubled: the field seat's exact shape.
+    bridge_stub = os.path.join(scratch, "startsh-bridge.py")
+    with open(bridge_stub, "w") as f:
+        f.write(
+            "import json\n"
+            "from http.server import BaseHTTPRequestHandler, HTTPServer\n"
+            "class H(BaseHTTPRequestHandler):\n"
+            "    def do_GET(self):\n"
+            "        body = json.dumps({'app': 'Navi: Apex', 'bridge': '2026-11-09.91'}).encode()\n"
+            "        self.send_response(200)\n"
+            "        self.send_header('Content-Length', str(len(body)))\n"
+            "        self.end_headers()\n"
+            "        self.wfile.write(body)\n"
+            "    def log_message(self, *a):\n"
+            "        pass\n"
+            "HTTPServer(('127.0.0.1', 8675), H).serve_forever()\n")
+    bridge_proc = subprocess.Popen([sys.executable, bridge_stub],
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        ready = False
+        for _ in range(50):
+            try:
+                import urllib.request as _u
+                with _u.urlopen("http://localhost:8675/api/status", timeout=2) as r:
+                    if '"app": "Navi: Apex"' in r.read().decode():
+                        ready = True
+                        break
+            except Exception:
+                time.sleep(0.2)
+        check("R0: the stub bridge answers on 8675 (the adopted-bridge seat is stood up)", ready)
+
+        def run_start(mode):
+            for marker in ("launch.marker", "browser.marker"):
+                mp = os.path.join(seat_shell if marker == "launch.marker" else seat, marker)
+                if os.path.exists(mp):
+                    os.remove(mp)
+            env = dict(os.environ)
+            env["APEX_SHELL_STUB_MODE"] = mode
+            env["PATH"] = stubbin + os.pathsep + env.get("PATH", "")
+            pr = subprocess.run(["bash", "start.sh"], cwd=seat, env=env,
+                                capture_output=True, text=True, timeout=120)
+            return pr.stdout + pr.stderr
+
+        if ready:
+            out = run_start("refuse")
+            check("R1: with the bridge adopted (the field shape), the window step is still reached",
+                  "already answering on port 8675" in out or "already answering on port $BRIDGE_PORT" in out or "adopting it" in out, out[-200:])
+            check("R2: a verify refusal lands the shell's OWN words on the terminal — no silent exit",
+                  "bench refusal words" in out, out[-200:])
+            check("R3: a refused shell is not launched", not os.path.exists(os.path.join(seat_shell, "launch.marker")))
+            check("R4: the browser fallback is attempted after the spoken refusal",
+                  os.path.exists(os.path.join(seat, "browser.marker")))
+            out = run_start("ok")
+            check("R5: a verify OK launches the shell, with no refusal spoken",
+                  os.path.exists(os.path.join(seat_shell, "launch.marker")) and "bench refusal words" not in out, out[-200:])
+    finally:
+        bridge_proc.terminate()
+        try:
+            bridge_proc.wait(timeout=10)
+        except Exception:
+            bridge_proc.kill()
 
     failed = [l for l, ok in RESULTS if not ok]
     print("\n%d/%d checks passed" % (len(RESULTS) - len(failed), len(RESULTS)))

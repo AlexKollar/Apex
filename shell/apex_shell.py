@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Apex — standalone shell (Python, v0.10.0e).
+# Apex — standalone shell (Python, v0.10.1e).
 #
 # A single window on the dashboard the local bridge serves at
 # http://localhost:8675, in the house's own language now: the
@@ -59,13 +59,21 @@
 # the bridge to answer /api/status as Apex, so a cold start
 # lands on the dashboard rather than a connection-error page.
 #
-# Backends: GTK + WebKitGTK through PyGObject — WebKit2 4.1
+# Backends: GTK + WebKitGTK through PyGObject — WebKit 6.0
+# (GTK 4) where the seat carries the newer stack, WebKit2 4.1
 # (GTK 3) where that is the seat's stack (it is the WebKit the
-# Tauri shell linked), WebKitGtk 6.0 (GTK 4) where the newer
-# stack is what the seat carries. The differences are confined
-# to the few calls marked below.
+# Tauri shell linked). The 6.0 GIR namespace is "WebKit" —
+# gir1.2-webkit-6.0 ships WebKit-6.0.typelib; through
+# v0.10.0e this shell required a "WebKitGtk" namespace that
+# does not exist, so the GTK 4 backend could never load
+# anywhere, and its fallback poisoned itself on mixed seats
+# (#518, fixed in v0.10.1e: the loader probes the typelib
+# catalogue WITHOUT pinning a Gtk version, then requires
+# the chosen pair exactly once). The differences between
+# the backends are confined to the few calls marked below.
 
 import base64
+import importlib
 import json
 import os
 import subprocess
@@ -338,27 +346,172 @@ class BackendUnavailable(Exception):
     pass
 
 
-def load_backend():
+# The two backend pairs, in the shell's preference order:
+# the newer stack where the seat carries it, the stack the
+# Tauri shell linked where it does not. Each entry is
+# (label, (Gtk namespace, version), (WebKit namespace,
+# version), gtk4 flag). The 6.0 WebKit namespace is
+# "WebKit" — gir1.2-webkit-6.0 ships WebKit-6.0.typelib.
+# (Through v0.10.0e the loader required a "WebKitGtk"
+# namespace that does not exist, so the GTK 4 backend
+# could never load on any seat — #518.)
+BACKEND_PAIRS = (
+    ("GTK 4 / WebKit 6.0", ("Gtk", "4.0"), ("WebKit", "6.0"), True),
+    ("GTK 3 / WebKit2 4.1", ("Gtk", "3.0"), ("WebKit2", "4.1"), False),
+)
+
+# The remedy the refusals name: python3-gi plus ONE
+# complete pair. Installing a pair the installer names is
+# a cure that cures — the v0.10.0e refusal prescribed the
+# pairs while the loader's own bug made them unusable.
+BACKEND_REMEDY = (
+    "the runtime set is python3-gi plus one complete "
+    "introspection pair (gir1.2-gtk-4.0 + gir1.2-webkit-6.0, "
+    "or gir1.2-gtk-3.0 + gir1.2-webkit2-4.1); re-run the "
+    "installer to install it")
+
+
+def _typelib_versions(gi):
+    # Which versions of the three namespaces the seat's GI
+    # repository carries, read from the catalogue WITHOUT
+    # require_version: looking never pins a namespace, so
+    # the probe cannot poison the choice that follows it.
+    # (The v0.10.0e loader required Gtk 4.0 first; when the
+    # next require failed, the fallback's own Gtk 3.0
+    # require died on the pin — "Namespace Gtk already
+    # requires version 4.0" — and that mask is what the
+    # refusal reported. #518.) Returns {} when the
+    # catalogue itself is unreadable; the loader then
+    # probes each pair in an isolated subprocess, where a
+    # pin harms nothing.
+    repo = None
     try:
-        import gi
-    except Exception as e:
-        raise BackendUnavailable(str(e))
-    try:
-        gi.require_version("Gtk", "4.0")
-        gi.require_version("WebKitGtk", "6.0")
-        from gi.repository import Gtk, WebKitGtk as WebKit, GLib, Gio
-        return {"Gtk": Gtk, "WebKit": WebKit, "GLib": GLib,
-                "Gio": Gio, "gtk4": True}
+        repo = gi.repository.GIRepository.Repository.get_default()
     except Exception:
-        pass
+        try:
+            from gi.repository import GIRepository
+            repo = GIRepository.Repository.get_default()
+        except Exception:
+            return {}
+    versions = {}
+    for ns in ("Gtk", "WebKit", "WebKit2"):
+        try:
+            versions[ns] = list(repo.enumerate_versions(ns))
+        except Exception:
+            versions[ns] = []
+    return versions
+
+
+def _pair_complete(versions, pair):
+    _label, (gns, gver), (wns, wver), _f = pair
+    return (gver in versions.get(gns, [])
+            and wver in versions.get(wns, []))
+
+
+def _seat_report(versions):
+    # The refusal's evidence: for each pair, complete, or
+    # the exact typelibs this seat lacks — so the words
+    # name the seat's real gaps, not a generic guess.
+    parts = []
+    for pair in BACKEND_PAIRS:
+        label, (gns, gver), (wns, wver), _f = pair
+        missing = ["%s %s" % (ns, ver)
+                   for ns, ver in ((gns, gver), (wns, wver))
+                   if ver not in versions.get(ns, [])]
+        parts.append("%s: %s" % (
+            label, "complete" if not missing
+            else "missing " + ", ".join(missing)))
+    return "; ".join(parts)
+
+
+def _subprocess_probe(pair):
+    # One pair, tried in a FRESH interpreter: require the
+    # pair and import it there, where a namespace pin is
+    # that process's own business and dies with it. The
+    # fallback for seats whose GI catalogue cannot be
+    # enumerated (older libgirepository), so the loader
+    # never has to pin Gtk in THIS process to find out
+    # whether a pair would load.
+    _label, (gns, gver), (wns, wver), _f = pair
+    code = (
+        "import gi\n"
+        "gi.require_version(%r, %r)\n"
+        "gi.require_version(%r, %r)\n"
+        "from gi.repository import Gtk, GLib, Gio\n"
+        "import importlib\n"
+        "importlib.import_module('gi.repository.%s')\n"
+        % (gns, gver, wns, wver, wns))
     try:
-        gi.require_version("Gtk", "3.0")
-        gi.require_version("WebKit2", "4.1")
-        from gi.repository import Gtk, WebKit2 as WebKit, GLib, Gio
-        return {"Gtk": Gtk, "WebKit": WebKit, "GLib": GLib,
-                "Gio": Gio, "gtk4": False}
+        p = subprocess.run(
+            [sys.executable, "-c", code],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=30)
+        return p.returncode == 0
+    except Exception:
+        return False
+
+
+def load_backend(gi=None, probe=None):
+    # Choose the seat's backend WITHOUT poisoning the
+    # choice: enumerate the typelib catalogue first (no
+    # require_version, no pin), pick the first complete
+    # pair in preference order, then require that pair
+    # exactly once and import it. `gi` and `probe` are
+    # injectable so the bench can drive the decisions with
+    # a fake gi that models a seat's catalogue.
+    if gi is None:
+        try:
+            import gi as _gi
+            gi = _gi
+        except Exception as e:
+            raise BackendUnavailable(
+                "PyGObject itself is not importable (%s) — "
+                "neither backend pair can load; %s"
+                % (e, BACKEND_REMEDY))
+    versions = _typelib_versions(gi)
+    chosen = None
+    if versions:
+        for pair in BACKEND_PAIRS:
+            if _pair_complete(versions, pair):
+                chosen = pair
+                break
+        if chosen is None:
+            raise BackendUnavailable(
+                "no complete GTK/WebKit backend on this "
+                "seat (%s); %s"
+                % (_seat_report(versions), BACKEND_REMEDY))
+    else:
+        probe = probe or _subprocess_probe
+        for pair in BACKEND_PAIRS:
+            if probe(pair):
+                chosen = pair
+                break
+        if chosen is None:
+            raise BackendUnavailable(
+                "no GTK/WebKit backend pair loads on this "
+                "seat (the typelib catalogue was unreadable "
+                "and each pair was tried in its own "
+                "interpreter); %s" % BACKEND_REMEDY)
+    label, (gns, gver), (wns, wver), gtk4 = chosen
+    try:
+        gi.require_version(gns, gver)
+        gi.require_version(wns, wver)
+        repo_mod = importlib.import_module("gi.repository")
+        Gtk = getattr(repo_mod, "Gtk")
+        WebKit = getattr(repo_mod, wns)
+        GLib = getattr(repo_mod, "GLib")
+        Gio = getattr(repo_mod, "Gio")
     except Exception as e:
-        raise BackendUnavailable(str(e))
+        # The chosen pair — and the REAL failure, not a
+        # fallback's mask: this is the only require this
+        # process makes, so nothing here was pinned by an
+        # earlier attempt.
+        raise BackendUnavailable(
+            "the %s backend was chosen for this seat but "
+            "failed to load: %s; %s"
+            % (label, e, BACKEND_REMEDY))
+    return {"Gtk": Gtk, "WebKit": WebKit, "GLib": GLib,
+            "Gio": Gio, "gtk4": gtk4}
 
 
 SHIM_PATH = os.path.join(SHELL_DIR, "bridge_shim.js")
@@ -385,13 +538,23 @@ class ApexShell:
 
     # -- webview plumbing ---------------------------------------
     def _run_js(self, view, script):
-        # WebKitGtk 6.0 renamed run_javascript; try the new
-        # name with its signature, fall back to the 4.1 one.
-        try:
-            view.evaluate_javascript(script, -1, None, None, None, None)
+        # The two backends name this differently (audited
+        # against the real 6.0 API for v0.10.1e): WebKit 6.0
+        # replaced run_javascript with evaluate_javascript,
+        # whose full signature is (script, length, world,
+        # source-uri, cancellable, callback, user-data);
+        # WebKit2 4.1 keeps run_javascript(script,
+        # cancellable, callback). Branch on the backend the
+        # loader chose — never guess across the two.
+        if self.be["gtk4"]:
+            for args in ((script, -1, None, None, None, None, None),
+                         (script, -1, None, None, None, None)):
+                try:
+                    view.evaluate_javascript(*args)
+                    return
+                except Exception:
+                    continue
             return
-        except Exception:
-            pass
         try:
             view.run_javascript(script, None, None)
         except Exception:
@@ -502,7 +665,15 @@ class ApexShell:
     # -- the invoke door -----------------------------------------
     def _on_message(self, view, result):
         try:
-            raw = result.get_js_value().to_string()
+            # The script-message-received signal hands the
+            # handler a different shape per backend (audited
+            # for v0.10.1e): WebKit2 4.1 wraps the value in a
+            # JavascriptResult (get_js_value()); WebKit 6.0
+            # passes the JSC value itself, which has no
+            # get_js_value(). Take either shape.
+            value = result.get_js_value() \
+                if hasattr(result, "get_js_value") else result
+            raw = value.to_string()
             msg = json.loads(raw)
             call_id = int(msg["id"])
             cmd = str(msg["cmd"])
@@ -651,12 +822,8 @@ def main(argv=None):
         try:
             be = load_backend()
         except BackendUnavailable as e:
-            print("apex-shell verify: the GTK/WebKit backend is "
-                  "not importable here: %s" % e)
-            print("apex-shell verify: the runtime set is "
-                  "python3-gi + gir1.2-webkit2-4.1 (or the "
-                  "WebKitGtk 6.0 pair) — the dependency step "
-                  "installs it.")
+            print("apex-shell verify: her window cannot open "
+                  "on this seat: %s" % e)
             return 3
         try:
             load_shim()
@@ -665,7 +832,7 @@ def main(argv=None):
                   % e)
             return 3
         print("apex-shell verify: OK (backend: %s)"
-              % ("GTK 4 / WebKitGtk 6.0" if be["gtk4"]
+              % ("GTK 4 / WebKit 6.0" if be["gtk4"]
                  else "GTK 3 / WebKit2 4.1"))
         return 0
     wait_for_bridge()
@@ -673,10 +840,7 @@ def main(argv=None):
         be = load_backend()
     except BackendUnavailable as e:
         sys.stderr.write(
-            "Apex: her window cannot open — the GTK/WebKit "
-            "backend is not importable (%s). The runtime set is "
-            "python3-gi + gir1.2-webkit2-4.1 (or the WebKitGtk "
-            "6.0 pair); re-run the installer to install it. The "
+            "Apex: her window cannot open — %s. The "
             "dashboard is in your browser meanwhile: "
             "http://localhost:8675\n" % e)
         return 3

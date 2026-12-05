@@ -2,6 +2,94 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.10.1
+
+Release tag: v0.10.1e — the
+un-unfucked build. A one-defect patch
+for #518: on Alex's seat the v0.10.0e
+window never opened — Apex launched in
+the browser instead, and start.sh
+exited in silence. The root cause was
+in the shell's backend loader, not
+the seat: it required a "WebKitGtk"
+namespace that does not exist (the
+WebKitGTK 6.0 GIR namespace is
+"WebKit"), so the GTK 4 backend could
+never load anywhere; and it pinned
+Gtk 4.0 before that failure, so on
+any seat carrying a Gtk 4.0 typelib
+the GTK 3 fallback died on the pin —
+and the fallback's error, not the
+real one, is what the refusal
+reported, prescribing a cure (install
+the pairs) that could not cure it.
+The seat installed the complete 6.0
+pair and the refusal was
+byte-identical. Stable stays v0.8.0;
+this is an Edge prerelease.
+
+- The loader is rebuilt. It reads the
+  seat's typelib catalogue WITHOUT
+  require_version — looking never
+  pins a namespace — chooses the
+  first complete pair in preference
+  order (GTK 4 / WebKit 6.0, then
+  GTK 3 / WebKit2 4.1), and requires
+  that pair exactly once. Where the
+  catalogue cannot be enumerated,
+  each pair is probed in an isolated
+  subprocess instead. A refusal now
+  names the seat's real state: which
+  pairs are complete and which exact
+  typelibs are missing, or the chosen
+  pair's real load failure — never a
+  fallback's mask.
+
+- The WebKit 6.0 path is audited
+  against the real API, not the 4.1
+  memory of it: the namespace itself;
+  script-message-received, which in
+  6.0 hands the handler the JSC value
+  directly (no get_js_value()
+  wrapper) — the handler takes either
+  shape; and _run_js, which now
+  branches on the chosen backend —
+  evaluate_javascript with the 6.0
+  signature on GTK 4, run_javascript
+  on GTK 3 — instead of guessing
+  across the two.
+
+- start.sh's window step always
+  speaks. Before the launch it runs
+  the shell's own --verify probe and
+  speaks its verdict: a refusal is
+  echoed to the terminal (the shell's
+  own words) as well as the log, and
+  the browser fallback follows it;
+  the stale-stamp and no-shell paths
+  speak on the terminal too. The
+  silent exit — bridge adopted, shell
+  refused into a log nobody had
+  opened, launcher gone — cannot
+  recur.
+
+- Benches: pyshell grows the backend
+  decisions (B1–B5: the four #518
+  seats under a fake gi, plus the
+  chosen-pair-fails case) and the
+  launcher bench (R0–R5: start.sh run
+  whole against a fake seat), and
+  D11–D13 for the 6.0 call shapes.
+  Full regression on the candidate
+  and the extracted artifact; the
+  counts ride the release record.
+  Honest level, unchanged: the build
+  sandbox has no PyGObject and no
+  display, so the window opening on
+  Alex's mixed seat is the field
+  proof this patch exists to earn —
+  named as owed, not claimed.
+
 ## 0.10.0
 
 Release tag: v0.10.0e — the unfucked

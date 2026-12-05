@@ -261,6 +261,7 @@ open_window() {
     local verdict=0
     shell_is_current || verdict=$?
     if [ "$verdict" -eq 1 ]; then
+      echo "Apex: the shell sources beside start.sh are STALE — their stamp does not cover shell/ — not launching them. Re-run the installer so it can verify and stamp them; the dashboard opens in the browser meanwhile." >&2
       log_line "window: the shell sources beside start.sh are STALE — their stamp does not cover shell/ — not launching them. Re-run the installer so it can verify and stamp them."
       log_line "window: falling back to the browser until the shell is stamped"
       open_browser_fallback
@@ -269,10 +270,33 @@ open_window() {
     if [ "$verdict" -eq 2 ]; then
       log_line "window: cannot verify the shell sources against their stamp (no sha256sum/shasum) — launching them as-is"
     fi
-      log_line "window: opening the standalone Apex window (Python shell)"
-      python3 ./shell/apex_shell.py >>"$LOG_FILE" 2>&1 &
+    # The shell step always speaks (#518): before the
+    # launch, the shell's own --verify probe gives its
+    # verdict in its own words — the same words a direct
+    # run of apex_shell.py prints. A refusal is echoed to
+    # this terminal AND the log, and the browser fallback
+    # follows it, exactly as a direct shell run leaves the
+    # dashboard in the browser. The failure this ends: a
+    # launcher that adopted the bridge, launched the shell
+    # into the log alone, and exited in silence when the
+    # shell refused — the window step's verdict known only
+    # to a log nobody had opened (Alex's seat, v0.10.0e).
+    local verify_out="" verify_code=0
+    verify_out="$(python3 ./shell/apex_shell.py --verify 2>&1)" || verify_code=$?
+    if [ "$verify_code" -ne 0 ]; then
+      echo "Apex: the shell's verify probe refused the window:" >&2
+      printf '%s\n' "$verify_out" >&2
+      log_line "window: the shell's verify probe refused the window: $verify_out"
+      log_line "window: falling back to the browser until the shell can open"
+      open_browser_fallback
+      return 0
+    fi
+    log_line "window: verify probe OK — $verify_out"
+    log_line "window: opening the standalone Apex window (Python shell)"
+    python3 ./shell/apex_shell.py >>"$LOG_FILE" 2>&1 &
     return 0
   fi
+  echo "Apex: no Python shell beside start.sh (or no python3) — the dashboard opens in the browser instead. Re-run the installer; her window needs no build, only its runtime." >&2
   log_line "window: no Python shell beside start.sh (or no python3) — falling back to the browser (re-run the installer; her window needs no build, only its runtime)"
   open_browser_fallback
 }
