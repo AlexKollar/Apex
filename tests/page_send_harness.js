@@ -208,12 +208,13 @@ function makeFetch(plan) {
     if (url.indexOf("/api/github/pulse") === 0) return next("ghpulse", opts);
     if (url === "/api/github") return next("github", opts);
     if (url === "/api/open") return next("open", opts);
+    if (url.indexOf("/api/guardian/state") === 0) return next("guardian", opts);
     return Promise.resolve(jsonRes({ ok: true }));
   };
 }
 
 /* ---------------- status payloads ---------------- */
-const BRIDGE_STAMP = { bridge: "2026-12-05.96", buildSeq: 96, version: "0.9.3", versionStatus: "edge" };
+const BRIDGE_STAMP = { bridge: "2026-12-05.97", buildSeq: 97, version: "0.9.4", versionStatus: "edge" };
 function statusWith(engine, llamafileUp, modelState) {
   return Object.assign({}, BRIDGE_STAMP, {
     llamafile_reachable: !!llamafileUp,
@@ -322,6 +323,20 @@ function planFor(scenario) {
                open: [{ kind: "json", body: { ok: false, error: "xdg-open could not open a browser on this seat (bench)" } }] };
     case "breakout-internal":
       return { status: [{ kind: "json", body: MESH_STATUS }] };
+    case "flicker-poll":
+      return { status: [{ kind: "json", body: MESH_STATUS }, { kind: "json", body: MESH_STATUS }, { kind: "json", body: MESH_STATUS }, { kind: "json", body: MESH_STATUS }] };
+    case "flicker-entrance":
+      return { status: [{ kind: "json", body: MESH_STATUS }, { kind: "json", body: MESH_STATUS }] };
+    case "flicker-scroll":
+      return { status: [{ kind: "json", body: MESH_STATUS }, { kind: "json", body: MESH_STATUS }] };
+    case "flicker-guardian":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               guardian: [{ kind: "json", body: { enabled: true, level: "watch" } },
+                          { kind: "json", body: { enabled: true, level: "watch" } },
+                          { kind: "json", body: { enabled: true, level: "watch" } },
+                          { kind: "json", body: { enabled: true, level: "strict" } }] };
+    case "studio-nav":
+      return { status: [{ kind: "json", body: MESH_STATUS }] };
     case "pill-governed":
       return { status: [{ kind: "json", body: MESH_STATUS }],
                route: [{ kind: "json", body: { ok: true, chatId: "1",
@@ -377,6 +392,8 @@ function rowCalls() { return __CALLS.filter(function (u) { return u === "/api/ro
 function openDetails() { return __DETAILS.filter(function (d) { return d.url === "/api/open"; }); }
 function openCalls() { return openDetails().length; }
 function gotoGithubSettings() { settingsTab = "github"; goView("Settings"); }
+function instrumentWrites(el) { var rec = { writes: 0 }; var v = el.innerHTML; Object.defineProperty(el, "innerHTML", { configurable: true, get: function () { return v; }, set: function (x) { rec.writes++; v = x; } }); return rec; }
+function instrumentAdds(el) { var rec = { list: [] }; var orig = el.classList.add.bind(el.classList); el.classList.add = function () { for (var i = 0; i < arguments.length; i++) rec.list.push(arguments[i]); return orig.apply(null, arguments); }; return rec; }
 `;
 
 const DRIVERS = {
@@ -491,14 +508,14 @@ const DRIVERS = {
     check("fault: the failed view renders again once healed", mainEl.innerHTML.indexOf("chat-in") !== -1);
   `,
   "cold-delayed": `
-    check("factory stamp: version is the build's, pre-status", CONFIG.version === "0.9.3", CONFIG.version);
+    check("factory stamp: version is the build's, pre-status", CONFIG.version === "0.9.4", CONFIG.version);
     await sleep(250);
     check("boot state: status not yet seen during the outage", statusSeen === false, "statusSeen=" + statusSeen);
     check("boot state: presence is waking, not disconnected", /Waking up/.test(presenceState().text), presenceState().text);
     check("boot: delayed status lands without a reload", await until(function () { return statusSeen; }, 15000));
     check("boot: presence now reads the engine truth", presenceState().text === presenceText, presenceState().text);
     var nv = document.getElementById("nav-version-val");
-    check("boot: footer carries the build version", !!nv && nv.textContent.indexOf("0.9.3") !== -1, nv && nv.textContent);
+    check("boot: footer carries the build version", !!nv && nv.textContent.indexOf("0.9.4") !== -1, nv && nv.textContent);
     goView("Chat");
     check("boot: full Chat UI (composer, no CLI banner)", mainEl.innerHTML.indexOf("chat-in") !== -1 && mainEl.innerHTML.indexOf("Command-line mode") === -1);
   `,
@@ -615,6 +632,101 @@ const DRIVERS = {
     check("internal: a file address is refused outright", breakoutUrl("file:///etc/passwd") === null);
     goView("Chat"); goView("Settings"); goView("Chat"); render();
     check("internal: plain navigation never fires the open act", openCalls() === 0, "open calls=" + openCalls());
+  `,
+  "flicker-poll": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("poll: the github card's state settled", await until(function () { return !!githubState; }, 4000));
+    await sleep(200);
+    var stW = instrumentWrites(statusEl);
+    var pbW = instrumentWrites(presenceBarEl);
+    pollStatus();
+    await sleep(250);
+    pollStatus();
+    await sleep(250);
+    check("poll: identical answers write NOTHING to the status column", stW.writes === 0, "writes=" + stW.writes);
+    check("poll: identical answers write NOTHING to the presence bar", pbW.writes === 0, "writes=" + pbW.writes);
+  `,
+  "flicker-entrance": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    chats = [{ id: "c1", title: "Bench thread", messages: [
+      { who: "YOU", text: "first question", ts: 1000 },
+      { who: "NAVI", text: "first answer", ts: 2000 }] }];
+    activeChatId = "c1"; messages = chats[0].messages;
+    goView("Chat");
+    check("entrance: a message's first appearance carries the fade", (mainEl.innerHTML.match(/msg-in/g) || []).length === 2, "fades=" + (mainEl.innerHTML.match(/msg-in/g) || []).length);
+    var adds = instrumentAdds(mainEl);
+    render();
+    check("same-view: the entrance class is NOT replayed", adds.list.indexOf("view-in") === -1, adds.list.join(","));
+    check("same-view: standing messages do NOT replay their fade", mainEl.innerHTML.indexOf("msg-in") === -1);
+    messages.push({ who: "NAVI", text: "a fresh line", ts: 3000 });
+    render();
+    check("same-view: the NEW message carries the fade, the standing ones do not", (mainEl.innerHTML.match(/msg-in/g) || []).length === 1 && mainEl.innerHTML.indexOf("a fresh line") !== -1, "fades=" + (mainEl.innerHTML.match(/msg-in/g) || []).length);
+    goView("WarRoom");
+    check("view change: the entrance plays exactly once", adds.list.filter(function (c) { return c === "view-in"; }).length === 1, adds.list.join(","));
+    render();
+    check("view change: a same-view repaint after it stays still", adds.list.filter(function (c) { return c === "view-in"; }).length === 1, adds.list.join(","));
+    goView("Settings");
+    settingsTab = "github"; render();
+    check("tab change: a Settings tab switch plays the entrance", adds.list.filter(function (c) { return c === "view-in"; }).length === 3, adds.list.join(","));
+    render();
+    check("tab change: a same-tab repaint stays still", adds.list.filter(function (c) { return c === "view-in"; }).length === 3, adds.list.join(","));
+  `,
+  "flicker-scroll": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    chats = [{ id: "c1", title: "Bench thread", messages: [
+      { who: "YOU", text: "first question", ts: 1000 },
+      { who: "NAVI", text: "first answer", ts: 2000 }] }];
+    activeChatId = "c1"; messages = chats[0].messages;
+    goView("Chat");
+    var msgsEl = document.getElementById("msgs");
+    msgsEl.scrollHeight = 1000; msgsEl.clientHeight = 300; msgsEl.offsetHeight = 300; msgsEl.scrollTop = 200;
+    render();
+    check("scroll: a background render preserves a scrolled-up position", msgsEl.scrollTop === 200, "scrollTop=" + msgsEl.scrollTop);
+    msgsEl.scrollTop = 700;
+    render();
+    check("scroll: at the foot, a render follows to the foot", msgsEl.scrollTop === 1000, "scrollTop=" + msgsEl.scrollTop);
+    msgsEl.scrollTop = 200; chatOwnSendPaint = true;
+    render();
+    check("scroll: the operator's own send follows to the foot (and consumes the flag)", msgsEl.scrollTop === 1000 && chatOwnSendPaint === false, "scrollTop=" + msgsEl.scrollTop + " flag=" + chatOwnSendPaint);
+  `,
+  "flicker-guardian": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    goView("Guardian");
+    await sleep(300);
+    var mw = instrumentWrites(mainEl);
+    var settleTries = 0;
+    while (guardianPaintKey === null && settleTries < 3) { fetchGuardianState(); await sleep(250); settleTries++; }
+    check("guardian: the tick's paint key is established", guardianPaintKey !== null, "key=" + guardianPaintKey);
+    var w0 = mw.writes;
+    var sawIdenticalNoPaint = false, flippedWithOnePaint = false;
+    for (var gi = 0; gi < 6 && !flippedWithOnePaint; gi++) {
+      var before = mw.writes;
+      fetchGuardianState();
+      await sleep(250);
+      if (guardianState && guardianState.level === "strict") flippedWithOnePaint = (mw.writes === before + 1);
+      else if (mw.writes === before) sawIdenticalNoPaint = true;
+    }
+    check("guardian: an identical 3s tick renders NOTHING", sawIdenticalNoPaint, "writes=" + mw.writes);
+    check("guardian: a changed answer paints exactly once", flippedWithOnePaint, "writes=" + mw.writes + " level=" + (guardianState && guardianState.level));
+  `,
+  "studio-nav": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    function allEls(el, out) { out.push(el); (el.children || []).forEach(function (c) { allEls(c, out); }); return out; }
+    function studioBtn() { var found = null; allEls(document.getElementById("nav"), []).forEach(function (e) { if (!found && e.tagName === "BUTTON" && e.innerHTML && e.innerHTML.indexOf("Persona Studio") !== -1) found = e; }); return found; }
+    navGroupsOpen.navi = true; syncNav();
+    var b1 = studioBtn();
+    check("studio nav: the entry paints in the expanded Navi group", !!b1, b1 ? b1.innerHTML.slice(0, 120) : "entry not found");
+    check("studio nav: the entry's icon slot carries a glyph", !!b1 && /class='ic'><svg[^>]*>(?:(?!<\\/svg>)[\\s\\S])*<path/.test(b1.innerHTML), b1 ? b1.innerHTML.slice(0, 200) : "");
+    syncNav();
+    var b2 = studioBtn();
+    check("studio nav: the glyph HOLDS across a nav rebuild", !!b2 && /class='ic'><svg[^>]*>(?:(?!<\\/svg>)[\\s\\S])*<path/.test(b2.innerHTML), b2 ? b2.innerHTML.slice(0, 200) : "");
+    var missing = [];
+    Object.keys(NAV_GROUPS).forEach(function (gid) { (NAV_GROUPS[gid].children || []).forEach(function (c) { var ic = navIcon(c[1] || c[0]); var resolved = !!ic && (/<(path|circle|rect|line|polyline|polygon)/.test(ic) || ic.indexOf("nav-ico-rowmask") !== -1); if (!resolved) missing.push(c[0]); }); });
+    check("studio nav: EVERY nav entry resolves a non-empty glyph", missing.length === 0, "missing=" + missing.join(","));
+    goView("PersonaStudio");
+    check("studio view: the header mark paints with its asset", mainEl.innerHTML.indexOf("persona-studio-icon.webp") !== -1, mainEl.innerHTML.slice(0, 200));
+    render();
+    check("studio view: the header mark HOLDS across a re-render", mainEl.innerHTML.indexOf("persona-studio-icon.webp") !== -1);
   `,
   "pill-governed": `
     check("boot: status seen", await until(function () { return statusSeen; }, 4000));

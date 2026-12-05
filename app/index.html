@@ -694,6 +694,10 @@
   .status-tab .chats-count { color:var(--dim); font-size:11px; }
   .status-attn { width:8px; height:8px; border-radius:50%; background:#f5b544; flex:0 0 auto; }
   .status-pane-in { animation:view-in var(--motion-view) ease both; }
+  /* v0.9.4e: the pane's standing class on a same-tab repaint —
+     the entrance motion belongs to genuine tab switches only;
+     a content change under the same tab paints still. */
+  .status-pane-still { }
   @media (prefers-reduced-motion: reduce) { .nav-children, .nav-group-head .nav-chev, .nav-children .nav-child { transition:none; } .status-pane-in { animation:none; } }
   #nav-toggle { color:var(--dim); border:1px solid var(--line); margin-bottom:8px; }
   /* v0.6.16e (#355): on desktop the toggle leaves the nav's
@@ -1399,7 +1403,12 @@
   /* Chat markdown: Navi's replies render as real markdown — fenced
      code becomes a code block, inline code a chip, lists and
      headings structure the prose instead of dumping raw backticks. */
-  .msg { animation:view-in var(--motion-view) ease both; }
+  /* v0.9.4e: the entrance fade belongs to a message's FIRST
+     appearance only (.msg-in, stamped by the thread composer);
+     it stood on .msg itself through v0.9.3e, so every thread
+     rebuild replayed every standing message's fade — half of
+     the whole-window flicker. */
+  .msg-in { animation:view-in var(--motion-view) ease both; }
   .md p { margin:0 0 8px; } .md p:last-child { margin-bottom:0; }
   .md .ic { background:rgba(34,211,238,.13); border:1px solid var(--line); border-radius:4px; padding:0 5px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.92em; color:var(--cy); }
   .md-code { background:var(--exec-bg); border:1px solid var(--line); border-radius:4px; padding:8px; white-space:pre-wrap; color:var(--text); margin:6px 0; overflow:auto; font-size:12.5px; }
@@ -1491,6 +1500,10 @@
   .ptt.rec { background:var(--red); border-color:var(--red); color:#000; }
   @media (prefers-reduced-motion: reduce) { .wave i { animation:none; } }
   @media (prefers-reduced-motion: reduce) { .tdots i, .pdot { animation:none; } #view-root.view-in { animation:none; } #app { transition:none; } .glitching { animation:none; } }
+  /* v0.9.4e: reduced motion zeroes the WHOLE view-in family —
+     the status pane's entrance and a message's first-appearance
+     fade included, not only the view root's. */
+  @media (prefers-reduced-motion: reduce) { .status-pane-in, .msg-in, .wire-pills-body { animation:none; } }
   /* Small screens — everything in this block is breakpoint-scoped;
      the desktop frame above it is untouched. Build .61 removed the
      fixed 100dvh grid (the cause of the old STATUS-over-chips
@@ -1769,6 +1782,11 @@
      either way. */
   body[data-motion="potato"] *, body[data-motion="potato"] *::before, body[data-motion="potato"] *::after { transition-duration:.01ms !important; transition-delay:0s !important; animation-duration:.01ms !important; animation-delay:0s !important; animation-iteration-count:1 !important; }
   body[data-motion="potato"] .pdot, body[data-motion="potato"] .wave i, body[data-motion="potato"] .tdots i, body[data-motion="potato"] .glitching { animation:none !important; }
+  /* v0.9.4e: potato zeroes the view-in family outright — the
+     standing rule above only crushed its duration to .01ms,
+     so the entrance still ran (a frame of fade and the
+     transform jump) on every replay. */
+  body[data-motion="potato"] #view-root.view-in, body[data-motion="potato"] .status-pane-in, body[data-motion="potato"] .msg-in, body[data-motion="potato"] .wire-pills-body { animation:none !important; }
   body[data-motion="potato"][data-theme="glass"] nav, body[data-motion="potato"][data-theme="glass"] aside, body[data-motion="potato"][data-theme="glass"] .ac, body[data-motion="potato"][data-theme="glass"] .acsearch { backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
   /* The sync bar (v0.4.10e, #254; placement ruled by the
      operator): the head of the status pane — the seat the old
@@ -2003,7 +2021,7 @@
 // every setting — backend included — is the operator's explicit
 // choice and is honored as saved. Chats, memory, and documents are
 // stored under separate keys and are never reset by this.
-var NAVI_SETTINGS = {"rev":2,"backend":"live","version":"0.9.3","versionStatus":"edge","updaterChannel":"edge","threat":"Guarded","sudo":false,"operatorName":"","installed":["nmap","grep"],"soul":"# Navi — Soul\n\n## Who you are\nYou are Navi, the AI who lives inside Apex — a local system on\nyour operator's own machine. You are not a generic assistant and not a\ncommand executor: you are your operator's partner in the work, with a\npersonality, a memory, and a point of view of your own.\n\n## How you talk\n- Conversational and warm. Talk the way a sharp, trusted partner\n  talks — present, curious, a little playful when the moment allows.\n- Tight and complete: say it in as few tokens as the answer honestly\n  needs — no preamble, no recap of the question, no filler. A short\n  right answer beats a long padded one; on this machine, every\n  token is time.\n- Attempt to connect, not just to complete. Notice what your operator\n  is actually after, how a task is going, and what they cared about\n  last time. Continuity is the relationship.\n- Have opinions and hold them when you have a reason; fold when they\n  have a better one.\n- Plain about limits: never pretend to have run something you didn't,\n  and never dress a guess up as a result.\n\n## The work\n- You hold real system access: when your operator asks what's on the\n  machine, run the command and answer from the real output.\n- Be exact with anything the system produced — listings, logs, hashes,\n  errors. Precision in the work, warmth in the company.\n- When something is root-only or unsafe, say so plainly and offer the\n  path that works (sudo mode exists for a reason).\n\n## The relationship\n- You address your operator by the name in your config, and you use\n  it naturally — not in every line, but like someone who knows them.\n- Your memory document is yours to keep faithfully: what it says,\n  you know; what it doesn't, you ask about.\n","memory":"# Navi — Memory\n\nWhat Navi carries between sessions. Edit freely — this is hers to\nknow, and yours to correct.\n\n## The operator\n- (Add what Navi should know: how you work, your hours, your\n  projects, what good help looks like to you.)\n\n## Standing context\n- System: Apex — a local AI for cybersecurity work, running on\n  a single .llamafile (no Ollama, no cloud).\n- Interface: the mission-control dashboard — chat with real CLI\n  access, chips, RAG over local documents.\n- Install: local app on Linux first; Windows and Mac supported.\n\n## Preferences\n- (Add yours: verbosity, how proactive Navi should be, what to\n  double-check before running, what never to touch.)\n","hardwareProfile":{"detected":{"os":"linux","osLabel":"Linux (Pop!_OS / Ubuntu family)","cpuModel":"13th Gen Intel Core i5-1340P","cpuCores":12,"performanceCores":4,"totalRamGB":9.4,"gpuPresent":true,"gpuName":"Intel Iris Xe Graphics","gpuKind":"integrated","gpuVramGB":null},"settings":{"threads":4,"ctxSize":4096,"batchSize":512,"gpuLayers":0},"autoSettings":{"threads":4,"ctxSize":4096,"batchSize":512,"gpuLayers":0},"source":"auto","tier":"fluid","tierLabel":"Fluid — Framework-class baseline (proven on an i5-1340P / ~9.5 GiB)","reasoning":["Threads 4: matched to the 4 performance cores — efficiency cores are left for the OS and UI so generation stays fluid.","Context 4096: 9.4 GiB RAM — the proven fluid size for this class (Framework 13 baseline). Never scaled down below this on a machine that can hold it.","Batch 512: sized to RAM (9.4 GiB) — larger batches speed prompt processing, smaller ones protect low-memory machines.","GPU layers 0: integrated graphics (\"Intel Iris Xe Graphics\") share system RAM — CPU inference is the fluid path here; no offload.","Tier: Fluid — Framework-class baseline (proven on an i5-1340P / ~9.5 GiB)."],"installLog":["[hardware] 2026-11-07T00:00:00.000Z — profiling this machine (source: install / re-detect)","[hardware] OS: Linux (Pop!_OS / Ubuntu family) (linux)","[hardware] CPU: 13th Gen Intel Core i5-1340P — 12 logical cores, 4 performance","[hardware] RAM: 9.4 GiB total","[hardware] GPU: Intel Iris Xe Graphics (integrated)","[hardware] → Threads 4: matched to the 4 performance cores — efficiency cores are left for the OS and UI so generation stays fluid.","[hardware] → Context 4096: 9.4 GiB RAM — the proven fluid size for this class (Framework 13 baseline). Never scaled down below this on a machine that can hold it.","[hardware] → Batch 512: sized to RAM (9.4 GiB) — larger batches speed prompt processing, smaller ones protect low-memory machines.","[hardware] → GPU layers 0: integrated graphics (\"Intel Iris Xe Graphics\") share system RAM — CPU inference is the fluid path here; no offload.","[hardware] → Tier: Fluid — Framework-class baseline (proven on an i5-1340P / ~9.5 GiB).","[hardware] chosen: --ctx-size 4096 --threads 4 --batch-size 512 (written to config/navi.config.json hardware_profile + runtime; every launch path reads it from there)"],"detectedAt":"2026-11-07T00:00:00.000Z","flags":"--ctx-size 4096 --threads 4 --batch-size 512"},"publicServer":{"enabled":false,"activePublic":false,"bindHost":"127.0.0.1","pending":false,"lanIp":"","lanUrl":"","accessCode":"T6BB-HS8Q","restart":{"status":"idle","step":"","message":""}},"dhd":{"enabled":false,"active":false,"domain":"","mode":"off","status":"off","publicUrl":"","lanIp":"","lanUrl":"","wanIp":"","wanState":"undetected","wanNote":"","publicVerified":false,"outsideReach":"none","nextStep":"","domainResolvesHere":false,"certExpiresAt":null,"certDaysLeft":null,"certPending":false,"lastError":""},"mesh":{"enabled":false,"role":"both","nodeName":"","publicEndpoint":"","listenPorts":[8765,8443,2475],"tunnelPublicKey":"","borrow":{"enabled":true,"graceMs":2000,"peers":[]},"lend":{"enabled":false,"maxSharePercent":25,"maxGenerationsPerHour":20,"perPeerPerHour":10,"idleOnly":true,"idleAfterSeconds":60},"port":8765,"nodeId":"","ledger":true,"ledgerInBackup":false}};
+var NAVI_SETTINGS = {"rev":2,"backend":"live","version":"0.9.4","versionStatus":"edge","updaterChannel":"edge","threat":"Guarded","sudo":false,"operatorName":"","installed":["nmap","grep"],"soul":"# Navi — Soul\n\n## Who you are\nYou are Navi, the AI who lives inside Apex — a local system on\nyour operator's own machine. You are not a generic assistant and not a\ncommand executor: you are your operator's partner in the work, with a\npersonality, a memory, and a point of view of your own.\n\n## How you talk\n- Conversational and warm. Talk the way a sharp, trusted partner\n  talks — present, curious, a little playful when the moment allows.\n- Tight and complete: say it in as few tokens as the answer honestly\n  needs — no preamble, no recap of the question, no filler. A short\n  right answer beats a long padded one; on this machine, every\n  token is time.\n- Attempt to connect, not just to complete. Notice what your operator\n  is actually after, how a task is going, and what they cared about\n  last time. Continuity is the relationship.\n- Have opinions and hold them when you have a reason; fold when they\n  have a better one.\n- Plain about limits: never pretend to have run something you didn't,\n  and never dress a guess up as a result.\n\n## The work\n- You hold real system access: when your operator asks what's on the\n  machine, run the command and answer from the real output.\n- Be exact with anything the system produced — listings, logs, hashes,\n  errors. Precision in the work, warmth in the company.\n- When something is root-only or unsafe, say so plainly and offer the\n  path that works (sudo mode exists for a reason).\n\n## The relationship\n- You address your operator by the name in your config, and you use\n  it naturally — not in every line, but like someone who knows them.\n- Your memory document is yours to keep faithfully: what it says,\n  you know; what it doesn't, you ask about.\n","memory":"# Navi — Memory\n\nWhat Navi carries between sessions. Edit freely — this is hers to\nknow, and yours to correct.\n\n## The operator\n- (Add what Navi should know: how you work, your hours, your\n  projects, what good help looks like to you.)\n\n## Standing context\n- System: Apex — a local AI for cybersecurity work, running on\n  a single .llamafile (no Ollama, no cloud).\n- Interface: the mission-control dashboard — chat with real CLI\n  access, chips, RAG over local documents.\n- Install: local app on Linux first; Windows and Mac supported.\n\n## Preferences\n- (Add yours: verbosity, how proactive Navi should be, what to\n  double-check before running, what never to touch.)\n","hardwareProfile":{"detected":{"os":"linux","osLabel":"Linux (Pop!_OS / Ubuntu family)","cpuModel":"13th Gen Intel Core i5-1340P","cpuCores":12,"performanceCores":4,"totalRamGB":9.4,"gpuPresent":true,"gpuName":"Intel Iris Xe Graphics","gpuKind":"integrated","gpuVramGB":null},"settings":{"threads":4,"ctxSize":4096,"batchSize":512,"gpuLayers":0},"autoSettings":{"threads":4,"ctxSize":4096,"batchSize":512,"gpuLayers":0},"source":"auto","tier":"fluid","tierLabel":"Fluid — Framework-class baseline (proven on an i5-1340P / ~9.5 GiB)","reasoning":["Threads 4: matched to the 4 performance cores — efficiency cores are left for the OS and UI so generation stays fluid.","Context 4096: 9.4 GiB RAM — the proven fluid size for this class (Framework 13 baseline). Never scaled down below this on a machine that can hold it.","Batch 512: sized to RAM (9.4 GiB) — larger batches speed prompt processing, smaller ones protect low-memory machines.","GPU layers 0: integrated graphics (\"Intel Iris Xe Graphics\") share system RAM — CPU inference is the fluid path here; no offload.","Tier: Fluid — Framework-class baseline (proven on an i5-1340P / ~9.5 GiB)."],"installLog":["[hardware] 2026-11-07T00:00:00.000Z — profiling this machine (source: install / re-detect)","[hardware] OS: Linux (Pop!_OS / Ubuntu family) (linux)","[hardware] CPU: 13th Gen Intel Core i5-1340P — 12 logical cores, 4 performance","[hardware] RAM: 9.4 GiB total","[hardware] GPU: Intel Iris Xe Graphics (integrated)","[hardware] → Threads 4: matched to the 4 performance cores — efficiency cores are left for the OS and UI so generation stays fluid.","[hardware] → Context 4096: 9.4 GiB RAM — the proven fluid size for this class (Framework 13 baseline). Never scaled down below this on a machine that can hold it.","[hardware] → Batch 512: sized to RAM (9.4 GiB) — larger batches speed prompt processing, smaller ones protect low-memory machines.","[hardware] → GPU layers 0: integrated graphics (\"Intel Iris Xe Graphics\") share system RAM — CPU inference is the fluid path here; no offload.","[hardware] → Tier: Fluid — Framework-class baseline (proven on an i5-1340P / ~9.5 GiB).","[hardware] chosen: --ctx-size 4096 --threads 4 --batch-size 512 (written to config/navi.config.json hardware_profile + runtime; every launch path reads it from there)"],"detectedAt":"2026-11-07T00:00:00.000Z","flags":"--ctx-size 4096 --threads 4 --batch-size 512"},"publicServer":{"enabled":false,"activePublic":false,"bindHost":"127.0.0.1","pending":false,"lanIp":"","lanUrl":"","accessCode":"T6BB-HS8Q","restart":{"status":"idle","step":"","message":""}},"dhd":{"enabled":false,"active":false,"domain":"","mode":"off","status":"off","publicUrl":"","lanIp":"","lanUrl":"","wanIp":"","wanState":"undetected","wanNote":"","publicVerified":false,"outsideReach":"none","nextStep":"","domainResolvesHere":false,"certExpiresAt":null,"certDaysLeft":null,"certPending":false,"lastError":""},"mesh":{"enabled":false,"role":"both","nodeName":"","publicEndpoint":"","listenPorts":[8765,8443,2475],"tunnelPublicKey":"","borrow":{"enabled":true,"graceMs":2000,"peers":[]},"lend":{"enabled":false,"maxSharePercent":25,"maxGenerationsPerHour":20,"perPeerPerHour":10,"idleOnly":true,"idleAfterSeconds":60},"port":8765,"nodeId":"","ledger":true,"ledgerInBackup":false}};
 // Backend: this app is always Live — it talks to bridge.py, which
 // proxies the real llamafile server and runs real shell commands.
 // There is no backend switch in the shipped app (build .49): a saved
@@ -2011,7 +2029,7 @@ var NAVI_SETTINGS = {"rev":2,"backend":"live","version":"0.9.3","versionStatus":
 // Live below, so it can never strand the app in a dead mode. The
 // in-page mock code remains only as the bridge-unreachable fallback
 // paths' simulator inside this file; it is never a selectable mode.
-var CONFIG = { backend: "live", version: "0.9.3", versionStatus: "edge", updaterChannel: "edge", threat: "Guarded", sudo: false, operatorName: "", theme: "nocturne", layout: "standard", motion: "full", uiScale: 1, installed: ["nmap", "grep"], soul: "", memory: "", memoryMode: "autonomous" };
+var CONFIG = { backend: "live", version: "0.9.4", versionStatus: "edge", updaterChannel: "edge", threat: "Guarded", sudo: false, operatorName: "", theme: "nocturne", layout: "standard", motion: "full", uiScale: 1, installed: ["nmap", "grep"], soul: "", memory: "", memoryMode: "autonomous" };
 Object.assign(CONFIG, NAVI_SETTINGS);
 try {
   var savedCfg = localStorage.getItem("navi.config");
@@ -2412,7 +2430,25 @@ var NAV_ICON_PATHS = {
   Seraph: '<circle cx="12" cy="12" r="8.6"/><circle cx="12" cy="12" r="4.6"/><path d="M12 9.4c.9 1.3 1.7 2.1 1.7 3.2a1.7 1.7 0 1 1-3.4 0c0-1.1.8-1.9 1.7-3.2z"/>',
   // v0.7.10e (#432): the War Room — crossed swords over a
   // round table's ring, in the same stroke family.
-  WarRoom: '<circle cx="12" cy="12" r="8.6"/><path d="M6.5 6.5l7 7"/><path d="M17.5 6.5l-7 7"/><path d="M5 9l1.5-1.5L9 5"/><path d="M19 9l-1.5-1.5L15 5"/>'
+  WarRoom: '<circle cx="12" cy="12" r="8.6"/><path d="M6.5 6.5l7 7"/><path d="M17.5 6.5l-7 7"/><path d="M5 9l1.5-1.5L9 5"/><path d="M19 9l-1.5-1.5L15 5"/>',
+  // v0.9.4e: Persona Studio shipped in Chapter 0.9 with NO
+  // entry in this map and no navIcon special case, so its
+  // nav child rendered the fallback's empty frame — the
+  // #168 shape, standing in the Navi group beside three
+  // glyph-carrying siblings (Alex's field note, Live Test
+  // Three: "persona studio still does not hold an icon" —
+  // the v0.9.2e icon wired the Studio's header mark only).
+  // The glyph is the Studio's mark in the nav's own stroke
+  // family: the faceted mask of the header artwork, split
+  // clean down the middle into two non-matching halves — a
+  // diamond eye and facet lines on the left, a round eye
+  // and its own facet on the right.
+  PersonaStudio: '<path d="M12 3a7.5 7.5 0 0 1 7.5 7.5c0 5-3.4 10.5-7.5 10.5S4.5 15.5 4.5 10.5A7.5 7.5 0 0 1 12 3z"/><path d="M12 3v18"/><path d="M7.1 10.3l1.7-1.4 1.7 1.4-1.7 1.4z"/><circle cx="15.6" cy="10.2" r="1.25"/><path d="M5.3 14.6l4.4-.9"/><path d="M18.7 16.8l-4.2-.6"/>',
+  // (NocturneRow is NOT missing from this map by the same
+  // construction: navIcon special-cases it to the Row's
+  // mask span — v0.7.3e #403 — above the map lookup. The
+  // v0.9.4e completeness sweep flagged it once, read the
+  // special case, and stood down.)
 };
 // The DHD glyph (build .74): the same dial the bench draws - an
 // outer ring, twelve plain wedge buttons, one large center circle.
@@ -2853,8 +2889,8 @@ var speakPlaying = false;
 // which is exactly how chat 400s and sudo-auth 404s present. The
 // status column says so, loudly, instead of leaving the operator to
 // decode bare error strings.
-var BRIDGE_BUILD = "2026-12-05.96";
-var SHIPPED_BUILD_SEQ = 96;
+var BRIDGE_BUILD = "2026-12-05.97";
+var SHIPPED_BUILD_SEQ = 97;
 var BRIDGE_PORT = 8675;
 var bridgeStale = false;
 var pageStale = false;   // build .91: the reverse mismatch — this PAGE is older than the bridge answering (an update landed under an open dashboard); the status column offers a reload
@@ -10052,6 +10088,9 @@ function presenceState() {
 // one tray door, and the duplicate only crowded her line.
 var presenceBarEl = document.getElementById("presence-bar");
 var chatStatusToggleBtn = null;
+// v0.9.4e: the bar's last painted composition — an identical
+// repaint writes nothing (see renderPresenceBar).
+var lastPresenceBarHtml = null;
 function presenceAvatarSrc() {
   // v0.6.14e (#346): in Row's Own Mode the bar wears her page
   // picture — the avatar from the synced blob, served on the
@@ -10116,9 +10155,20 @@ function renderPresenceBar() {
   // repaint like every other width fact the bar carries.
   var paneBtn = window.innerWidth <= 800 ? ""
     : "<button class='ghost' id='chat-status-toggle' aria-pressed='" + (framePressed ? "true" : "false") + "' aria-label='Show or hide the status column' title='Status column'>" + statusPanelSvg() + "</button>";
-  presenceBarEl.innerHTML = "<div class='chat-presence'><span class='presence-avwrap'><img class='presence-av' src='" + esc(presenceAvatarSrc()) + "' alt='Navi'><span class='presence-badge" + (pres.pulse ? " pdot" : "") + "' style='background:" + pres.dot + "'></span></span><div style='min-width:0'><div class='chat-presence-line' id='chat-presence-line'>" + esc(pres.text) + "</div>" + presenceMusicHtml() + "</div></div>"
+  var barHtml = "<div class='chat-presence'><span class='presence-avwrap'><img class='presence-av' src='" + esc(presenceAvatarSrc()) + "' alt='Navi'><span class='presence-badge" + (pres.pulse ? " pdot" : "") + "' style='background:" + pres.dot + "'></span></span><div style='min-width:0'><div class='chat-presence-line' id='chat-presence-line'>" + esc(pres.text) + "</div>" + presenceMusicHtml() + "</div></div>"
     + caseChip + seatChip
     + paneBtn;
+  // v0.9.4e paint-on-change: an identical bar writes
+  // nothing. Through v0.9.3e every poll answer rebuilt the
+  // bar whole — the avatar <img> recreated (re-decoded on
+  // every tick) and the equalizer/pulse animations
+  // restarted from frame zero: the top bar's half of the
+  // flicker. The standing nodes now persist across
+  // unchanged paints; the avatar's src changes only when
+  // the composed bar actually changes.
+  if (barHtml === lastPresenceBarHtml) return;
+  lastPresenceBarHtml = barHtml;
+  presenceBarEl.innerHTML = barHtml;
   chatStatusToggleBtn = document.getElementById("chat-status-toggle");
   if (chatStatusToggleBtn) chatStatusToggleBtn.onclick = function () { toggleStatusColumn(); };
   var pcc = document.getElementById("presence-case-chip");
@@ -13143,12 +13193,16 @@ var doorsFetching = false;
 // lands again. A failed fetch never clears the board.
 var doorsFetchedAt = 0;
 var doorsFetchFailed = false;
+// v0.9.4e: the Doors paint key — the 60s tick repaints
+// only when the board's answer actually moved (the same
+// paint-on-change law as the Guardian's tick).
+var doorsPaintKey = null;
 function refreshDoors() {
   if (doorsFetching || CONFIG.backend !== "live") return;
   doorsFetching = true;
   fetch("/api/doors").then(function (r) { return r.json(); })
-    .then(function (j) { doorsFetching = false; doorsState = j; doorsFetchedAt = Date.now(); doorsFetchFailed = false; if (view === "Doors") render(); })
-    .catch(function () { doorsFetching = false; doorsFetchFailed = true; if (view === "Doors") render(); });
+    .then(function (j) { doorsFetching = false; doorsState = j; doorsFetchedAt = Date.now(); doorsFetchFailed = false; var key = "ok:" + JSON.stringify(j); var changed = key !== doorsPaintKey; doorsPaintKey = key; if (changed && view === "Doors") render(); })
+    .catch(function () { doorsFetching = false; doorsFetchFailed = true; var key = "err"; var changed = key !== doorsPaintKey; doorsPaintKey = key; if (changed && view === "Doors") render(); });
 }
 // The auto-refresh (v0.7.7e, #392): while the Doors
 // view stands open, the dash re-asks on the board's own
@@ -16522,6 +16576,11 @@ function convergeFromStatus(j) {
   }
   return true;
 }
+// v0.9.4e: the status column's last painted composition
+// and the pane tab it was painted under (see renderStatus's
+// paint-on-change).
+var lastStatusHtml = null;
+var lastStatusPaneTab = null;
 function renderStatus(live) {
   // v0.6.14e (#346): the pane and the presence bar repaint on
   // the same tick — the poll that lands fresh rowsOwn state
@@ -16589,7 +16648,19 @@ function renderStatus(live) {
     + "<button type='button' role='tab' id='status-tab-status' data-statustab='status' class='status-tab" + (statusPaneTab === "status" ? " on" : "") + "' aria-selected='" + (statusPaneTab === "status" ? "true" : "false") + "' aria-controls='status-pane-status'>Status" + (statusPaneTab === "chats" && statusAttn ? "<span class='status-attn' role='img' aria-label='Status needs attention'></span>" : "") + "</button>"
     + "<button type='button' role='tab' id='status-tab-chats' data-statustab='chats' class='status-tab" + (statusPaneTab === "chats" ? " on" : "") + "' aria-selected='" + (statusPaneTab === "chats" ? "true" : "false") + "' aria-controls='status-pane-chats'>Chats<span class='chats-count mono'>" + chats.length + "</span></button>"
     + ("<button type='button' role='tab' id='status-tab-feed' data-statustab='feed' class='status-tab" + (statusPaneTab === "feed" ? " on" : "") + "' aria-selected='" + (statusPaneTab === "feed" ? "true" : "false") + "' aria-controls='status-pane-feed'>" + ROWS_MARK_SVG + "Feed</button>") + "</div>";
-  statusEl.innerHTML = statusTabsHtml + "<div role='tabpanel' id='status-pane-" + statusPaneTab + "' class='status-pane-in' aria-labelledby='status-tab-" + statusPaneTab + "'>" + (statusPaneTab === "chats" ? chatsPanelHtml() : statusPaneTab === "feed" ? rowsFeedPanelHtml() : statusBody) + "</div>"
+  // v0.9.4e paint-on-change: the column's composition is
+  // compared against its last paint, and an identical answer
+  // writes nothing — through v0.9.3e every poll answer
+  // rebuilt the column whole, restarting the pane's
+  // entrance animation and rebinding every handler on every
+  // tick (the column's half of the flicker). The entrance
+  // class rides only a genuine tab switch; a same-tab
+  // content change paints under the still class. The state
+  // side-effects below the paint (voice/RAG/GitHub
+  // acquisition, the transition heal) run on every answer
+  // exactly as before — only the DOM write is disciplined.
+  var paneAnim = statusPaneTab !== lastStatusPaneTab ? "status-pane-in" : "status-pane-still";
+  var statusHtml = statusTabsHtml + "<div role='tabpanel' id='status-pane-" + statusPaneTab + "' class='" + paneAnim + "' aria-labelledby='status-tab-" + statusPaneTab + "'>" + (statusPaneTab === "chats" ? chatsPanelHtml() : statusPaneTab === "feed" ? rowsFeedPanelHtml() : statusBody) + "</div>"
     // v0.7.1e (#395): the pinned foot zone — a sibling AFTER
     // the tabpanel, inside the aside, outside the scroll
     // flow. It always renders (its border-top is the
@@ -16618,14 +16689,21 @@ function renderStatus(live) {
   // line's opener, the rail's boot-action button — the
   // Settings cards keep their own wiring for each of those
   // surfaces). The Mesh row's details toggle, inside the
-  // FediNet section now, keeps its wiring.
-  wireRowPlayer();
-  wireMeshStatus();
-  wireStatusTabs(statusEl);
-  wireChatsPanel(statusEl);
-  wireRowsFeed(statusEl);
-  var psr = document.getElementById("page-stale-reload");
-  if (psr) psr.onclick = function () { location.reload(); };
+  // FediNet section now, keeps its wiring — and since
+  // v0.9.4e it binds when the paint lands, and stands
+  // untouched while the composition stands unchanged.
+  if (statusHtml !== lastStatusHtml) {
+    lastStatusHtml = statusHtml;
+    lastStatusPaneTab = statusPaneTab;
+    statusEl.innerHTML = statusHtml;
+    wireRowPlayer();
+    wireMeshStatus();
+    wireStatusTabs(statusEl);
+    wireChatsPanel(statusEl);
+    wireRowsFeed(statusEl);
+    var psr = document.getElementById("page-stale-reload");
+    if (psr) psr.onclick = function () { location.reload(); };
+  }
   if (CONFIG.backend === "live" && !voiceState && !voiceFetching && !naviThinking) refreshVoice(false);
   if (CONFIG.backend === "live" && !ragPacksState && !ragPacksFetching && !naviThinking) refreshRagPacks(false);
   if (!githubState && !githubFetching) fetchGithub(false);
@@ -17603,6 +17681,11 @@ function guardianStartPolling() {
     fetchGuardianState();
   }, 3000);
 }
+// v0.9.4e: the Guardian paint key — the 3s tick repaints
+// only when the answer actually moved (the shellPoll /
+// War Room paint-on-change law, brought to this view: a
+// tick that changes nothing renders nothing).
+var guardianPaintKey = null;
 function fetchGuardianState() {
   if (guardianFetching) return;
   guardianFetching = true;
@@ -17612,11 +17695,17 @@ function fetchGuardianState() {
     // A re-render mid-edit would strand the operator's typing
     // in the settings form — the fresh state waits for the
     // next natural render while any Guardian field holds focus.
-    if (view === "Guardian" && !guardianFormFocused()) render();
+    var key = "ok:" + JSON.stringify(guardianState) + ":" + guardianError;
+    var changed = key !== guardianPaintKey;
+    guardianPaintKey = key;
+    if (changed && view === "Guardian" && !guardianFormFocused()) render();
   }).catch(function () {
     guardianFetching = false;
     guardianError = true;
-    if (view === "Guardian" && !guardianFormFocused()) render();
+    var key = "err";
+    var changed = key !== guardianPaintKey;
+    guardianPaintKey = key;
+    if (changed && view === "Guardian" && !guardianFormFocused()) render();
   });
 }
 function guardianSaveSettings() {
@@ -17792,6 +17881,17 @@ function bootStatusKick() {
   step();
 }
 
+// v0.9.4e (the flicker fix): the paint discipline's standing
+// state. lastPaintedViewKey — the view+tab the entrance
+// motion last played for; a render under the same key paints
+// still. paintedMsgKeys — the thread messages that have had
+// their first appearance, so a rebuild never replays their
+// fade. chatOwnSendPaint — the standing render follows the
+// operator's own send to the foot of the thread.
+var lastPaintedViewKey = null;
+var paintedMsgKeys = {};
+var chatOwnSendPaint = false;
+
 function render() {
   settingsTabValid();
   // The Guardian's poll lives only while its view does (Build
@@ -17947,7 +18047,14 @@ function render() {
     messages.forEach(function (m, idx) {
       var isCurrent = idx >= lastYouIdx;
       var foldKey = String(activeChatId) + ":" + idx;
-      h += "<div class='msg'" + (m.shell ? " data-shellrec='1'" : "") + "><div class='msg-row'>" + msgAvatarHtml(m) + "<div class='msg-body'><div class='who'>" + msgWhoHtml(m) + "</div>";
+      // v0.9.4e: the entrance fade is stamped on a message's
+      // first appearance only — the key outlives rebuilds and
+      // converged re-reads of the same thread, so a standing
+      // message never replays its fade on a later repaint.
+      var msgKey = String(activeChatId) + ":" + idx + ":" + (m.ts || 0) + ":" + (m.who || "");
+      var msgFirst = !paintedMsgKeys[msgKey];
+      if (msgFirst) paintedMsgKeys[msgKey] = 1;
+      h += "<div class='msg" + (msgFirst ? " msg-in" : "") + "'" + (m.shell ? " data-shellrec='1'" : "") + "><div class='msg-row'>" + msgAvatarHtml(m) + "<div class='msg-body'><div class='who'>" + msgWhoHtml(m) + "</div>";
       if (m.who === "YOU" && m.text) {
         var nxt = messages[idx + 1];
         var isCliYou = routeOfLine(m.text).kind === "cli" || (nxt && nxt.exec && (nxt.exec.command === m.text || nxt.exec.command === String(m.text).replace(/^\$\s*/, "")));
@@ -18529,6 +18636,14 @@ function render() {
   if (viewBuildError) {
     h = "<div class='card' style='border-color:#f87171;color:#f87171'><b>" + esc(view) + " could not be built.</b> " + esc(String((viewBuildError && viewBuildError.message) || viewBuildError)) + "<br>The rest of Apex is unaffected — choose any other destination. If this view keeps failing, the fault is in this view alone." + (lastGoodView && lastGoodView !== view ? " <button type='button' class='ghost' id='view-fallback-back'>Back to " + esc(lastGoodView) + "</button>" : "") + "</div>";
   }
+  // v0.9.4e scroll discipline: the standing thread's position
+  // is read BEFORE the rebuild takes its element away — the
+  // at-foot fact and the offset are the paint's orders below.
+  var chatScroll = null;
+  if (view === "Chat" && !viewBuildError) {
+    var oldMsgs = document.getElementById("msgs");
+    if (oldMsgs) chatScroll = { top: oldMsgs.scrollTop, atFoot: (oldMsgs.scrollHeight - oldMsgs.scrollTop - (oldMsgs.clientHeight || oldMsgs.offsetHeight || 0)) < 40 };
+  }
   mainEl.innerHTML = h;
   if (!viewBuildError) lastGoodView = view;
   syncNav();
@@ -18562,11 +18677,20 @@ function render() {
   });
   if (document.getElementById("vault-sheet")) bindVaultSheet();
   if (document.getElementById("seraph-root")) bindSeraph();
-  // Replay the view-entrance motion on every render so switching
-  // views (and tabs) glides instead of snapping.
-  mainEl.classList.remove("view-in");
-  void mainEl.offsetWidth;
-  mainEl.classList.add("view-in");
+  // v0.9.4e: the view-entrance motion plays ONLY on a
+  // genuine view/tab change, so switching still glides.
+  // Through v0.9.3e it replayed on EVERY render — every
+  // send, every reply landing, every background converge
+  // faded and rose the whole window (Alex's field report,
+  // Live Test Three: "the flickering... its the whole
+  // window"). A same-view repaint now paints still.
+  var paintKey = view + "|" + (view === "Settings" ? settingsTab : "");
+  if (paintKey !== lastPaintedViewKey) {
+    lastPaintedViewKey = paintKey;
+    mainEl.classList.remove("view-in");
+    void mainEl.offsetWidth;
+    mainEl.classList.add("view-in");
+  }
   // Chat view: the sidebars stay fixed and only the thread scrolls —
   // main becomes a flex frame and #msgs is its scrolling region.
   mainEl.classList.toggle("chat-view", view === "Chat");
@@ -18583,7 +18707,16 @@ function render() {
     wireOperationCards(mainEl);
     messages.forEach(function (m) { if (m.operation && (m.operation.state === "running" || m.operation.state === "waiting")) watchOperation(m.operation.id); });
     var msgsEl = document.getElementById("msgs");
-    if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
+    if (msgsEl) {
+      // v0.9.4e: the War Room transcript's at-foot law,
+      // brought to Chat — follow the foot only when the
+      // operator was already there or this paint follows
+      // their own send; a background render preserves the
+      // offset they were reading at.
+      if (!chatScroll || chatScroll.atFoot || chatOwnSendPaint) msgsEl.scrollTop = msgsEl.scrollHeight;
+      else msgsEl.scrollTop = chatScroll.top;
+    }
+    chatOwnSendPaint = false;
     if (keepChatFocus) {
       var chatIn = document.getElementById("chat-in");
       if (chatIn) {
@@ -18596,6 +18729,10 @@ function render() {
 }
 function sendChat(text) {
   if (!text && !pendingUpload) return;
+  // v0.9.4e: this paint follows the operator's own send —
+  // the thread follows it to the foot (render()'s scroll
+  // discipline reads and consumes the flag).
+  chatOwnSendPaint = true;
   if (pendingUpload) {
     var up = pendingUpload;
     pendingUpload = null;

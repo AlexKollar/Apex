@@ -2,6 +2,88 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.9.4
+
+Release tag: v0.9.4e — Live Test Three's
+second patch round. The stranger-seat
+proof held; the same sitting's screen
+showed three more defects in the surface
+around it, and the operator's ruling was
+"patch both" — the flicker and the
+breakout — with the Studio's missing
+icon named in the same minute. All three
+are fixed here, at their named
+mechanisms. Stable stays v0.8.0; this is
+an Edge prerelease.
+
+- The flicker is gone at its four roots.
+  The view entrance animation replayed
+  over the whole window on EVERY render;
+  it now plays only on a genuine view or
+  tab change, and a message's own fade
+  only on its first appearance. The
+  status column and the presence bar
+  rebuilt themselves by innerHTML on
+  every poll answer; both now paint on
+  change only, so an identical answer
+  writes nothing — the avatar, the
+  equalizer and the pulse dot live on
+  standing nodes instead of restarting
+  each tick. The Guardian and Doors
+  polled views render only when their
+  answer actually moved (the War Room
+  and the shell poll already kept that
+  law). And a background render no
+  longer drags the chat to its foot: the
+  scroll offset survives unless the
+  operator was already at the foot or
+  the paint is their own send. The
+  low-motion ("potato") mode and
+  prefers-reduced-motion now zero the
+  view entrance too, not just the four
+  decorations they used to cover.
+
+- A breakout no longer dies on one
+  opener's refusal. The bridge's
+  browser-open act is a sensing-first
+  chain: it first asks the seat's own
+  association layer what the default
+  browser IS — on Linux desktops,
+  xdg-settings and the mimeapps
+  associations; on macOS and Windows the
+  platform's own association road — and
+  opens with that browser explicitly
+  when one is registered. Where none is
+  (the field case: a live seat with
+  Firefox installed and running but no
+  default configured, where xdg-open
+  exited 3 and v0.9.3e stopped), the
+  chain falls through xdg-open, then
+  Python's webbrowser, then directly
+  detected browser binaries — the
+  address always a single argv element,
+  never a shell string. Only when every
+  mechanism fails does the act answer
+  the named failure, now listing what
+  was tried (and no longer carrying the
+  doubled period the old string shipped).
+
+- Persona Studio holds its icon. The
+  Studio shipped in Chapter 0.9 with no
+  entry in the nav's icon map and no
+  special case in its renderer, so the
+  sidebar entry painted an empty svg —
+  a bare indent among glyph'd siblings —
+  while the Studio view's own header
+  mark (the split-mask artwork) was
+  wired and sound all along. The nav
+  entry now carries the mark in the
+  nav's durable stroke form: the
+  artwork's two non-matching halves,
+  translated. A completeness sweep over
+  every nav entry stands in the bench
+  so no entry can ship bare again.
+
 ## 0.9.3
 
 Release tag: v0.9.3e — Live Test Three's

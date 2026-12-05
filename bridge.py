@@ -440,16 +440,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.9.3"
+SHIPPED_VERSION = "0.9.4"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-05.96"
+BRIDGE_BUILD = "2026-12-05.97"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 96
+SHIPPED_BUILD_SEQ = 97
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -24395,32 +24395,41 @@ def rowaccount_handle_callback(params):
                 ". One step remains, and it is yours by design: return to Apex → Settings → GitHub &amp; Backup → Row Account and press <b>Link this Row Account to this seat</b>. Until you do, nothing is linked.")
 
 
-def _browser_open_os(url):
-    # The OS act itself, isolated as the seam the benches
-    # stand in for (the mesh_try_borrow pattern): hand the
-    # address to the seat's default browser via xdg-open,
-    # with Python's webbrowser as the fallback road. A fast
-    # non-zero xdg-open exit is a real refusal and is named;
-    # a process still running after the grace has taken the
-    # address and counts as dispatched (it is not killed —
-    # on some desktops the opener stays attached to the
-    # browser it launched).
+def _browser_env():
+    # The seat's environment, sensed once per open: the key
+    # the default-browser sensing step reads. One place
+    # names the environment, so a new desktop (or a future
+    # OS port) teaches the chain its own native association
+    # here instead of growing a second chain beside this one.
+    if sys.platform.startswith("linux"):
+        desktop = (os.environ.get("XDG_CURRENT_DESKTOP")
+                   or os.environ.get("DESKTOP_SESSION") or "").strip()
+        return {"kind": "linux", "desktop": desktop}
+    if sys.platform == "darwin":
+        return {"kind": "darwin", "desktop": ""}
+    if os.name == "nt" or sys.platform.startswith("win"):
+        return {"kind": "windows", "desktop": ""}
+    return {"kind": "other", "desktop": ""}
+
+
+def _browser_launch(argv):
+    # One launch act, isolated as the seam the benches stand
+    # in for (the mesh_try_borrow pattern): argv with the
+    # address as a single element, never a shell string.
+    # (True, "") when the opener exits 0 or is still running
+    # after the grace — it has taken the address and counts
+    # as dispatched (it is never killed; on some desktops
+    # the opener stays attached to the browser it launched).
+    # Otherwise (False, the named outcome).
     try:
-        proc = subprocess.Popen(["xdg-open", url],
+        proc = subprocess.Popen(argv,
                                 stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL,
                                 start_new_session=True)
     except FileNotFoundError:
-        try:
-            if webbrowser.open(url, new=2):
-                return True, ""
-        except Exception as e:
-            return False, "the browser open failed on this seat: %s" % e
-        return False, ("no browser could be opened on this seat — "
-                       "xdg-open is absent and no webbrowser browser "
-                       "answered.")
+        return False, "absent"
     except Exception as e:
-        return False, "the browser open failed on this seat: %s" % e
+        return False, str(e)
     deadline = time.time() + 3.0
     while time.time() < deadline:
         rc = proc.poll()
@@ -24429,10 +24438,140 @@ def _browser_open_os(url):
             continue
         if rc == 0:
             return True, ""
-        return False, ("xdg-open could not open a browser on this "
-                       "seat (exit %d) — no default browser "
-                       "answered." % rc)
+        return False, "exit %d" % rc
     return True, ""
+
+
+def _browser_sense_default(env):
+    # Step one of the chain is SENSING, not invocation
+    # (Alex's ruling, 2026-12-05: Apex senses the seat's
+    # default browser, on whatever OS/desktop the seat runs,
+    # by default — it does not assume one opener is
+    # configured). Ask the environment's own association
+    # layer what the default browser IS; when one is
+    # registered, the chain opens with THAT browser
+    # explicitly. Returns (binary, how) — or (None, "") when
+    # no default is registered or readable, which is a
+    # fall-through fact, never an error.
+    if env.get("kind") == "linux":
+        desktop_id = ""
+        for argv in (["xdg-settings", "get", "default-web-browser"],
+                     ["xdg-mime", "query", "default",
+                      "x-scheme-handler/https"],
+                     ["xdg-mime", "query", "default", "text/html"]):
+            try:
+                out = subprocess.run(argv, capture_output=True,
+                                     text=True, timeout=5)
+            except Exception:
+                continue
+            if out.returncode == 0 and (out.stdout or "").strip():
+                desktop_id = out.stdout.strip().splitlines()[0].strip()
+                if desktop_id:
+                    break
+        if not desktop_id:
+            # The association file itself, for seats whose
+            # xdg tools are absent: mimeapps.list's Default
+            # Applications, the same record the tools read.
+            cfg_home = (os.environ.get("XDG_CONFIG_HOME")
+                        or os.path.expanduser("~/.config"))
+            try:
+                with open(os.path.join(cfg_home, "mimeapps.list"),
+                          encoding="utf-8") as f:
+                    in_defaults = False
+                    for line in f:
+                        line = line.strip()
+                        if line.startswith("["):
+                            in_defaults = (line == "[Default Applications]")
+                        elif in_defaults and "=" in line:
+                            k, v = line.split("=", 1)
+                            if k.strip() in ("x-scheme-handler/https",
+                                             "x-scheme-handler/http",
+                                             "text/html"):
+                                desktop_id = v.split(";")[0].strip()
+                                if desktop_id:
+                                    break
+            except Exception:
+                pass
+        if not desktop_id:
+            return None, ""
+        # The registered id names a .desktop entry; the
+        # launchable binary rides one of its shapes — the id
+        # without the suffix, or its last dotted segment
+        # (org.mozilla.firefox → firefox).
+        base = (desktop_id[:-8] if desktop_id.endswith(".desktop")
+                else desktop_id)
+        cands = []
+        for c in (base, base.rsplit(".", 1)[-1]):
+            if c and c not in cands:
+                cands.append(c)
+        for c in cands:
+            p = shutil.which(c)
+            if p:
+                return p, ("the seat's registered default (%s)"
+                           % desktop_id)
+        return None, ""
+    if env.get("kind") in ("darwin", "windows"):
+        # On these platforms the association layer IS the
+        # standard library's webbrowser — it opens the
+        # registered default by construction. The sensing
+        # step's answer is that road itself, recorded as the
+        # sensed default rather than a separate probe
+        # pretending to read what only the platform knows.
+        return "webbrowser", "the platform's registered default"
+    return None, ""
+
+
+def _browser_open_os(url):
+    # The breakout chain (v0.9.4e): SENSE first, then fall
+    # through — every mechanism's failure hands the address
+    # to the next, every attempt is recorded, and only when
+    # all of them fail does the act answer the named failure
+    # listing what was tried. v0.9.3e's chain stopped at the
+    # first non-zero exit: on Alex's Rowhouse live seat
+    # xdg-open exited 3 (no default browser registered in
+    # the live session) with Firefox installed and running,
+    # and the sign-in hop died on the spot. Returns
+    # (ok, error, attempts); the error carries no trailing
+    # period — the asking surfaces compose their own
+    # sentence around it (v0.9.3e's string ended with one,
+    # and the Row Account card's sentence doubled it).
+    attempts = []
+    env = _browser_env()
+    sensed, how = _browser_sense_default(env)
+    if sensed and sensed != "webbrowser":
+        ok, why = _browser_launch([sensed, url])
+        attempts.append("%s: %s" % (how, "opened" if ok else why))
+        if ok:
+            return True, "", attempts
+    if env.get("kind") == "linux":
+        ok, why = _browser_launch(["xdg-open", url])
+        attempts.append("xdg-open: %s" % ("opened" if ok else why))
+        if ok:
+            return True, "", attempts
+    # webbrowser: on darwin/windows this is the sensed
+    # platform default itself; on linux the generic road.
+    try:
+        if webbrowser.open(url, new=2):
+            attempts.append("webbrowser: opened")
+            return True, "", attempts
+        attempts.append("webbrowser: no browser answered")
+    except Exception as e:
+        attempts.append("webbrowser: %s" % e)
+    if env.get("kind") == "linux":
+        # No default registered and the generic roads dark:
+        # a browser binary standing on PATH is still a
+        # browser. First found, launched explicitly.
+        for name in ("firefox", "firefox-esr", "chromium",
+                     "chromium-browser", "google-chrome", "brave"):
+            p = shutil.which(name)
+            if not p:
+                continue
+            ok, why = _browser_launch([p, url])
+            attempts.append("%s: %s" % (name, "opened" if ok else why))
+            if ok:
+                return True, "", attempts
+    return False, ("no browser could be opened on this seat — "
+                   "tried: " + "; ".join(attempts)), attempts
 
 
 def browser_open(payload):
@@ -24456,13 +24595,13 @@ def browser_open(payload):
                          "browser — that address was refused: "
                          + url[:120]}
     try:
-        ok, err = _browser_open_os(url)
+        ok, err, attempts = _browser_open_os(url)
     except Exception as e:
         return {"ok": False,
                 "error": "the browser open failed on this seat: %s" % e}
     if ok:
         return {"ok": True, "url": url}
-    return {"ok": False, "error": err}
+    return {"ok": False, "error": err, "attempts": attempts}
 
 
 def rowaccount_status_payload():

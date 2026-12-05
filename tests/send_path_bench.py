@@ -211,7 +211,9 @@ def main():
     harness = os.path.join(repo, "tests", "page_send_harness.js")
     scenarios = ["mesh-send", "local-stopped", "local-running", "shell-session-fail",
                  "stream-stall", "stream-error", "send-navigate", "double-send",
-                 "render-fault", "cold-delayed", "cold-late", "pill-governed"]
+                 "render-fault", "cold-delayed", "cold-late", "pill-governed",
+                 "flicker-poll", "flicker-entrance", "flicker-scroll",
+                 "flicker-guardian", "studio-nav"]
     for sc in scenarios:
         try:
             out = subprocess.run(["node", harness, os.path.join(repo, "app", "index.html"), sc],
