@@ -218,13 +218,17 @@ function makeFetch(plan) {
     if (url === "/api/open") return next("open", opts);
     if (url.indexOf("/api/vault/export") === 0) return next("vaultexport", opts);
     if (url.indexOf("/api/downloads/save") === 0) return next("downloadsave", opts);
+    if (url === "/api/voice/ptt/start") return next("pttstart", opts);
+    if (url === "/api/voice/ptt/stop") return next("pttstop", opts);
+    if (url === "/api/voice/stt") return next("stt", opts);
+    if (url === "/api/voice/mic-report") return next("micreport", opts);
     if (url.indexOf("/api/guardian/state") === 0) return next("guardian", opts);
     return Promise.resolve(jsonRes({ ok: true }));
   };
 }
 
 /* ---------------- status payloads ---------------- */
-const BRIDGE_STAMP = { bridge: "2026-12-05.98", buildSeq: 98, version: "0.9.5", versionStatus: "edge" };
+const BRIDGE_STAMP = { bridge: "2026-12-05.99", buildSeq: 99, version: "0.9.6", versionStatus: "edge" };
 function statusWith(engine, llamafileUp, modelState) {
   return Object.assign({}, BRIDGE_STAMP, {
     llamafile_reachable: !!llamafileUp,
@@ -361,6 +365,18 @@ function planFor(scenario) {
                downloadsave: [{ kind: "json", body: { ok: false, error: "the Downloads folder is not writable (bench)" } }] };
     case "vault-export-browser":
       return { status: [{ kind: "json", body: MESH_STATUS }] };
+    case "ptt-shell":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               pttstart: [{ kind: "json", body: { ok: true, recording: true } }],
+               pttstop: [{ kind: "json", body: { ok: true, text: "the bridge heard me", seconds: 1.2, bytes: 38444 } }] };
+    case "ptt-shell-fail":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               pttstart: [{ kind: "json", body: { ok: false, error: "the bridge could not open a microphone: no input device (bench)" } }] };
+    case "ptt-browser":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               stt: [{ kind: "json", body: { ok: true, text: "the browser heard me" } }] };
+    case "ptt-empty":
+      return { status: [{ kind: "json", body: MESH_STATUS }] };
     case "pill-governed":
       return { status: [{ kind: "json", body: MESH_STATUS }],
                route: [{ kind: "json", body: { ok: true, chatId: "1",
@@ -386,7 +402,26 @@ const TAURI_SCENARIOS = {
   "docs-acl-toast": "reject",
   "docs-invoke-ok": "ok",
   "vault-export-shell": "ok",
-  "vault-export-shell-fail": "ok"
+  "vault-export-shell-fail": "ok",
+  "ptt-shell": "ok",
+  "ptt-shell-fail": "ok"
+};
+
+/* v0.9.6e: the push-to-talk scenarios. The media stubs are
+ * the bench's hands on the two recording roads: a counting
+ * MediaRecorder (the shell scenarios assert it is NEVER
+ * constructed; the browser scenario asserts it is), a
+ * getUserMedia that grants a track-bearing fake stream, a
+ * Blob whose size is the sum of its chunks, and a FileReader
+ * that hands blobToB64 a data URL to slice. EMIT is the byte
+ * size of the chunk the fake recorder produces at stop —
+ * 0 is the field's own shape: a live stream, a granted mic,
+ * and a zero-byte recording. */
+const PTT_STUBS = {
+  "ptt-shell": 0,
+  "ptt-shell-fail": 0,
+  "ptt-browser": 2048,
+  "ptt-empty": 0
 };
 
 function buildContext(plan) {
@@ -410,6 +445,36 @@ function buildContext(plan) {
     __DETAILS: DETAILS,
     __DOC: doc
   };
+  if (SCENARIO in PTT_STUBS) {
+    const emit = PTT_STUBS[SCENARIO];
+    const mr = { count: 0 };
+    sandbox.__MR = mr;
+    sandbox.Blob = class Blob {
+      constructor(parts, opts) {
+        this.parts = parts || [];
+        this.size = this.parts.reduce((a, p) => a + (p && p.size ? p.size : 0), 0);
+        this.type = (opts && opts.type) || "";
+      }
+    };
+    sandbox.FileReader = class FileReader {
+      readAsDataURL(blob) {
+        this.result = "data:" + (blob.type || "audio/webm") + ";base64,QUJD";
+        if (this.onload) this.onload();
+      }
+    };
+    sandbox.MediaRecorder = class MediaRecorder {
+      constructor(stream) { mr.count++; this.stream = stream; this.state = "inactive"; this.mimeType = "audio/webm"; }
+      start() { this.state = "recording"; }
+      stop() {
+        this.state = "inactive";
+        if (emit > 0 && this.ondataavailable) this.ondataavailable({ data: { size: emit } });
+        if (this.onstop) this.onstop();
+      }
+    };
+    sandbox.navigator.mediaDevices = {
+      getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] })
+    };
+  }
   const tmode = TAURI_SCENARIOS[SCENARIO];
   if (tmode) {
     const invokeCalls = [];
@@ -563,14 +628,14 @@ const DRIVERS = {
     check("fault: the failed view renders again once healed", mainEl.innerHTML.indexOf("chat-in") !== -1);
   `,
   "cold-delayed": `
-    check("factory stamp: version is the build's, pre-status", CONFIG.version === "0.9.5", CONFIG.version);
+    check("factory stamp: version is the build's, pre-status", CONFIG.version === "0.9.6", CONFIG.version);
     await sleep(250);
     check("boot state: status not yet seen during the outage", statusSeen === false, "statusSeen=" + statusSeen);
     check("boot state: presence is waking, not disconnected", /Waking up/.test(presenceState().text), presenceState().text);
     check("boot: delayed status lands without a reload", await until(function () { return statusSeen; }, 15000));
     check("boot: presence now reads the engine truth", presenceState().text === presenceText, presenceState().text);
     var nv = document.getElementById("nav-version-val");
-    check("boot: footer carries the build version", !!nv && nv.textContent.indexOf("0.9.5") !== -1, nv && nv.textContent);
+    check("boot: footer carries the build version", !!nv && nv.textContent.indexOf("0.9.6") !== -1, nv && nv.textContent);
     goView("Chat");
     check("boot: full Chat UI (composer, no CLI banner)", mainEl.innerHTML.indexOf("chat-in") !== -1 && mainEl.innerHTML.indexOf("Command-line mode") === -1);
   `,
@@ -853,6 +918,59 @@ const DRIVERS = {
     check("vault browser: window.open carried the export (behavior unchanged)", WINOPEN === 1, "winopen=" + WINOPEN);
     check("vault browser: the classic success line stands", vaultMsg.indexOf("Exported the vault as a .zip of the folder") !== -1, vaultMsg);
     check("vault browser: no bridge save was asked", __CALLS.indexOf("/api/downloads/save") === -1, __CALLS.join(","));
+  `,
+  "ptt-shell": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("ptt shell: the page sees the shell", docsInShell() === true);
+    var sent = [];
+    sendChat = function (t) { sent.push(t); };
+    pttToggle("chat");
+    check("ptt shell: the start act reached the bridge", await until(function () { return __CALLS.indexOf("/api/voice/ptt/start") !== -1; }, 4000), __CALLS.join(","));
+    check("ptt shell: the recording state stands once the bridge confirms", await until(function () { return pttRecording === true && pttBridge === true; }, 4000));
+    check("ptt shell: MediaRecorder was NEVER constructed", __MR.count === 0, "constructed=" + __MR.count);
+    check("ptt shell: the mic telemetry still reported", __CALLS.indexOf("/api/voice/mic-report") !== -1, __CALLS.join(","));
+    pttToggle("chat");
+    check("ptt shell: the stop act followed the start act", await until(function () {
+      var s = __CALLS.indexOf("/api/voice/ptt/start"), e = __CALLS.indexOf("/api/voice/ptt/stop");
+      return s !== -1 && e !== -1 && e > s;
+    }, 4000), __CALLS.join(","));
+    check("ptt shell: the bridge's transcript was delivered as the send", await until(function () { return sent.indexOf("the bridge heard me") !== -1; }, 4000), JSON.stringify(sent));
+    check("ptt shell: no failure stands on the face", voiceMsg === "", voiceMsg);
+    check("ptt shell: the recording state cleared", pttRecording === false && pttBridge === false);
+  `,
+  "ptt-shell-fail": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    pttToggle("chat");
+    check("ptt shell fail: the bridge's refusal is NAMED on the face", await until(function () { return voiceMsg.indexOf("could not open a microphone") !== -1; }, 4000), voiceMsg);
+    check("ptt shell fail: the bridge's reason rides the message", voiceMsg.indexOf("no input device (bench)") !== -1, voiceMsg);
+    check("ptt shell fail: no recording state is dressed as live", pttRecording === false && pttBridge === false);
+    check("ptt shell fail: no stop act was sent", __CALLS.indexOf("/api/voice/ptt/stop") === -1, __CALLS.join(","));
+    check("ptt shell fail: MediaRecorder was NEVER constructed", __MR.count === 0, "constructed=" + __MR.count);
+  `,
+  "ptt-browser": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("ptt browser: the page is NOT in the shell", docsInShell() === false);
+    var sent = [];
+    sendChat = function (t) { sent.push(t); };
+    pttToggle("chat");
+    check("ptt browser: the legacy recorder was constructed", await until(function () { return __MR.count === 1; }, 4000), "constructed=" + __MR.count);
+    check("ptt browser: no bridge recording acts were sent", __CALLS.indexOf("/api/voice/ptt/start") === -1 && __CALLS.indexOf("/api/voice/ptt/stop") === -1, __CALLS.join(","));
+    pttToggle("chat");
+    check("ptt browser: the clip went to /api/voice/stt as before", await until(function () { return __CALLS.indexOf("/api/voice/stt") !== -1; }, 4000), __CALLS.join(","));
+    check("ptt browser: the transcript was delivered as the send", await until(function () { return sent.indexOf("the browser heard me") !== -1; }, 4000), JSON.stringify(sent));
+    check("ptt browser: no failure stands on the face", voiceMsg === "", voiceMsg);
+  `,
+  "ptt-empty": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    var sent = [];
+    sendChat = function (t) { sent.push(t); };
+    pttToggle("chat");
+    check("ptt empty: the recorder ran", await until(function () { return __MR.count === 1 && pttRecording === true; }, 4000));
+    pttToggle("chat");
+    check("ptt empty: the empty recording is NAMED, not swallowed", await until(function () { return voiceMsg === "The recording came back empty — the window's recorder produced no audio, so nothing was sent."; }, 4000), voiceMsg);
+    check("ptt empty: nothing was sent for transcription", __CALLS.indexOf("/api/voice/stt") === -1, __CALLS.join(","));
+    check("ptt empty: nothing was delivered as a send", sent.length === 0, JSON.stringify(sent));
+    check("ptt empty: the recording state cleared", pttRecording === false);
   `,
   "pill-governed": `
     check("boot: status seen", await until(function () { return statusSeen; }, 4000));

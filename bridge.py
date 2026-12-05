@@ -219,6 +219,13 @@ Stdlib only. Endpoints:
                       "hear her voice" check
   POST /api/voice/stt {audio_b64} -> one push-to-talk clip in,
                       its transcript out (faster-whisper)
+  POST /api/voice/ptt/start|stop -> the standalone window's
+                      push-to-talk (v0.9.6e): the bridge records
+                      the OS source itself and stop transcribes
+                      it through the stt path — WebKitGTK's
+                      MediaRecorder hands the page zero-byte
+                      recordings, so in the shell the bridge
+                      holds the mic
   POST /api/voice/tts {text} -> one line in, base64 WAV out (Kokoro
                       or Piper) — the call panel speaks her replies
                       sentence by sentence through this
@@ -440,16 +447,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.9.5"
+SHIPPED_VERSION = "0.9.6"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-05.98"
+BRIDGE_BUILD = "2026-12-05.99"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 98
+SHIPPED_BUILD_SEQ = 99
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -31215,6 +31222,216 @@ def transcribe_audio(audio_bytes, vc):
             pass
 
 
+# -- Bridge-side push-to-talk recording (v0.9.6e) ----------------
+# The field conviction (2026-12-05, the operator's Rowhouse
+# seat): in the standalone window, push-to-talk produced
+# silent nothing — the window's mic report ("granted") reached
+# this bridge on every attempt and no /api/voice/stt request
+# ever followed, while wpctl showed WebKitWebProcess holding
+# an ACTIVE capture stream on the real microphone and Firefox
+# on the same seat transcribed fine. The break is WebKitGTK's
+# MediaRecorder: it hands the page a zero-byte recording from
+# a live stream, and the page's one silent exit swallowed even
+# that news. So in the shell the BRIDGE holds the mic: the
+# window's Push to talk sends start/stop acts, this bridge
+# records the OS default source itself (sounddevice, in her
+# voice venv — the same stack speak_reply plays through), and
+# the clip is transcribed through the very path /api/voice/stt
+# uses. The recording is TRANSIENT: frames live in memory
+# only, are transcribed at stop, and are then discarded —
+# nothing is written to disk here (transcribe_audio's own
+# temp file unlinks itself, as always). Every edge of the
+# state machine resolves to a NAMED outcome — a recording
+# that cannot start, cannot stop, runs long, or captures
+# nothing says so, in words, on the caller's face.
+PTT_REC_CAP_SECONDS = 120
+_PTT_REC = {"state": "idle", "stream": None, "blocks": [],
+            "started": 0.0, "rate": 16000, "capped": False,
+            "timer": None}
+_PTT_REC_LOCK = threading.Lock()
+
+
+def _ptt_rec_callback(indata, frames, time_info, status):
+    with _PTT_REC_LOCK:
+        if _PTT_REC["state"] == "recording":
+            try:
+                _PTT_REC["blocks"].append(
+                    indata.copy() if hasattr(indata, "copy") else indata)
+            except Exception:
+                pass
+
+
+def _ptt_rec_rate(sd):
+    try:
+        dev = sd.query_devices(kind="input")
+        rate = int(float(dev.get("default_samplerate") or 0))
+        if rate > 0:
+            return rate
+    except Exception:
+        pass
+    return 16000
+
+
+def _ptt_rec_close_stream():
+    # Caller holds _PTT_REC_LOCK. The stream is closed and
+    # forgotten; the captured blocks are NOT touched here.
+    stream = _PTT_REC.get("stream")
+    _PTT_REC["stream"] = None
+    if stream is not None:
+        try:
+            stream.stop()
+        except Exception:
+            pass
+        try:
+            stream.close()
+        except Exception:
+            pass
+
+
+def _ptt_rec_cap_hit():
+    # The overlong road: at the cap the capture finalizes
+    # itself — the frames stand ready, marked capped, and the
+    # caller's stop act picks them up and transcribes what
+    # there is. Nothing is dropped silently at the cap either.
+    with _PTT_REC_LOCK:
+        if _PTT_REC["state"] != "recording":
+            return
+        _ptt_rec_close_stream()
+        _PTT_REC["state"] = "ready"
+        _PTT_REC["capped"] = True
+        _PTT_REC["timer"] = None
+    print("Navi voice: bridge-side recording hit the %s-second "
+          "cap and stopped there — the captured part stands "
+          "ready to transcribe." % PTT_REC_CAP_SECONDS, flush=True)
+
+
+def ptt_rec_start(vc):
+    # POST /api/voice/ptt/start. Returns the payload the
+    # handler sends — {ok: True, recording: True} or a named
+    # refusal. Opening the device happens HERE, at start, so
+    # a seat with no reachable microphone fails at the press,
+    # not at the send.
+    if not vc["enabled"]:
+        return {"ok": False,
+                "error": "Voice is turned off — enable it in the Voice tab."}
+    with _PTT_REC_LOCK:
+        if _PTT_REC["state"] != "idle":
+            return {"ok": False,
+                    "error": "A recording is already running on the "
+                             "bridge — send it, or let it reach its "
+                             "cap, before starting another."}
+    try:
+        import sounddevice as sd
+    except Exception as e:
+        return {"ok": False,
+                "error": "the bridge could not open a microphone: "
+                         "the sounddevice package is not importable "
+                         "in her voice venv (%s). %s"
+                         % (e, VOICE_INSTALL_HINT)}
+    try:
+        rate = _ptt_rec_rate(sd)
+        stream = sd.InputStream(samplerate=rate, channels=1,
+                                dtype="float32",
+                                callback=_ptt_rec_callback)
+        stream.start()
+    except Exception as e:
+        return {"ok": False,
+                "error": "the bridge could not open a microphone: %s" % e}
+    with _PTT_REC_LOCK:
+        if _PTT_REC["state"] != "idle":
+            # A second start won the race while the device was
+            # opening — close this stream and name it.
+            try:
+                stream.stop()
+            except Exception:
+                pass
+            try:
+                stream.close()
+            except Exception:
+                pass
+            return {"ok": False,
+                    "error": "A recording is already running on the "
+                             "bridge — send it, or let it reach its "
+                             "cap, before starting another."}
+        _PTT_REC.update({"state": "recording", "stream": stream,
+                         "blocks": [], "started": time.time(),
+                         "rate": rate, "capped": False})
+        timer = threading.Timer(PTT_REC_CAP_SECONDS, _ptt_rec_cap_hit)
+        timer.daemon = True
+        timer.start()
+        _PTT_REC["timer"] = timer
+    print("Navi voice: bridge-side recording started — the bridge "
+          "holds the mic (device opened, %d Hz)." % rate, flush=True)
+    return {"ok": True, "recording": True}
+
+
+def _ptt_rec_samples(blocks):
+    samples = []
+    for block in blocks:
+        try:
+            rows = block.tolist()
+        except AttributeError:
+            rows = block
+        for row in rows:
+            if isinstance(row, (list, tuple)):
+                samples.append(float(row[0]) if row else 0.0)
+            else:
+                try:
+                    samples.append(float(row[0]))
+                except Exception:
+                    samples.append(float(row))
+    return samples
+
+
+def ptt_rec_stop(vc):
+    # POST /api/voice/ptt/stop. Transcribes through the same
+    # path /api/voice/stt uses and answers in its shape —
+    # {ok, text} (plus capped/seconds/bytes for the record),
+    # or a named refusal. The frames are discarded either way:
+    # transcribed or named, never kept.
+    with _PTT_REC_LOCK:
+        if _PTT_REC["state"] == "idle":
+            return {"ok": False,
+                    "error": "No recording to stop — the bridge is "
+                             "not capturing anything."}
+        if _PTT_REC["state"] == "recording":
+            _ptt_rec_close_stream()
+        timer = _PTT_REC.get("timer")
+        _PTT_REC["timer"] = None
+        blocks = _PTT_REC["blocks"]
+        rate = _PTT_REC["rate"]
+        capped = _PTT_REC["capped"]
+        started = _PTT_REC["started"]
+        _PTT_REC.update({"state": "idle", "blocks": [],
+                         "capped": False})
+    if timer is not None:
+        try:
+            timer.cancel()
+        except Exception:
+            pass
+    samples = _ptt_rec_samples(blocks)
+    seconds = (len(samples) / float(rate)) if rate else 0.0
+    if not samples:
+        print("Navi voice: bridge-side recording came back empty "
+              "— 0 samples captured; nothing was sent.", flush=True)
+        return {"ok": False,
+                "error": "The bridge recording came back empty — "
+                         "no audio was captured, so nothing was sent."}
+    wav = _samples_to_wav(samples, rate)
+    try:
+        text = transcribe_audio(wav, vc)
+    except VoiceUnavailable as e:
+        return {"ok": False, "error": str(e)}
+    except Exception as e:
+        return {"ok": False, "error": "Transcription failed: " + str(e)}
+    words = len(text.split()) if text else 0
+    print("Navi voice: bridge-side recording — %.1f s captured, "
+          "%d bytes, %d words transcribed (push-to-talk, shell "
+          "window)." % (seconds, len(wav), words), flush=True)
+    return {"ok": True, "text": text, "capped": capped,
+            "seconds": round(seconds, 2), "bytes": len(wav)}
+
+
 def _samples_to_wav(samples, sample_rate):
     # Float samples in [-1, 1] to a 16-bit PCM WAV, stdlib only.
     import wave as wave_mod
@@ -61289,6 +61506,30 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, {"ok": False, "error": str(e)})
                 except Exception as e:
                     self._send(200, {"ok": False, "error": "Transcription failed: " + str(e)})
+        elif self.path == "/api/voice/ptt/start":
+            # v0.9.6e: the standalone window's Push to talk, the
+            # bridge holding the mic (see ptt_rec_start — the
+            # WebKitGTK MediaRecorder conviction). The window
+            # sends acts; the bridge records and, at stop,
+            # transcribes. A start names its refusal here, at
+            # the press — never at the send.
+            vc = voice_config(cfg)
+            try:
+                self._send(200, ptt_rec_start(vc))
+            except Exception as e:
+                self._send(200, {"ok": False,
+                                 "error": "the bridge could not open a microphone: " + str(e)})
+        elif self.path == "/api/voice/ptt/stop":
+            # The stop act: the captured clip is transcribed
+            # through the /api/voice/stt path and answered in
+            # its shape, so the page's standing transcript
+            # handling serves both roads unchanged.
+            vc = voice_config(cfg)
+            try:
+                self._send(200, ptt_rec_stop(vc))
+            except Exception as e:
+                self._send(200, {"ok": False,
+                                 "error": "Bridge recording failed: " + str(e)})
         elif self.path == "/api/voice/call/start":
             # Opens the call record. The turns themselves travel
             # over /api/chat (same brain as typed chat) and are

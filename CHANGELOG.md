@@ -2,6 +2,65 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.9.6
+
+Release tag: v0.9.6e — the bridge holds
+the mic. On the operator's seat,
+push-to-talk in the standalone window
+produced silent nothing: the window
+reported its mic granted, no
+transcription request ever reached the
+bridge, and no message named the
+failure. The diagnosis was field-proven
+piece by piece (the OS mic records; the
+window holds an active capture stream
+on it; Firefox on the same seat,
+bridge, and voice venv transcribes
+fine) and convicted WebKitGTK's
+MediaRecorder: a zero-byte recording
+from a live stream, swallowed by the
+one silent exit in the page's
+push-to-talk flow. This build routes
+around the convicted component and
+kills the silence. Stable stays
+v0.8.0; this is an Edge prerelease.
+
+- In the standalone window, the bridge
+  holds the mic. Push to talk now sends
+  the bridge start/stop acts
+  (/api/voice/ptt/start|stop); the
+  bridge records the OS default source
+  itself (sounddevice, in her voice
+  venv) and the stop act transcribes
+  the clip through the same
+  faster-whisper path /api/voice/stt
+  uses, answering in its shape — so the
+  page's standing transcript handling
+  serves both roads unchanged. A plain
+  browser keeps the MediaRecorder road,
+  which works there.
+- The recording state machine names
+  every edge: a start while one is
+  running, a stop with none, a device
+  that cannot open ("the bridge could
+  not open a microphone: …"), and the
+  120-second cap (the capture stops
+  there and transcribes what it has,
+  flagged capped) each resolve to a
+  named outcome. Recordings are
+  transient — frames live in memory,
+  are transcribed at stop, and are
+  discarded; nothing is persisted.
+- The silent exit dies. finishPtt's
+  empty-recording return used to leave
+  without a word; it now paints the
+  named failure ("The recording came
+  back empty — the window's recorder
+  produced no audio, so nothing was
+  sent."), and a bridge-side empty
+  recording answers with its own named
+  error the page paints the same way.
+
 ## 0.9.5
 
 Release tag: v0.9.5e — the four-wall

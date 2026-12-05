@@ -216,7 +216,9 @@ def main():
                  "flicker-guardian", "studio-nav",
                  "docs-acl-fail", "docs-acl-toast", "docs-invoke-ok",
                  "vault-export-shell", "vault-export-shell-fail",
-                 "vault-export-browser"]
+                 "vault-export-browser",
+                 "ptt-shell", "ptt-shell-fail", "ptt-browser",
+                 "ptt-empty"]
     for sc in scenarios:
         try:
             out = subprocess.run(["node", harness, os.path.join(repo, "app", "index.html"), sc],
