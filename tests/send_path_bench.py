@@ -218,7 +218,10 @@ def main():
                  "vault-export-shell", "vault-export-shell-fail",
                  "vault-export-browser",
                  "ptt-shell", "ptt-shell-fail", "ptt-browser",
-                 "ptt-empty"]
+                 "ptt-empty", "ptt-pyshell", "ptt-pyshell-fail",
+                 "presented-mesh", "presented-joining",
+                 "presented-meshdown", "presented-none",
+                 "presented-localdown"]
     for sc in scenarios:
         try:
             out = subprocess.run(["node", harness, os.path.join(repo, "app", "index.html"), sc],

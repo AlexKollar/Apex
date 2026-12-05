@@ -940,25 +940,33 @@ bridge_pid_gone() {
 }
 
 # --- The running window (0.2.0e Build 3, issue #174) ----------------
-# The field failure this closes: the detached apply stopped the
+# The field failure this closed: the detached apply stopped the
 # bridge but not the running window, then the shell rebuild copied
 # the new binary over the live one — "cp: cannot create regular
 # file '…/navi-apex-shell': Text file busy" — and the whole apply
-# exited 1. Two belts, both worn: the window is stopped with the
-# same care as the bridge (below), and the binary is installed by
-# temp-write + atomic rename (install_shell_binary), which a
-# running binary can never block — rename replaces the directory
-# entry, not the open file.
+# exited 1. The window is still stopped with the same care as the
+# bridge (below) before new sources land. Since v0.10.0e there is
+# no binary to copy: the shell is Python sources, which land in
+# place — a running window keeps the sources it started with in
+# memory and picks the new ones up on its next launch.
 shell_pids() {
   # Pids whose executable IS <dir>/navi-apex-shell — matched on
   # /proc/<pid>/exe, never on the command line (a text match also
   # catches editors, greps, and this installer's own shell).
+  # The Python shell (v0.10.0e) has no executable of its own: the
+  # process is python3 running <dir>/shell/apex_shell.py, so it
+  # is matched on that full path in its command line — the same
+  # road stop_bridge takes for the bridge.
   local target="$1/navi-apex-shell" pid exe
   for pid in $(ls /proc 2>/dev/null | grep -E '^[0-9]+$'); do
     [ "$pid" = "$$" ] && continue
     exe="$(readlink "/proc/$pid/exe" 2>/dev/null || true)"
     exe="${exe% (deleted)}"
     if [ "$exe" = "$target" ]; then
+      echo "$pid"
+      continue
+    fi
+    if grep -aq "$1/shell/apex_shell.py" "/proc/$pid/cmdline" 2>/dev/null; then
       echo "$pid"
     fi
   done
@@ -994,20 +1002,8 @@ stop_shell() {
     sleep 0.2
     tries=$((tries + 1))
   done
-  echo "  *** the running shell window (pid(s): $pids) did not stop; the new binary still lands by atomic rename, and the old window keeps running the old build until it is closed." >&2
+  echo "  *** the running shell window (pid(s): $pids) did not stop; the new shell sources still land in place, and the old window keeps running the old sources until it is closed." >&2
   return 0
-}
-
-install_shell_binary() {
-  # Write-to-temp + atomic rename: the destination is never opened
-  # for writing, so a still-running old binary cannot make this
-  # fail with Text file busy — ever (#174).
-  local src="$1" dest="$INSTALL_DIR/navi-apex-shell" tmp
-  tmp="$INSTALL_DIR/.navi-apex-shell.new.$$"
-  rm -f "$tmp"
-  cp "$src" "$tmp" || { rm -f "$tmp"; return 1; }
-  chmod +x "$tmp" || { rm -f "$tmp"; return 1; }
-  mv -f "$tmp" "$dest"
 }
 
 # stop_bridge <dir>: stop the bridge belonging to <dir> and PROVE
@@ -1197,26 +1193,29 @@ echo "==> Detected Linux: $DISTRO_LABEL"
 echo "    (read from /etc/os-release: ID=${DISTRO_ID:-?} ID_LIKE=${DISTRO_ID_LIKE:-none})"
 
 # --- System dependencies: the one step that branches ---
-# The same dependency set on every family — the dev libraries her
-# window (the Tauri shell) builds against, the C toolchain the
-# Rust build links with, and the base tools this installer itself
-# uses (curl for the downloads, python3 for the bridge and the
-# config steps, file) — each named in that family's own packages:
+# The same dependency set on every family — the RUNTIME
+# libraries her window (the Python shell, v0.10.0e) imports,
+# and the base tools this installer itself uses (curl for the
+# downloads, python3 for the bridge and the config steps,
+# file) — each named in that family's own packages:
 #
 #   dependency         debian family                 fedora                       arch
 #   -----------------  ---------------------------   --------------------------   ----------------------
-#   C toolchain        build-essential               gcc gcc-c++ make             base-devel
-#   pkg-config         pkg-config                    pkgconf-pkg-config           pkgconf
-#   webkit2gtk dev     libwebkit2gtk-4.1-dev         webkit2gtk4.1-devel          webkit2gtk-4.1
-#   gtk dev            libgtk-3-dev                  gtk3-devel                   gtk3
-#   rsvg dev           librsvg2-dev                  librsvg2-devel               librsvg
-#   appindicator dev   libayatana-appindicator3-dev  libappindicator-gtk3-devel   libappindicator-gtk3
-#   openssl dev        libssl-dev                    openssl-devel                openssl
-#   base tools         curl file python3             curl file python3            curl file python
+#   python3 + gi       python3 python3-gi            python3 python3-gobject      python python-gobject
+#   gtk runtime        gir1.2-gtk-3.0                gtk3                         gtk3
+#   webkitgtk runtime  gir1.2-webkit2-4.1            webkit2gtk4.1                webkit2gtk-4.1
+#                      libwebkit2gtk-4.1-0
+#   base tools         curl file                     curl file                    curl file
 #                      (+ python3-venv for her voice's venv)
-DEPS_DEBIAN="build-essential pkg-config curl file python3 python3-venv libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libssl-dev"
-DEPS_FEDORA="gcc gcc-c++ make pkgconf-pkg-config curl file python3 webkit2gtk4.1-devel gtk3-devel librsvg2-devel libappindicator-gtk3-devel openssl-devel"
-DEPS_ARCH="base-devel pkgconf curl file python webkit2gtk-4.1 gtk3 librsvg libappindicator-gtk3 openssl"
+#
+# v0.10.0e: there are NO development packages in this set any
+# more, and no toolchain behind them. The Tauri shell's build
+# closure (build-essential, pkg-config, the -dev family) died
+# with the Rust shell — her window is interpreted Python, and
+# this step now installs only what it needs to RUN.
+DEPS_DEBIAN="curl file python3 python3-venv python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libwebkit2gtk-4.1-0"
+DEPS_FEDORA="curl file python3 python3-gobject gtk3 webkit2gtk4.1"
+DEPS_ARCH="curl file python python-gobject gtk3 webkit2gtk-4.1"
 
 # System packages need real root, which is a different question
 # from write access to the install dir ($SUDO above): root needs
@@ -1246,8 +1245,8 @@ install_system_deps() {
       echo "==> Installing system dependencies with apt (Debian family)"
       if [ "$(id -u)" -ne 0 ] && [ -z "$PKG_SUDO" ]; then
         echo "    note: no sudo available, so system packages cannot be installed from here." >&2
-        echo "          The core install continues; her window build may fail without the" >&2
-        echo "          development libraries. The full set for this family:" >&2
+        echo "          The core install continues; her window may not open without the" >&2
+        echo "          runtime libraries. The full set for this family:" >&2
         echo "            apt install $DEPS_DEBIAN" >&2
         return 0
       fi
@@ -1256,7 +1255,7 @@ install_system_deps() {
         echo "    system dependencies installed (apt)."
       else
         echo "  *** Some system dependencies did not install — the apt output above names them." >&2
-        echo "  *** The core install continues; her window build may fail without them." >&2
+        echo "  *** The core install continues; her window may not open without them." >&2
         echo "  *** Full set for this family: apt install $DEPS_DEBIAN" >&2
       fi
       ;;
@@ -1264,8 +1263,8 @@ install_system_deps() {
       echo "==> Installing system dependencies with dnf (Fedora)"
       if [ "$(id -u)" -ne 0 ] && [ -z "$PKG_SUDO" ]; then
         echo "    note: no sudo available, so system packages cannot be installed from here." >&2
-        echo "          The core install continues; her window build may fail without the" >&2
-        echo "          development libraries. The full set for this family:" >&2
+        echo "          The core install continues; her window may not open without the" >&2
+        echo "          runtime libraries. The full set for this family:" >&2
         echo "            dnf install $DEPS_FEDORA" >&2
         return 0
       fi
@@ -1273,7 +1272,7 @@ install_system_deps() {
         echo "    system dependencies installed (dnf)."
       else
         echo "  *** Some system dependencies did not install — the dnf output above names them." >&2
-        echo "  *** The core install continues; her window build may fail without them." >&2
+        echo "  *** The core install continues; her window may not open without them." >&2
         echo "  *** Full set for this family: dnf install $DEPS_FEDORA" >&2
       fi
       ;;
@@ -1281,8 +1280,8 @@ install_system_deps() {
       echo "==> Installing system dependencies with pacman (Arch)"
       if [ "$(id -u)" -ne 0 ] && [ -z "$PKG_SUDO" ]; then
         echo "    note: no sudo available, so system packages cannot be installed from here." >&2
-        echo "          The core install continues; her window build may fail without the" >&2
-        echo "          development libraries. The full set for this family:" >&2
+        echo "          The core install continues; her window may not open without the" >&2
+        echo "          runtime libraries. The full set for this family:" >&2
         echo "            pacman -S $DEPS_ARCH" >&2
         return 0
       fi
@@ -1290,27 +1289,32 @@ install_system_deps() {
         echo "    system dependencies installed (pacman)."
       else
         echo "  *** Some system dependencies did not install — the pacman output above names them." >&2
-        echo "  *** The core install continues; her window build may fail without them." >&2
+        echo "  *** The core install continues; her window may not open without them." >&2
         echo "  *** Full set for this family: pacman -S $DEPS_ARCH" >&2
       fi
       ;;
     bazzite)
       echo "==> Bazzite: no system packages are installed on the host."
       echo "    Bazzite is immutable, and this installer never layers packages with"
-      echo "    rpm-ostree and never asks for a reboot. Her window takes the user-space"
-      echo "    path instead (a Fedora distrobox, when one is available — see the"
-      echo "    window step below); the bridge and the dashboard need no system"
-      echo "    packages at all, and everything user-space (her voice's venv, the"
-      echo "    model download) works exactly as on any other family."
+      echo "    rpm-ostree and never asks for a reboot. Her window is Python"
+      echo "    (v0.10.0e): when the seat already carries the GTK/WebKitGTK"
+      echo "    runtime (a Fedora distrobox with it, or the host's own), the"
+      echo "    window step below verifies it and stamps her window; where no"
+      echo "    runtime exists, the window step names the absence and start.sh"
+      echo "    opens the dashboard in your browser. The bridge and the"
+      echo "    dashboard need no system packages at all, and everything"
+      echo "    user-space (her voice's venv, the model download) works exactly"
+      echo "    as on any other family."
       ;;
     *)
       echo "==> This distro wasn't recognized (ID=${DISTRO_ID:-?} ID_LIKE=${DISTRO_ID_LIKE:-none})," >&2
       echo "    so no package manager is guessed at and no system packages are" >&2
       echo "    installed. Everything that can be installed user-space still is," >&2
       echo "    and the core install (bridge + dashboard) completes as usual. Her" >&2
-      echo "    standalone window needs the WebKitGTK development libraries" >&2
-      echo "    (webkit2gtk / gtk / rsvg) from your distro's packages; without them" >&2
-      echo "    its build cannot succeed, and start.sh opens the dashboard in your" >&2
+      echo "    standalone window needs the WebKitGTK runtime libraries" >&2
+      echo "    (python3-gi + the webkit2gtk introspection packages) from your" >&2
+      echo "    distro's packages; without them her window cannot open, and" >&2
+      echo "    start.sh opens the dashboard in your" >&2
       echo "    browser instead — the window step below says so again when it lands." >&2
       ;;
   esac
@@ -2505,31 +2509,33 @@ fi
 
 # The standalone window: verify-then-skip. The same law as her
 # voice and the llamafile — work already done and verifiably
-# unchanged is not redone. A completed shell build is stamped: the
-# hash of the shipped shell sources sits beside the binary
+# unchanged is not redone. Since v0.10.0e the window is Python:
+# there is no build to skip, only a verification — the runtime
+# imports, the shim reads — and the stamp that records it: the
+# hash of the shipped shell sources beside start.sh
 # (navi-apex-shell.stamp). A later install whose package ships
-# those exact sources, with the binary present and sane, skips the
-# Rust check and the cargo build both. Changed sources, a missing
-# or suspect binary, or --fresh always rebuild — and the installer
-# prints which road it took either way.
+# those exact sources, with the stamp matching, skips the
+# verification. Changed sources, a missing stamp, or --fresh
+# always re-verify — and the installer prints which road it
+# took either way.
 # The stamp is checked against TWO hashes of the same sources:
-# the installed copies (what the launcher will verify at run time)
-# and this package's own pristine copies beside the installer
-# (immune to anything that happens to the installed tree between
-# the copy above and this check). Either match proves the binary
-# was built from exactly the sources this package ships. And when
-# the build is NOT skipped on a reinstall, the installer now says
-# WHY — a missing stamp used to rebuild in total silence, which
-# made a lost stamp indistinguishable from changed sources.
+# the installed copies (what the launcher will verify at run
+# time) and this package's own pristine copies beside the
+# installer (immune to anything that happens to the installed
+# tree between the copy above and this check). Either match
+# proves the standing window is exactly the sources this
+# package ships. And when the verification is NOT skipped on a
+# reinstall, the installer now says WHY — a missing stamp used
+# to rebuild in total silence, which made a lost stamp
+# indistinguishable from changed sources.
 shell_sources_hash() {
   local dir="$1"
   # The shell icon is optional in the hash: a copy of the sources
   # missing both the icon and its #41 text bundle must never
   # break the shell step over a cosmetic file — hash what is
   # there. When the icon is present (a restored clone included)
-  # it is hashed in its usual place, so a full package stamps
-  # exactly as it always has.
-  local files="Cargo.toml build.rs src/main.rs tauri.conf.json"
+  # it is hashed in its usual place.
+  local files="apex_shell.py bridge_shim.js ptt_recorder.py"
   if [ -f "$dir/icons/icon.png" ]; then files="$files icons/icon.png"; fi
   files="$files README.md"
   local f
@@ -2574,295 +2580,177 @@ fi
 SHELL_SKIP=""
 # Headless (#185): the whole verify-then-skip decision below is
 # a window question, and a headless install has no window to
-# verify — the determination skips the build outright (the
-# build step names the skip), so none of these branches run.
+# verify — the determination skips the window outright (the
+# window step names the skip), so none of these branches run.
 if [ -z "$FRESH" ] && [ -z "$HEADLESS" ]; then
   STAMP=""
   if [ -f "$INSTALL_DIR/navi-apex-shell.stamp" ]; then STAMP="$(cat "$INSTALL_DIR/navi-apex-shell.stamp")"; fi
-  if [ ! -x "$INSTALL_DIR/navi-apex-shell" ]; then
-    if [ -n "$STAMP" ]; then
-      echo "==> Her window: a build stamp is saved but the window binary itself is missing — rebuilding it below."
-    fi
-  elif [ -z "$SHELL_HASH" ] && [ -z "$PKG_SHELL_HASH" ]; then
-    echo "==> Her window: the shell sources cannot be hashed here (no sha256sum/shasum, or a source file is missing) — rebuilding it below."
+  if [ -z "$SHELL_HASH" ] && [ -z "$PKG_SHELL_HASH" ]; then
+    echo "==> Her window: the shell sources cannot be hashed here (no sha256sum/shasum, or a source file is missing) — verifying it below."
+  elif [ -z "$STAMP" ]; then
+    echo "==> Her window: no stamp beside start.sh yet — verifying it below so the window is verifiably stamped."
+    echo "    (If this message appears on every install, something on this machine is removing that stamp file between installs.)"
+  elif [ "$STAMP" = "$SHELL_HASH" ] || { [ -n "$PKG_SHELL_HASH" ] && [ "$STAMP" = "$PKG_SHELL_HASH" ]; }; then
+    SHELL_SKIP=1
+    echo "==> Her window is already verified from these exact shell sources — the stamp beside start.sh matches."
   else
-    BIN_SIZE=$(wc -c < "$INSTALL_DIR/navi-apex-shell" | tr -d ' ')
-    if [ "$BIN_SIZE" -le 100000 ]; then
-      echo "==> Her window: the binary beside the installer is only $BIN_SIZE bytes — too small to be her window — rebuilding it below."
-    elif [ -z "$STAMP" ]; then
-      echo "==> Her window: the window binary is present but its build stamp (navi-apex-shell.stamp) is missing — rebuilding so the binary is verifiably stamped."
-      echo "    (If this message appears on every install, something on this machine is removing that stamp file between installs.)"
-    elif [ "$STAMP" = "$SHELL_HASH" ] || { [ -n "$PKG_SHELL_HASH" ] && [ "$STAMP" = "$PKG_SHELL_HASH" ]; }; then
-      SHELL_SKIP=1
-      echo "==> Her window is already built from these exact shell sources — the stamp beside the binary matches."
-    else
-      echo "==> Her window: the saved build stamp does not cover this binary and these shell sources — rebuilding it below."
-    fi
+    echo "==> Her window: the saved stamp does not cover these shell sources — verifying it below."
   fi
 fi
 
 # Her window is built around its icon — the shell's own
-# icons/icon.png, which the shell's config names and its build
-# embeds. The #41 restore above rebuilds that file from its
-# text bundle when a clone lacks it, so a missing icon here
-# means this copy of the sources is incomplete in both forms
-# (no icon, no bundle): name it here, and the build step below
-# skips itself in plain words instead of dying halfway through
-# a cargo build. With the file present — every release-zip
-# install and every whole clone — this stays empty and
-# nothing changes.
+# icons/icon.png, which the shell sets on its window. The #41
+# restore above rebuilds that file from its text bundle when a
+# clone lacks it, so a missing icon here means this copy of the
+# sources is incomplete in both forms (no icon, no bundle):
+# name it here, and the window step below skips itself in plain
+# words instead of half-opening. With the file present — every
+# release-zip install and every whole clone — this stays empty
+# and nothing changes.
 # (The assets/ .ico/.icns renditions are never copied into the
-# install tree and the Linux shell build never reads them, so
-# they are not part of this check.)
+# install tree and the Linux shell never reads them, so they
+# are not part of this check.)
 SHELL_ICON_MISSING=""
 if [ ! -f "$INSTALL_DIR/shell/icons/icon.png" ]; then
   SHELL_ICON_MISSING="shell/icons/icon.png"
 fi
 
-# Bazzite's window path (build .70, issue #48): the host is
-# immutable, so her window can only be built inside a Fedora
-# distrobox — a container whose own filesystem may change, and
-# which shares this home folder (the build runs on a scratch copy
-# of the shell sources under ~/.cache for exactly that reason).
-# Find one now, if it exists; the Rust and window steps below
-# branch on it. No distrobox, no window build — said plainly
-# there, never a silent half-install.
-BAZZITE_BOX=""
-if [ "$DISTRO_FAMILY" = "bazzite" ] && command -v distrobox >/dev/null 2>&1; then
-  BAZZITE_BOX="$(distrobox list 2>/dev/null | grep -i fedora | head -1 | awk -F'|' '{gsub(/^ +| +$/, "", $2); print $2}')"
-fi
-
-# --- Rust toolchain (rustup) ---
-# The shell build below needs cargo. If cargo is not already here,
-# the official rustup installer fills the gap: per-user (no sudo),
-# non-interactive, minimal profile — just enough to build the shell.
-# An existing toolchain is left exactly as found. The attempt is
-# logged to shell/shell-build.log (the shell build appends to the
-# same log), PATH is refreshed in this shell afterwards, and the
-# same install run proceeds to build the window with the toolchain
-# it just installed. A failed Rust install (no network is the usual
-# cause) never fails the install: it says so plainly below, and
-# start.sh's browser fallback covers launching.
-echo "==> Checking for a Rust toolchain (her window needs one)"
-if [ -n "$HEADLESS" ]; then
-  echo "    headless install (#185): no Rust toolchain is needed — her window is not built on this seat, and none is fetched."
-elif [ -n "$SHELL_SKIP" ]; then
-  echo "    her window is already built from these shell sources — no Rust needed this run."
-elif [ -n "$SHELL_ICON_MISSING" ]; then
-  echo "    her window cannot be built from this copy of the sources (missing icon files: $SHELL_ICON_MISSING) — no Rust needed this run; the window step below explains."
-elif [ "$DISTRO_FAMILY" = "bazzite" ] && [ -z "$BAZZITE_BOX" ]; then
-  echo "    Bazzite with no Fedora distrobox available: her window build is skipped below (the window step explains what you got instead), so no Rust is needed this run."
-elif [ "$DISTRO_FAMILY" = "bazzite" ]; then
-  echo "    Bazzite with a Fedora distrobox ($BAZZITE_BOX): her window is built inside it — the toolchain lives in the container, so no host Rust is needed."
-elif command -v cargo >/dev/null 2>&1; then
-  echo "    Rust found: $(cargo --version 2>/dev/null || echo cargo) — using the existing toolchain as-is."
-elif [ -x "$HOME/.cargo/bin/cargo" ]; then
-  export PATH="$HOME/.cargo/bin:$PATH"
-  echo "    Rust found at $HOME/.cargo/bin/cargo (not on PATH) — using it."
+# No compiler on this seat — and none needed. Through v0.9.6e
+# this section fetched a per-user Rust toolchain (rustup) to
+# compile the Tauri shell, and the system step carried the
+# 12-module development closure to link it against. v0.10.0e
+# (the unfucked build) retires both: her window is Python,
+# interpreted by the python3 already on the seat, and the
+# system step installs runtime libraries only. The proof line
+# below is the installer's evidence for the claim — it states
+# what toolchain this seat carries, whatever that is, and
+# proceeds identically either way.
+echo "==> No compiler needed for her window: the shell is Python (v0.10.0e) — no Rust toolchain is fetched or required."
+if command -v cargo >/dev/null 2>&1; then
+  echo "    (This seat carries a Rust toolchain; Apex does not use it. Leaving it untouched.)"
 else
-  echo "    no Rust toolchain here — installing one with rustup (per-user, minimal profile)…"
-  mkdir -p "$INSTALL_DIR/shell"
-  RUST_OK=""
-  if command -v curl >/dev/null 2>&1; then
-    if curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs 2>>"$INSTALL_DIR/shell/shell-build.log" | sh -s -- -y --profile minimal >> "$INSTALL_DIR/shell/shell-build.log" 2>&1; then
-      RUST_OK=1
-    fi
-  fi
-  export PATH="$HOME/.cargo/bin:$PATH"
-  if [ -n "$RUST_OK" ] && command -v cargo >/dev/null 2>&1; then
-    echo "    Rust installed via rustup: $(cargo --version 2>/dev/null || echo cargo) — building her window with it below."
-  else
-    echo "" >&2
-    echo "  *** RUST DID NOT INSTALL — the rustup download or run failed (no network is the usual cause)." >&2
-    echo "  *** Full log: $INSTALL_DIR/shell/shell-build.log" >&2
-    echo "  *** Navi herself is fully installed — only her standalone window is missing." >&2
-    echo "  *** She still launches: start.sh falls back to the dashboard in your browser." >&2
-    echo "  *** Install Rust yourself (https://rustup.rs) and re-run this installer to give her a window of her own." >&2
-  fi
+  echo "    (No Rust toolchain present on this seat — her window opens regardless; that is the point of this build.)"
 fi
 
-# A shell binary from an older build is a hazard, not a fallback:
-# it predates whatever the current shell does, so when a new build
-# fails and the old binary stays beside start.sh, the launcher would
-# run the wrong app as if it were this build. When this build cannot
-# be produced, the previous binary is retired — moved aside, stamp
-# removed — so the launcher takes its honest fallback instead.
+# Retire a leftover binary from the retired Rust shell. An
+# install tree carried forward from v0.9.x can still hold
+# ./navi-apex-shell — the compiled Tauri binary. The Python
+# launcher never runs it (start.sh's window road is the
+# sources), but the file would sit there wearing the window's
+# name, and any older launcher on the seat could still launch
+# it. Move it aside — never delete: it is the operator's to
+# inspect or remove — and say so in the open.
 retire_stale_shell() {
-  if [ -x "$INSTALL_DIR/navi-apex-shell" ]; then
-    mv "$INSTALL_DIR/navi-apex-shell" "$INSTALL_DIR/navi-apex-shell.stale"
-    rm -f "$INSTALL_DIR/navi-apex-shell.stamp"
-    echo "  *** The previous window binary was built from older shell sources — moved aside as" >&2
-    echo "  *** navi-apex-shell.stale (stamp removed) so it can never be launched as if it were" >&2
-    echo "  *** this build. Fix the cause above and re-run this installer to rebuild her window." >&2
+  local old="$INSTALL_DIR/navi-apex-shell"
+  [ -f "$old" ] || return 0
+  local aside="$old.retired-rust-shell"
+  if ! mv "$old" "$aside" 2>/dev/null; then
+    echo "  *** The retired Rust shell binary could not be moved aside:" >&2
+    echo "  ***   $old" >&2
+    echo "  *** It is inert under the Python launcher, but remove it by hand when you can." >&2
+    return 0
   fi
+  echo "    retired the old Rust shell binary -> navi-apex-shell.retired-rust-shell (the Python shell replaces it; delete the file whenever you like)"
 }
 
-# v0.4.3e (#237): the owed-build ledger. A build is OWED when
-# this install must produce a window: the sources changed (or
-# the standing binary cannot be verified against them), the
-# build is not skipped, and no designed skip road (missing
-# icon files, Bazzite with no distrobox) excuses it. When an
-# owed build does not produce a window, the end-state verdict
-# below names it with a machine-readable line — a missing
-# window the operator was owed is not the designed browser
-# fallback, and an updater apply must fail on it in its
-# record (the helper reads the line) instead of confirming
-# an update whose window silently never came.
+# The owed-window ledger (issue #237): the window step below
+# either verifies her window or explains, in plain words, why
+# it could not — but an install whose window is owed and
+# silently skipped is the one outcome this ledger exists to
+# prevent. The skip roads that are legitimate (headless,
+# already-verified, the incomplete-source excuse) set their
+# own flags; anything else that leaves the window unverified
+# fails the apply at the end-state verdict, by name.
 SHELL_BUILD_OWED=""
-SHELL_BUILD_DONE=""
-# Headless (#185): no window is ever OWED on a headless install —
-# the owed ledger below is what turns a missing window into a
-# failed apply, and on headless the absence is the design.
-if [ -z "$HEADLESS" ] && [ -z "$SHELL_SKIP" ] && [ -z "$SHELL_ICON_MISSING" ] \
-   && { [ "$DISTRO_FAMILY" != "bazzite" ] || [ -n "$BAZZITE_BOX" ]; }; then
+if [ -z "$HEADLESS" ] && [ -z "$SHELL_SKIP" ] && [ -z "$SHELL_ICON_MISSING" ]; then
   SHELL_BUILD_OWED=1
 fi
 
-# --- The standalone window (Tauri shell) ---
-# Apex opens in her own window now — a small Tauri shell over
-# the OS webview (no bundled Chromium; the footprint matters on a
-# 9.4 GiB machine) that loads the dashboard from the local bridge.
-# It is built here, as the operator (after the chown above), from
-# the sources in shell/ — cargo is incremental, so a reinstall
-# rebuilds only what changed. When no Rust toolchain could be had
-# (the rustup step above failed) the install still succeeds:
-# start.sh falls back to opening the dashboard in the default
-# browser, exactly as before, and the dashboard stays reachable at
-# http://localhost:8675 either way. A failed build never
-# fails the install — it names itself and keeps the log.
-echo "==> Building the standalone window (Tauri shell)"
+# --- The standalone window: verify and stamp (v0.10.0e) -------
+# Her window is Python now. There is nothing to compile: the
+# step verifies that the seat's python3 can load the shell's
+# runtime (the GTK/WebKitGTK introspection stack) and read its
+# shim, then stamps the shell sources so the launcher can
+# verify them at every start. The stamp is written only on a
+# verified probe and read back before it is believed — the
+# #233 law, kept: a stamp written ahead of a verified window
+# is a lie the launcher would repeat.
+# Where the runtime is absent, the step names the exact set
+# this family needs and start.sh opens the dashboard in the
+# browser instead — the same honest degradation the shell step
+# has always had, minus the compiler.
 if [ -n "$HEADLESS" ]; then
-  echo "    SKIPPED — headless install (#185): the Rust/Tauri shell is not built on a headless seat."
-  echo "    The bridge and the dashboard are the whole product here; they run as services"
-  echo "    (or by start.sh --headless), and no window is owed, built, or expected."
-  echo "SHELL-WINDOW: skipped-headless — headless install (#185); no window is built or expected"
+  echo "==> Skipping her window — headless install (issue #185): no display on this seat to verify it against."
+  echo "    The bridge and the dashboard still install in full; run start.sh on a"
+  echo "    seat with a display and her window verifies and stamps there."
 elif [ -n "$SHELL_SKIP" ]; then
-  echo "    already built from these exact shell sources — skipping the cargo build."
-  echo "    (binary: $INSTALL_DIR/navi-apex-shell — pass --fresh, change the shell sources, or delete navi-apex-shell.stamp to force a rebuild)"
+  echo "==> Her window is already verified — the shell sources are unchanged and stamped."
+  retire_stale_shell
 elif [ -n "$SHELL_ICON_MISSING" ]; then
-  echo "    her window cannot be built from this copy of the sources: the icon files her window"
-  echo "    is built with are not here (missing: $SHELL_ICON_MISSING), and neither is the text"
-  echo "    bundle the tree carries to restore them (#41) — this copy of the sources is incomplete"
-  echo "    in both forms, so the window build is skipped for this install, in the open, instead"
-  echo "    of failing halfway through. Re-fetch the whole tree (a clone carries the bundles;"
-  echo "    the release zip carries the icons themselves) and re-run this installer."
-  retire_stale_shell
-  echo "    Navi still launches: start.sh falls back to the dashboard in your browser."
-elif [ "$DISTRO_FAMILY" = "bazzite" ] && [ -z "$BAZZITE_BOX" ]; then
-  echo "    SKIPPED on Bazzite: her standalone window is not built on this install."
-  echo "    Bazzite is immutable — its system cannot take the development libraries"
-  echo "    her window builds against, and this installer will not layer them with"
-  echo "    rpm-ostree or ask you to reboot. What you got instead is the complete"
-  echo "    core install: the bridge and the dashboard, which start.sh opens in"
-  echo "    your browser — everything she does works there; only the standalone"
-  echo "    window is missing. To give her the window later, create a Fedora"
-  echo "    distrobox (distrobox create --name fedora --image fedora:latest),"
-  echo "    then re-run this installer: it will build her window inside it."
-  retire_stale_shell
-elif [ "$DISTRO_FAMILY" = "bazzite" ]; then
-  echo "    building her window inside the Fedora distrobox '$BAZZITE_BOX'…"
-  BOX_BUILD_DIR="$HOME/.cache/navi-apex-shell-build"
-  rm -rf "$BOX_BUILD_DIR"
-  mkdir -p "$BOX_BUILD_DIR"
-  cp -r "$INSTALL_DIR/shell/." "$BOX_BUILD_DIR/"
-  if distrobox enter "$BAZZITE_BOX" -- bash -c "sudo dnf install -y webkit2gtk4.1-devel gtk3-devel librsvg2-devel libappindicator-gtk3-devel openssl-devel gcc gcc-c++ make pkgconf-pkg-config curl file >/dev/null 2>&1; if ! command -v cargo >/dev/null 2>&1; then curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null 2>&1; fi; export PATH=\$HOME/.cargo/bin:\$PATH; cd \"$BOX_BUILD_DIR\" && cargo build --release" >> "$INSTALL_DIR/shell/shell-build.log" 2>&1 && [ -x "$BOX_BUILD_DIR/target/release/navi-apex-shell" ]; then
-    install_shell_binary "$BOX_BUILD_DIR/target/release/navi-apex-shell" && SHELL_BUILD_DONE=1
-    if [ -n "$SHELL_HASH" ]; then
-      echo "$SHELL_HASH" > "$INSTALL_DIR/navi-apex-shell.stamp" || true
-      if [ "$(cat "$INSTALL_DIR/navi-apex-shell.stamp" 2>/dev/null || true)" = "$SHELL_HASH" ]; then
-        echo "    build stamp saved: $INSTALL_DIR/navi-apex-shell.stamp"
-      else
-        echo "  *** THE BUILD STAMP DID NOT SAVE to $INSTALL_DIR/navi-apex-shell.stamp — the window is built," >&2
-        echo "  *** but the next install will rebuild it because it cannot verify this one." >&2
-      fi
-    fi
-    echo "    standalone window built (inside the distrobox): $INSTALL_DIR/navi-apex-shell"
-    echo "    (build log: $INSTALL_DIR/shell/shell-build.log)"
-  else
-    echo "  *** THE STANDALONE WINDOW DID NOT BUILD inside the Fedora distrobox — full log: $INSTALL_DIR/shell/shell-build.log" >&2
-    retire_stale_shell
-    echo "  *** Navi still launches meanwhile: start.sh falls back to the dashboard in your browser." >&2
-  fi
-elif command -v cargo >/dev/null 2>&1; then
-  if (cd "$INSTALL_DIR/shell" && cargo build --release >> "$INSTALL_DIR/shell/shell-build.log" 2>&1) && [ -x "$INSTALL_DIR/shell/target/release/navi-apex-shell" ]; then
-    install_shell_binary "$INSTALL_DIR/shell/target/release/navi-apex-shell" && SHELL_BUILD_DONE=1
-    # The stamp is what lets the next install skip this build and
-    # what the launcher verifies before running the binary — so
-    # the write is read back, not assumed. A stamp that did not
-    # land (a permissions surprise in the install root) is named
-    # now, in the open, instead of silently costing a full cargo
-    # build on every later install.
-    if [ -n "$SHELL_HASH" ]; then
-      echo "$SHELL_HASH" > "$INSTALL_DIR/navi-apex-shell.stamp" || true
-      if [ "$(cat "$INSTALL_DIR/navi-apex-shell.stamp" 2>/dev/null || true)" = "$SHELL_HASH" ]; then
-        echo "    build stamp saved: $INSTALL_DIR/navi-apex-shell.stamp"
-      else
-        echo "  *** THE BUILD STAMP DID NOT SAVE to $INSTALL_DIR/navi-apex-shell.stamp — the window is built," >&2
-        echo "  *** but the next install will rebuild it because it cannot verify this one. Check that" >&2
-        echo "  *** $INSTALL_DIR is writable by $(id -un), then re-run this installer." >&2
-      fi
-    fi
-    echo "    standalone window built: $INSTALL_DIR/navi-apex-shell"
-    echo "    (build log: $INSTALL_DIR/shell/shell-build.log)"
-  else
-    echo "  *** THE STANDALONE WINDOW DID NOT BUILD — full log: $INSTALL_DIR/shell/shell-build.log" >&2
-    echo "  *** The usual cause is the WebKitGTK development packages — the dependency step" >&2
-    echo "  *** near the start of this install installs them on every family it knows" >&2
-    echo "  *** (Debian family, Fedora, Arch); its lines above say what happened there." >&2
-    retire_stale_shell
-    echo "  *** Navi still launches meanwhile: start.sh falls back to the dashboard in your browser." >&2
-  fi
+  echo "==> Skipping her window: $SHELL_ICON_MISSING is missing from this copy of the sources, and its text bundle (shell/icons/icon.png.b64) is missing too — this copy of the sources is incomplete."
+  echo "    Her window is built around that icon. The rest of Apex — the bridge, the dashboard, the model — installs in full and the dashboard opens in your browser; re-run the installer from a complete copy (the release zip, or a fresh clone) and her window verifies."
 else
-  echo "    no working Rust toolchain — skipping the shell build (the rustup step above says why)."
-  retire_stale_shell
-  echo "    Navi still launches: start.sh falls back to the dashboard in your browser."
-fi
-
-# v0.4.2e (#233): the window's end state, verified on disk and
-# NAMED before this install calls itself done. A binary standing
-# beside start.sh whose build stamp does not cover the installed
-# shell sources is a window the launcher will refuse — the exact
-# state a v0.4.1e pull produced while reporting success, learned
-# by its operator at the next launch. Whatever road the build
-# above took, the install ends by reading the disk — binary,
-# stamp, sources — and saying the verdict out loud. (An apply's
-# helper reads the same disk state and fails the apply's record
-# on it; a hand install gets the words here, in the open.)
-if [ -n "$HEADLESS" ]; then
-  # Headless (#185): the disk verdict does not apply — there is
-  # no window beside start.sh by design, and a carried binary
-  # from an earlier headed install is inert scenery here (the
-  # boot units run start.sh --headless, which never opens it).
-  echo "    window: none — headless install (#185); the shell verdict does not apply."
-elif [ -x "$INSTALL_DIR/navi-apex-shell" ]; then
-  SHELL_END_HASH="$(shell_sources_hash "$INSTALL_DIR/shell")"
-  SHELL_END_STAMP=""
-  if [ -f "$INSTALL_DIR/navi-apex-shell.stamp" ]; then SHELL_END_STAMP="$(cat "$INSTALL_DIR/navi-apex-shell.stamp")"; fi
-  if [ -n "$SHELL_END_HASH" ] && [ "$SHELL_END_STAMP" = "$SHELL_END_HASH" ]; then
-    echo "    window verified: the binary beside start.sh is stamped for the shell sources installed with it."
+  echo "==> Verifying her window (the Python shell — nothing to compile)..."
+  SHELL_LOG="$INSTALL_DIR/shell/shell-build.log"
+  mkdir -p "$INSTALL_DIR/shell" 2>/dev/null || true
+  : > "$SHELL_LOG" 2>/dev/null || SHELL_LOG=/dev/null
+  SHELL_PROBE_OK=""
+  if command -v python3 >/dev/null 2>&1; then
+    if python3 "$INSTALL_DIR/shell/apex_shell.py" --verify >>"$SHELL_LOG" 2>&1; then
+      SHELL_PROBE_OK=1
+    fi
   else
-    echo "  *** THE WINDOW BESIDE start.sh DOES NOT MATCH ITS SOURCES — its build stamp" >&2
-    echo "  *** does not cover the shell sources this install just laid down, so the" >&2
-    echo "  *** launcher will refuse it and open the browser instead (issue #233)." >&2
-    echo "  *** The shell build log (shell/shell-build.log) carries the cause; fix it" >&2
-    echo "  *** and re-run this installer — the window is the only step missing." >&2
+    echo "    python3 is not on this seat's PATH, so her window cannot be verified." >>"$SHELL_LOG"
   fi
-elif [ -n "$SHELL_BUILD_OWED" ] && [ -z "$SHELL_BUILD_DONE" ]; then
-  # v0.4.3e (#237): an owed build that produced no window.
-  # The failure roads above retired the stale binary (the
-  # designed protection), so no binary stands here — but on
-  # an update whose shell sources changed, that absence is
-  # a MISSING window, not the designed fallback, and it is
-  # named as such, with the machine-readable line the apply
-  # helper fails the update's record on.
-  echo "  *** NO WINDOW BESIDE start.sh — this install owed one: the shell sources" >&2
-  echo "  *** changed and the build did not produce a window, so the previous binary" >&2
-  echo "  *** was retired rather than left standing stale (issue #233). The shell" >&2
-  echo "  *** build log (shell/shell-build.log) carries the cause; fix it and re-run" >&2
-  echo "  *** this installer — the window is the only step missing." >&2
-  echo "SHELL-WINDOW: owed-but-missing — the shell sources changed with this install and the build did not produce a window; shell/shell-build.log carries the cause"
+  if [ -n "$SHELL_PROBE_OK" ]; then
+    SHELL_HASH_NOW="$(shell_sources_hash "$INSTALL_DIR/shell")"
+    STAMP_OK=""
+    if [ -n "$SHELL_HASH_NOW" ]; then
+      printf '%s' "$SHELL_HASH_NOW" > "$INSTALL_DIR/navi-apex-shell.stamp" 2>/dev/null || true
+      if [ -f "$INSTALL_DIR/navi-apex-shell.stamp" ] && [ "$(cat "$INSTALL_DIR/navi-apex-shell.stamp")" = "$SHELL_HASH_NOW" ]; then
+        STAMP_OK=1
+      fi
+    fi
+    if [ -n "$STAMP_OK" ]; then
+      echo "    her window verified — the Python shell's runtime loads on this seat, and the shell sources are stamped."
+      SHELL_BUILD_DONE=1
+      retire_stale_shell
+    else
+      echo "  *** Her window verified, but its stamp could not be written and read back beside start.sh." >&2
+      echo "  *** The launcher will refuse the unstamped sources and open the dashboard in your browser instead." >&2
+      echo "  *** Check that $INSTALL_DIR is writable, then re-run the installer." >&2
+    fi
+  else
+    echo "  *** Her window could not be verified on this seat — the log tail is below, and the full log is at shell/shell-build.log." >&2
+    tail -n 25 "$SHELL_LOG" 2>/dev/null | sed 's/^/      /' >&2
+    echo "  *** The runtime her window needs on this family:" >&2
+    case "$DISTRO_FAMILY" in
+      debian)  echo "  ***   apt install python3-gi gir1.2-gtk-3.0 gir1.2-webkit2-4.1 libwebkit2gtk-4.1-0" >&2 ;;
+      fedora)  echo "  ***   dnf install python3-gobject gtk3 webkit2gtk4.1" >&2 ;;
+      arch)    echo "  ***   pacman -S python-gobject gtk3 webkit2gtk-4.1" >&2 ;;
+      bazzite) echo "  ***   a Fedora distrobox carrying python3-gobject + webkit2gtk4.1, or run Apex on a seat that carries them" >&2 ;;
+      *)       echo "  ***   python3 with PyGObject and the WebKitGTK introspection libraries (WebKit2 4.1 or WebKitGtk 6.0)" >&2 ;;
+    esac
+    echo "  *** Install them and re-run this installer, and her window verifies. Until then the" >&2
+    echo "  *** dashboard still opens in your browser — nothing else about Apex changes." >&2
+  fi
 fi
 
+# --- End-state verdict (issue #237) -----------------------------
+# The apply above either left this install whole or it did not,
+# and the installer says which, by name, before it exits. The
+# owed-ledger: a window that was owed (not headless, not
+# already-verified, not excused by an incomplete source copy)
+# and did not verify fails the whole apply — the silent skip
+# this ledger was written against (#237) cannot recur. The
+# pre-existing named failures (the model download, the icon
+# decode) keep their own verdicts exactly as before.
+if [ -n "$SHELL_BUILD_OWED" ] && [ -z "${SHELL_BUILD_DONE:-}" ]; then
+  echo "" >&2
+  echo "SHELL-WINDOW: owed-but-missing — her window was owed by this install and did not verify; the step above names why." >&2
+  echo "INSTALL INCOMPLETE: her window did not verify (see SHELL-WINDOW above). The rest of Apex is installed; fix the named cause and re-run the installer." >&2
+  exit 1
+fi
 if [ -n "${VOICE_FAIL:-}" ]; then
   echo "" >&2
   echo "  *** REMINDER: HER VOICE DID NOT INSTALL — failed step: $VOICE_FAIL" >&2

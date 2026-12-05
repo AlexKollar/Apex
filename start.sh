@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Starts Navi: llamafile server (launch mode), the bridge, and her
-# window. Apex stands alone now: the front door is the Tauri
-# shell binary (navi-apex-shell, built by the installer from shell/)
-# opening her own window on the bridge's dashboard — no web browser
-# is opened. The browser openers survive only as the fallback for an
-# install where the shell was never built (no Rust toolchain).
+# window. Apex stands alone now: the front door is the Python
+# shell (shell/apex_shell.py, run with python3 — no binary, no
+# build) opening her own window on the bridge's dashboard — no
+# web browser is opened. The browser openers survive only as the
+# fallback for an install where the shell sources cannot be
+# verified against their stamp.
 # Launch command: ./navi.llamafile --server --v2 plus the runtime
 # flags from the hardware profile in config/navi.config.json
 # (HW_FLAGS below; the fluid floor when the config has no profile).
@@ -204,27 +205,31 @@ if [ -n "$HEADLESS" ]; then
   exit 0
 fi
 
-# Her own window — the standalone Tauri shell — is the front door.
-# It is single-instance (a second launch focuses the window that is
-# already open) and it loads the dashboard from the bridge, so the
-# bridge verification below still gates the open exactly as it did
-# for the browser. Only an install where the shell was never built
-# (no Rust toolchain at install time) falls back to a browser; the
-# dashboard itself stays reachable at the same URL regardless.
-# A shell binary is launched only when the stamp beside it covers
-# the shell sources beside it — the same hash the installer writes
-# after a successful build. A binary from an older build is a
-# different app wearing this one's name. Verdicts: 0 =
-# verified current, 1 = verified stale (or no binary), 2 = cannot
-# verify (no hashing tool) — unverifiable launches as before,
-# because a missing sha256sum must not strand the operator.
+# Her own window — the standalone Python shell (v0.10.0e) — is
+# the front door. It is single-instance (a second launch focuses
+# the window that is already open) and it loads the dashboard
+# from the bridge, so the bridge verification below still gates
+# the open exactly as it did for the browser. There is no shell
+# binary anymore: the shell is shell/apex_shell.py, run with
+# python3. Only an install where the shell sources cannot be
+# verified (or python3 cannot run them) falls back to a
+# browser; the dashboard itself stays reachable at the same URL
+# regardless.
+# The shell sources are launched only when the stamp beside
+# start.sh covers them — the same hash the installer writes
+# after verifying the runtime. Sources from another build are
+# a different app wearing this one's name. Verdicts: 0 =
+# verified current, 1 = verified stale (or no sources), 2 =
+# cannot verify (no hashing tool) — unverifiable launches as
+# before, because a missing sha256sum must not strand the
+# operator.
 shell_sources_hash() {
   local dir="shell"
   # Same rule as the installer's copy of this hash: the shell icon
   # is optional — a clone install has no binary icon files, and
   # hashing must not fail over a cosmetic file. With the icon
   # present it is hashed in its usual place, unchanged.
-  local files="Cargo.toml build.rs src/main.rs tauri.conf.json"
+  local files="apex_shell.py bridge_shim.js ptt_recorder.py"
   if [ -f "$dir/icons/icon.png" ]; then files="$files icons/icon.png"; fi
   files="$files README.md"
   local f
@@ -241,7 +246,7 @@ shell_sources_hash() {
 }
 
 shell_is_current() {
-  [ -x "./navi-apex-shell" ] || return 1
+  [ -f "./shell/apex_shell.py" ] || return 1
   local h s
   h="$(shell_sources_hash)"
   if [ -z "$h" ]; then return 2; fi
@@ -252,23 +257,23 @@ shell_is_current() {
 }
 
 open_window() {
-  if [ -x "./navi-apex-shell" ]; then
+  if [ -f "./shell/apex_shell.py" ] && command -v python3 >/dev/null 2>&1; then
     local verdict=0
     shell_is_current || verdict=$?
     if [ "$verdict" -eq 1 ]; then
-      log_line "window: the shell binary beside start.sh is STALE — built from older shell sources (its stamp does not cover shell/) — not launching it. Rebuild it (cd shell && cargo build --release) or re-run the installer."
-      log_line "window: falling back to the browser until the shell is rebuilt"
+      log_line "window: the shell sources beside start.sh are STALE — their stamp does not cover shell/ — not launching them. Re-run the installer so it can verify and stamp them."
+      log_line "window: falling back to the browser until the shell is stamped"
       open_browser_fallback
       return 0
     fi
     if [ "$verdict" -eq 2 ]; then
-      log_line "window: cannot verify the shell binary against its build stamp (no sha256sum/shasum) — launching it as-is"
+      log_line "window: cannot verify the shell sources against their stamp (no sha256sum/shasum) — launching them as-is"
     fi
-      log_line "window: opening the standalone Apex window (Tauri shell)"
-      ./navi-apex-shell >>"$LOG_FILE" 2>&1 &
+      log_line "window: opening the standalone Apex window (Python shell)"
+      python3 ./shell/apex_shell.py >>"$LOG_FILE" 2>&1 &
     return 0
   fi
-  log_line "window: no shell binary beside start.sh — falling back to the browser (build it with: cd shell && cargo build --release)"
+  log_line "window: no Python shell beside start.sh (or no python3) — falling back to the browser (re-run the installer; her window needs no build, only its runtime)"
   open_browser_fallback
 }
 

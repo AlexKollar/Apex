@@ -228,7 +228,7 @@ function makeFetch(plan) {
 }
 
 /* ---------------- status payloads ---------------- */
-const BRIDGE_STAMP = { bridge: "2026-12-05.99", buildSeq: 99, version: "0.9.6", versionStatus: "edge" };
+const BRIDGE_STAMP = { bridge: "2026-12-05.100", buildSeq: 100, version: "0.10.0", versionStatus: "edge" };
 function statusWith(engine, llamafileUp, modelState) {
   return Object.assign({}, BRIDGE_STAMP, {
     llamafile_reachable: !!llamafileUp,
@@ -238,13 +238,24 @@ function statusWith(engine, llamafileUp, modelState) {
     sudo: { enabled: false }
   });
 }
-const ENGINE_MESH = { source: "mesh", chipText: "Mesh · Neo-Arcadia", present: false, pending: null, lendingPeers: [{ name: "Neo-Arcadia", nodeId: "gw" }], lenderUp: true, emptyText: "" };
-const ENGINE_LOCAL = { source: "local", chipText: "Local", present: true, pending: null, lendingPeers: [], lenderUp: false, emptyText: "" };
-const ENGINE_NONE = { source: "none", chipText: "None — no engine yet", present: false, pending: null, lendingPeers: [], lenderUp: false, emptyText: "Navi isn't running on this seat yet." };
+const ENGINE_MESH = { source: "mesh", chipText: "Mesh · Neo-Arcadia", present: false, pending: null, lendingPeers: [{ name: "Neo-Arcadia", nodeId: "gw" }], lenderUp: true, emptyText: "",
+  effective: { state: "mesh-serving", name: "Neo-Arcadia", detail: "" } };
+const ENGINE_LOCAL_UP = { source: "local", chipText: "Local", present: true, pending: null, lendingPeers: [], lenderUp: false, emptyText: "",
+  effective: { state: "local-serving", name: "", detail: "" } };
+const ENGINE_LOCAL_DOWN = { source: "local", chipText: "Local", present: true, pending: null, lendingPeers: [], lenderUp: false, emptyText: "",
+  effective: { state: "local-down", name: "", detail: "Her local engine is installed but not running. What you type runs as a shell command and you get the system output. Start the model from the status column to bring Navi back." } };
+const ENGINE_NONE = { source: "none", chipText: "None — no engine yet", present: false, pending: null, lendingPeers: [], lenderUp: false, emptyText: "Navi isn't running on this seat yet.",
+  effective: { state: "none", name: "", detail: "No engine source is chosen on this seat. What you type runs as a shell command and you get the system output. Choose an engine in Settings → Engine — or let the Mesh lend one — to bring Navi here." } };
+const ENGINE_JOINING = { source: "mesh", chipText: "Mesh · Neo-Arcadia", present: false, pending: { kind: "borrow" }, lendingPeers: [{ name: "Neo-Arcadia", nodeId: "gw" }], lenderUp: false, emptyText: "",
+  effective: { state: "mesh-joining", name: "Neo-Arcadia", detail: "Joining the Mesh — Neo-Arcadia is being reached. What you type is a question for Navi; it is never run as a command." } };
+const ENGINE_MESH_DOWN = { source: "mesh", chipText: "Mesh · Neo-Arcadia", present: false, pending: null, lendingPeers: [{ name: "Neo-Arcadia", nodeId: "gw" }], lenderUp: false, emptyText: "",
+  effective: { state: "mesh-down", name: "Neo-Arcadia", detail: "Neo-Arcadia isn't answering over the Mesh right now, so no model can answer. What you type is still a question for Navi — it is never run as a command; the bridge answers with the Mesh state until the road is back." } };
 const MESH_STATUS = statusWith(ENGINE_MESH, false);
-const LOCAL_UP_STATUS = statusWith(ENGINE_LOCAL, true);
-const LOCAL_DOWN_STATUS = statusWith(ENGINE_LOCAL, false);
+const LOCAL_UP_STATUS = statusWith(ENGINE_LOCAL_UP, true);
+const LOCAL_DOWN_STATUS = statusWith(ENGINE_LOCAL_DOWN, false);
 const NONE_STATUS = statusWith(ENGINE_NONE, false);
+const JOINING_STATUS = statusWith(ENGINE_JOINING, false);
+const MESHDOWN_STATUS = statusWith(ENGINE_MESH_DOWN, false);
 
 function streamFinal(payload) {
   return { kind: "stream", frames: [
@@ -377,6 +388,19 @@ function planFor(scenario) {
                stt: [{ kind: "json", body: { ok: true, text: "the browser heard me" } }] };
     case "ptt-empty":
       return { status: [{ kind: "json", body: MESH_STATUS }] };
+    case "ptt-pyshell":
+    case "ptt-pyshell-fail":
+      return { status: [{ kind: "json", body: MESH_STATUS }] };
+    case "presented-mesh":
+      return { status: [{ kind: "json", body: MESH_STATUS }] };
+    case "presented-joining":
+      return { status: [{ kind: "json", body: JOINING_STATUS }] };
+    case "presented-meshdown":
+      return { status: [{ kind: "json", body: MESHDOWN_STATUS }] };
+    case "presented-none":
+      return { status: [{ kind: "json", body: NONE_STATUS }] };
+    case "presented-localdown":
+      return { status: [{ kind: "json", body: LOCAL_DOWN_STATUS }] };
     case "pill-governed":
       return { status: [{ kind: "json", body: MESH_STATUS }],
                route: [{ kind: "json", body: { ok: true, chatId: "1",
@@ -421,7 +445,21 @@ const PTT_STUBS = {
   "ptt-shell": 0,
   "ptt-shell-fail": 0,
   "ptt-browser": 2048,
-  "ptt-empty": 0
+  "ptt-empty": 0,
+  "ptt-pyshell": 0,
+  "ptt-pyshell-fail": 0
+};
+
+/* v0.10.0e: the Python shell scenarios. The stub stands on
+ * the far side of the injected shim's contract: __TAURI__
+ * .core.invoke answering the shell's command set, and
+ * __APEX_SHELL__ raised the way bridge_shim.js raises it.
+ * In "fail" mode shell_ptt_start rejects with a STRING —
+ * the shim rejects with the shell's own words, never an
+ * Error object — and the page must name them as they came. */
+const PYSHELL_SCENARIOS = {
+  "ptt-pyshell": "ok",
+  "ptt-pyshell-fail": "fail"
 };
 
 function buildContext(plan) {
@@ -474,6 +512,25 @@ function buildContext(plan) {
     sandbox.navigator.mediaDevices = {
       getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] })
     };
+  }
+  const pmode = PYSHELL_SCENARIOS[SCENARIO];
+  if (pmode) {
+    const invokeCalls = [];
+    const shellState = { docsOpen: false };
+    sandbox.__INVOKE_CALLS = invokeCalls;
+    sandbox.__APEX_SHELL__ = { python: true, ptt: true, shell: "0.10.0" };
+    sandbox.__TAURI__ = { core: { invoke: (cmd, args) => {
+      invokeCalls.push(cmd);
+      if (cmd === "shell_ptt_start") {
+        if (pmode === "fail") return Promise.resolve({ ok: false, error: "the shell could not open a microphone: PortAudio library not found (bench)" });
+        return Promise.resolve({ ok: true, recording: true });
+      }
+      if (cmd === "shell_ptt_stop") return Promise.resolve({ ok: true, text: "the python shell heard me", seconds: 1.1, bytes: 38000, capped: false });
+      if (cmd === "open_docs_window") { shellState.docsOpen = true; return Promise.resolve(null); }
+      if (cmd === "close_docs_window") { shellState.docsOpen = false; return Promise.resolve(null); }
+      if (cmd === "docs_window_open") return Promise.resolve(shellState.docsOpen);
+      return Promise.resolve(null);
+    } } };
   }
   const tmode = TAURI_SCENARIOS[SCENARIO];
   if (tmode) {
@@ -628,14 +685,14 @@ const DRIVERS = {
     check("fault: the failed view renders again once healed", mainEl.innerHTML.indexOf("chat-in") !== -1);
   `,
   "cold-delayed": `
-    check("factory stamp: version is the build's, pre-status", CONFIG.version === "0.9.6", CONFIG.version);
+    check("factory stamp: version is the build's, pre-status", CONFIG.version === "0.10.0", CONFIG.version);
     await sleep(250);
     check("boot state: status not yet seen during the outage", statusSeen === false, "statusSeen=" + statusSeen);
     check("boot state: presence is waking, not disconnected", /Waking up/.test(presenceState().text), presenceState().text);
     check("boot: delayed status lands without a reload", await until(function () { return statusSeen; }, 15000));
     check("boot: presence now reads the engine truth", presenceState().text === presenceText, presenceState().text);
     var nv = document.getElementById("nav-version-val");
-    check("boot: footer carries the build version", !!nv && nv.textContent.indexOf("0.9.6") !== -1, nv && nv.textContent);
+    check("boot: footer carries the build version", !!nv && nv.textContent.indexOf("0.10.0") !== -1, nv && nv.textContent);
     goView("Chat");
     check("boot: full Chat UI (composer, no CLI banner)", mainEl.innerHTML.indexOf("chat-in") !== -1 && mainEl.innerHTML.indexOf("Command-line mode") === -1);
   `,
@@ -971,6 +1028,73 @@ const DRIVERS = {
     check("ptt empty: nothing was sent for transcription", __CALLS.indexOf("/api/voice/stt") === -1, __CALLS.join(","));
     check("ptt empty: nothing was delivered as a send", sent.length === 0, JSON.stringify(sent));
     check("ptt empty: the recording state cleared", pttRecording === false);
+  `,
+  "ptt-pyshell": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("pyshell: the page sees the shell", docsInShell() === true);
+    check("pyshell: the shell PTT road stands", shellPttRoad() === true);
+    var sent = [];
+    sendChat = function (t) { sent.push(t); };
+    pttToggle("chat");
+    check("pyshell: the start went to the SHELL, not the bridge", await until(function () { return __INVOKE_CALLS.indexOf("shell_ptt_start") !== -1; }, 4000), __INVOKE_CALLS.join(","));
+    check("pyshell: no bridge recording acts were sent", __CALLS.indexOf("/api/voice/ptt/start") === -1 && __CALLS.indexOf("/api/voice/ptt/stop") === -1, __CALLS.join(","));
+    check("pyshell: the recording state stands on the shell flag", await until(function () { return pttRecording === true && pttShell === true && pttBridge === false; }, 4000));
+    check("pyshell: MediaRecorder was NEVER constructed", __MR.count === 0, "constructed=" + __MR.count);
+    pttToggle("chat");
+    check("pyshell: the stop went to the shell too", await until(function () { return __INVOKE_CALLS.indexOf("shell_ptt_stop") !== -1; }, 4000), __INVOKE_CALLS.join(","));
+    check("pyshell: the shell's transcript was delivered as the send", await until(function () { return sent.indexOf("the python shell heard me") !== -1; }, 4000), JSON.stringify(sent));
+    check("pyshell: no failure stands on the face", voiceMsg === "", voiceMsg);
+    check("pyshell: the recording state cleared", pttRecording === false && pttShell === false);
+  `,
+  "ptt-pyshell-fail": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("pyshell fail: the shell PTT road stands", shellPttRoad() === true);
+    pttToggle("chat");
+    check("pyshell fail: the shell's refusal is NAMED on the face", await until(function () { return voiceMsg.indexOf("could not open a microphone") !== -1; }, 4000), voiceMsg);
+    check("pyshell fail: the shell's reason rides the message verbatim (the refusal rides in the start verdict, named as it came)", voiceMsg.indexOf("PortAudio library not found (bench)") !== -1, voiceMsg);
+    check("pyshell fail: no recording state is dressed as live", pttRecording === false && pttShell === false);
+    check("pyshell fail: no stop was invoked", __INVOKE_CALLS.indexOf("shell_ptt_stop") === -1, __INVOKE_CALLS.join(","));
+    check("pyshell fail: no bridge recording acts were sent", __CALLS.indexOf("/api/voice/ptt/start") === -1, __CALLS.join(","));
+    check("pyshell fail: MediaRecorder was NEVER constructed", __MR.count === 0, "constructed=" + __MR.count);
+  `,
+  "presented-mesh": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("presented mesh: presence is the living line (she is here)", presenceState().text === presenceText && presenceState().dot === "#34d399", presenceState().text);
+    check("presented mesh: typing does NOT reach the shell (no CLI truth)", engineCliTruth() === false);
+    goView("Chat");
+    check("presented mesh: no command-line banner over a live borrow", mainEl.innerHTML.indexOf("Command-line mode") === -1, mainEl.innerHTML.slice(0, 300));
+  `,
+  "presented-joining": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("presented joining: presence shows the joining state", /on her way — joining the Mesh · Neo-Arcadia/.test(presenceState().text), presenceState().text);
+    check("presented joining: typing does NOT reach the shell", engineCliTruth() === false);
+    goView("Chat");
+    check("presented joining: the amber banner carries the state's own words", mainEl.innerHTML.indexOf("Joining the Mesh — Neo-Arcadia is being reached") !== -1, mainEl.innerHTML.slice(0, 300));
+    check("presented joining: no command-line banner", mainEl.innerHTML.indexOf("Command-line mode") === -1);
+  `,
+  "presented-meshdown": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("presented mesh-down: presence names the silent lender", presenceState().text === "Navi is not here — Neo-Arcadia isn't answering over the Mesh.", presenceState().text);
+    check("presented mesh-down: typing still does NOT reach the shell", engineCliTruth() === false);
+    goView("Chat");
+    check("presented mesh-down: the banner names the state and the typing truth", mainEl.innerHTML.indexOf("isn't answering over the Mesh right now") !== -1 && mainEl.innerHTML.indexOf("never run as a command") !== -1, mainEl.innerHTML.slice(0, 300));
+    check("presented mesh-down: no command-line banner", mainEl.innerHTML.indexOf("Command-line mode") === -1);
+  `,
+  "presented-none": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("presented none: presence names the unchosen source", presenceState().text === "Navi isn't running on this seat yet — no engine source is chosen.", presenceState().text);
+    check("presented none: typing DOES reach the shell", engineCliTruth() === true);
+    goView("Chat");
+    check("presented none: the command-line banner stands", mainEl.innerHTML.indexOf("Command-line mode") !== -1, mainEl.innerHTML.slice(0, 300));
+    check("presented none: the banner names the actual state", mainEl.innerHTML.indexOf("No engine source is chosen on this seat") !== -1, mainEl.innerHTML.slice(0, 300));
+  `,
+  "presented-localdown": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("presented local-down: presence names the disconnected model", presenceState().text === "Navi is not here — her model is disconnected.", presenceState().text);
+    check("presented local-down: typing DOES reach the shell", engineCliTruth() === true);
+    goView("Chat");
+    check("presented local-down: the command-line banner stands", mainEl.innerHTML.indexOf("Command-line mode") !== -1, mainEl.innerHTML.slice(0, 300));
+    check("presented local-down: the banner names the actual state and remedy", mainEl.innerHTML.indexOf("Her local engine is installed but not running") !== -1, mainEl.innerHTML.slice(0, 300));
   `,
   "pill-governed": `
     check("boot: status seen", await until(function () { return statusSeen; }, 4000));

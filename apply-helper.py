@@ -464,13 +464,13 @@ def _shell_window_state(root):
     # standalone window, read from DISK after the installer
     # exits — never from the installer's exit code. Returns
     # (state, reason):
-    #   "ok"      — the binary's build stamp covers the
-    #               installed shell sources, or no binary
-    #               stands beside start.sh at all (the
+    #   "ok"      — the stamp covers the installed shell
+    #               sources, or no shell sources stand beside
+    #               start.sh at all (the
     #               designed browser-fallback installs retire
     #               theirs, and the launcher falls back
     #               without complaint).
-    #   "stale"   — a binary stands there whose stamp does not
+    #   "stale"   — shell sources stand there whose stamp does not
     #               cover the installed sources: exactly the
     #               state start.sh refuses at the next launch,
     #               and the state v0.4.1e's pull produced while
@@ -484,11 +484,15 @@ def _shell_window_state(root):
     # listing hashed again — replicated call for call so the
     # two can never drift into different answers.
     shell_dir = os.path.join(root, "shell")
-    binary = os.path.join(root, "navi-apex-shell")
-    if not os.path.isfile(binary):
+    # v0.10.0e: the window is the Python shell — the sources
+    # themselves are what the stamp covers; there is no binary.
+    # No shell sources beside start.sh at all is the designed
+    # browser-fallback state, exactly as a missing binary was.
+    if not os.path.isfile(os.path.join(shell_dir,
+                                       "apex_shell.py")):
         return "ok", ""
-    files = ["Cargo.toml", "build.rs", "src/main.rs",
-             "tauri.conf.json"]
+    files = ["apex_shell.py", "bridge_shim.js",
+             "ptt_recorder.py"]
     if os.path.isfile(os.path.join(shell_dir, "icons", "icon.png")):
         files.append("icons/icon.png")
     files.append("README.md")
@@ -523,18 +527,18 @@ def _shell_window_state(root):
     except Exception:
         stamp = ""
     if not stamp:
-        return "stale", ("the window binary beside start.sh "
-                         "carries no build stamp "
+        return "stale", ("the window's shell sources beside "
+                         "start.sh carry no stamp "
                          "(navi-apex-shell.stamp is missing), so "
-                         "the launcher will refuse it as "
+                         "the launcher will refuse them as "
                          "unverifiable and open the browser "
                          "instead")
     if stamp != digest:
-        return "stale", ("the window binary beside start.sh was "
-                         "built from older shell sources — its "
-                         "build stamp does not cover the shell "
+        return "stale", ("the shell sources beside start.sh "
+                         "are not the ones their stamp covers — "
+                         "the stamp does not cover the shell "
                          "sources this update installed, so the "
-                         "launcher will refuse it and open the "
+                         "launcher will refuse them and open the "
                          "browser instead")
     return "ok", ""
 

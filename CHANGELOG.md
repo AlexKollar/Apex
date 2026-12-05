@@ -2,6 +2,113 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.10.0
+
+Release tag: v0.10.0e — the unfucked
+build. The standalone window's shell is
+Python now. The Tauri/Rust shell that
+stood from the first window build
+through v0.9.6e is retired, and with it
+the three costs it kept charging: the
+ACL gate that made the dashboard a
+remote origin in its own house
+(v0.9.5e), the per-seat Rust toolchain
+and twelve-module development closure
+the installer carried only to compile
+it, and the stale-binary failure class
+(#233) that a stamp on a compiled
+binary could never fully close. The
+new shell is shell/apex_shell.py —
+PyGObject over the seat's own
+WebKitGTK — verified by the installer,
+stamped over its sources, and run with
+python3. There is no shell binary and
+nothing to compile. Stable stays
+v0.8.0; this is an Edge prerelease.
+
+- The window does everything the old
+  shell did. Main window, the Docs
+  pop-out as its own window with "Pop
+  back in" docking, GitHub windows,
+  external links handed to the OS
+  browser, downloads, single instance.
+  The page's invoke door stands up
+  unchanged: an injected shim serves
+  window.__TAURI__.core.invoke over
+  WebKit's script-message handler, so
+  the dashboard's shell contract works
+  with no ACL and no capability files —
+  and a refused invoke still rejects
+  with the shell's own words, named on
+  the card (the v0.9.5e doctrine).
+
+- The header stops lying (#514). The
+  bridge's /api/status carried the key
+  "engine" twice: the v0.9.1e summary
+  payload was silently overwritten by
+  the older compute payload, so the
+  page judged presence and CLI mode
+  from a payload missing the fields
+  they read — painting "her model is
+  disconnected" and the command-line
+  banner over a live Mesh borrow. The
+  status now carries one engine
+  summary (the compute payload rides
+  its own key) with an "effective"
+  state — local-serving, mesh-serving,
+  mesh-joining, mesh-down, local-down,
+  none — and the page judges presence,
+  banners, the CLI-mode banner, and
+  the send gate from that one state.
+  The CLI banner appears only when
+  typing truly reaches the shell, and
+  its copy names the actual state and
+  remedy.
+
+- The installer sheds the compiler.
+  The Rust toolchain fetch is gone;
+  the system step installs runtime
+  libraries only (python3-gi and the
+  WebKitGTK introspection family).
+  The window step verifies the runtime
+  loads and stamps the shell sources —
+  read back before believed — and
+  prints the proof line: no compiler
+  on this seat is needed, and none is
+  fetched. A leftover Rust-shell binary
+  in an upgraded tree is retired aside,
+  never deleted. The owed-window
+  ledger (#237) stands unchanged: a
+  window owed and not verified fails
+  the apply by name.
+
+- Push-to-talk gets a third road. In
+  the Python shell's window, capture
+  is the shell's own: shell_ptt_start /
+  shell_ptt_stop run a short-lived
+  recorder helper that records the OS
+  default source, is stopped by flag
+  file under a watchdog (a signal,
+  never a blocking call against its
+  own callback), and posts the WAV to
+  the bridge's /api/voice/stt. Neither
+  the webview's MediaRecorder (the
+  v0.9.5e-era zero-byte wound) nor the
+  bridge's recorder (the v0.9.6e
+  stop-wedge, #512) is on that road.
+  Every refusal on it is named at the
+  press. #512 stays open: the road is
+  built and benched at the seam; the
+  real-device transcription proof is
+  the operator's field verdict.
+
+- Apex ships as a .deb as well as the
+  zip: one tree, two packages. The
+  .deb carries proper Depends on the
+  Python/WebKitGTK runtime family and
+  publishes to the house apt channel
+  beside the rowhouse-* packages.
+
 ## 0.9.6
 
 Release tag: v0.9.6e — the bridge holds

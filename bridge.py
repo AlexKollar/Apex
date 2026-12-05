@@ -447,16 +447,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.9.6"
+SHIPPED_VERSION = "0.10.0"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-05.99"
+BRIDGE_BUILD = "2026-12-05.100"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 99
+SHIPPED_BUILD_SEQ = 100
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -20836,13 +20836,13 @@ def _shell_window_state(root):
     # standalone window, read from DISK after the installer
     # exits — never from the installer's exit code. Returns
     # (state, reason):
-    #   "ok"      — the binary's build stamp covers the
-    #               installed shell sources, or no binary
-    #               stands beside start.sh at all (the
+    #   "ok"      — the stamp covers the installed shell
+    #               sources, or no shell sources stand beside
+    #               start.sh at all (the
     #               designed browser-fallback installs retire
     #               theirs, and the launcher falls back
     #               without complaint).
-    #   "stale"   — a binary stands there whose stamp does not
+    #   "stale"   — shell sources stand there whose stamp does not
     #               cover the installed sources: exactly the
     #               state start.sh refuses at the next launch,
     #               and the state v0.4.1e's pull produced while
@@ -20856,11 +20856,15 @@ def _shell_window_state(root):
     # listing hashed again — replicated call for call so the
     # two can never drift into different answers.
     shell_dir = os.path.join(root, "shell")
-    binary = os.path.join(root, "navi-apex-shell")
-    if not os.path.isfile(binary):
+    # v0.10.0e: the window is the Python shell — the sources
+    # themselves are what the stamp covers; there is no binary.
+    # No shell sources beside start.sh at all is the designed
+    # browser-fallback state, exactly as a missing binary was.
+    if not os.path.isfile(os.path.join(shell_dir,
+                                       "apex_shell.py")):
         return "ok", ""
-    files = ["Cargo.toml", "build.rs", "src/main.rs",
-             "tauri.conf.json"]
+    files = ["apex_shell.py", "bridge_shim.js",
+             "ptt_recorder.py"]
     if os.path.isfile(os.path.join(shell_dir, "icons", "icon.png")):
         files.append("icons/icon.png")
     files.append("README.md")
@@ -20895,18 +20899,18 @@ def _shell_window_state(root):
     except Exception:
         stamp = ""
     if not stamp:
-        return "stale", ("the window binary beside start.sh "
-                         "carries no build stamp "
+        return "stale", ("the window's shell sources beside "
+                         "start.sh carry no stamp "
                          "(navi-apex-shell.stamp is missing), so "
-                         "the launcher will refuse it as "
+                         "the launcher will refuse them as "
                          "unverifiable and open the browser "
                          "instead")
     if stamp != digest:
-        return "stale", ("the window binary beside start.sh was "
-                         "built from older shell sources — its "
-                         "build stamp does not cover the shell "
+        return "stale", ("the shell sources beside start.sh "
+                         "are not the ones their stamp covers — "
+                         "the stamp does not cover the shell "
                          "sources this update installed, so the "
-                         "launcher will refuse it and open the "
+                         "launcher will refuse them and open the "
                          "browser instead")
     return "ok", ""
 
@@ -31871,28 +31875,118 @@ def engine_state_payload(cfg=None):
                           else ENGINE_EMPTY_TEXT) if s["source"] == "none" else ""}
 
 
-def engine_summary_payload(cfg=None):
+def engine_effective_state(p, lender_up=False, peer_name="",
+                             peer_word="", local_alive=None):
+    # v0.10.0e (#514): the bridge's ONE verdict on what a typed
+    # turn would meet right now — the presented state the
+    # presence bar and the chat banner judge by, computed from
+    # the same evidence the send path resolves with. States:
+    # local-serving / mesh-serving (she is here), mesh-joining
+    # (arranged, not yet proven — never "disconnected"),
+    # mesh-down (a lender is chosen and not answering; typing
+    # still goes to Navi, never the shell), local-down (the
+    # local engine cannot answer; typing reaches the shell),
+    # none (no source chosen; typing reaches the shell).
+    src = p["source"]
+    if src == "local":
+        if local_alive:
+            return {"state": "local-serving", "name": "",
+                    "detail": ""}
+        if p["present"]:
+            return {"state": "local-down", "name": "",
+                    "detail": "Her local engine is installed but "
+                              "not running. What you type runs as "
+                              "a shell command and you get the "
+                              "system output. Start the model from "
+                              "the status column to bring Navi back."}
+        return {"state": "local-down", "name": "",
+                "detail": "Her local engine isn't downloaded yet. "
+                          "What you type runs as a shell command "
+                          "and you get the system output. Download "
+                          "the engine in Settings \u2192 Persona to "
+                          "bring Navi here."}
+    if src == "mesh":
+        if not p["lendingPeers"]:
+            return {"state": "mesh-down", "name": "",
+                    "detail": "Her engine source is the Mesh, but "
+                              "no lender is in reach right now, so "
+                              "no model can answer. What you type "
+                              "is still a question for Navi \u2014 it "
+                              "is never run as a command."}
+        if lender_up:
+            return {"state": "mesh-serving", "name": peer_name,
+                    "detail": ""}
+        if peer_word == "down":
+            return {"state": "mesh-down", "name": peer_name,
+                    "detail": (peer_name or "Her lender") + " isn't "
+                              "answering over the Mesh right now, "
+                              "so no model can answer. What you "
+                              "type is still a question for Navi "
+                              "\u2014 it is never run as a command; "
+                              "the bridge answers with the Mesh "
+                              "state until the road is back."}
+        return {"state": "mesh-joining", "name": peer_name,
+                "detail": "Joining the Mesh \u2014 " +
+                          (peer_name or "her lender") + " is being "
+                          "reached. What you type is a question "
+                          "for Navi; it is never run as a command."}
+    pend = p["pending"]
+    if pend is not None:
+        return {"state": "mesh-joining",
+                "name": pend.get("fedinet", ""),
+                "detail": pend["detail"]}
+    return {"state": "none", "name": "",
+            "detail": "No engine source is chosen on this seat. "
+                      "What you type runs as a shell command and "
+                      "you get the system output. Choose an engine "
+                      "in Settings \u2192 Engine \u2014 or let the "
+                      "Mesh lend one \u2014 to bring Navi here."}
+
+
+def engine_summary_payload(cfg=None, local_alive=None):
     # v0.9.1e: the compact engine truth the status poll carries
     # — the presence bar and the chat mode read the SAME
     # bridge-owned engine state the Engine card renders, so a
     # Mesh seat is never again judged by its local llamafile
     # alone (v0.9.0e's presenceState/cliMode defect).
+    # v0.10.0e (#514): the payload gains `effective` — the
+    # bridge's verdict on what a typed turn would meet — and
+    # /api/status now actually delivers THIS payload under
+    # "engine": through v0.9.6e the status dict carried the
+    # key twice and the compute-mode payload (whose page
+    # consumer retired in v0.7.12e) silently overwrote this
+    # one, so the page judged presence and chat mode from a
+    # payload with no source, no pending and no lenderUp —
+    # the field's "model is disconnected" over a live Mesh
+    # borrow. The compute payload rides "engineCompute" now.
     cfg = load_config() if cfg is None else cfg
     p = engine_state_payload(cfg)
     lender_up = False
+    peer_name = ""
+    peer_word = ""
     if p["source"] == "mesh":
         _peer = next((x for x in engine_lending_peers(cfg)
                       if x["nodeId"] == p["meshPeerNodeId"]), None) \
             or (engine_lending_peers(cfg) or [None])[0]
         if _peer is not None:
+            peer_name = _peer["name"]
             _cache = MESH_STATE["probe_cache"].get(_peer["nodeId"])
-            lender_up = bool(
-                (_ENGINE_LAST_BORROW.get("nodeId") == _peer["nodeId"])
-                or (_cache is not None and _cache[1] is not None))
+            if _ENGINE_LAST_BORROW.get("nodeId") == _peer["nodeId"]:
+                peer_word = "up"
+                lender_up = True
+            elif _peer["nodeId"] in MESH_STATE["peer_dropped"]:
+                peer_word = "down"
+            elif _cache is not None:
+                peer_word = "up" if _cache[1] is not None else "down"
+                lender_up = peer_word == "up"
+            else:
+                peer_word = "selected"
     return {"source": p["source"], "chipText": p["chipText"],
             "present": p["present"], "pending": p["pending"],
             "lendingPeers": p["lendingPeers"],
             "lastBorrow": p["lastBorrow"], "lenderUp": lender_up,
+            "effective": engine_effective_state(
+                p, lender_up, peer_name, peer_word, local_alive),
             "emptyText": p["emptyText"]}
 
 def engine_resolve(cfg=None):
@@ -57763,7 +57857,7 @@ class Handler(BaseHTTPRequestHandler):
                 # judge her by her engine SOURCE (a Mesh seat is
                 # here when its lender is), never by the local
                 # llamafile alone.
-                "engine": engine_summary_payload(cfg),
+                "engine": engine_summary_payload(cfg, alive),
                 "updaterChannel": updater_channel(cfg),
                 "updaterChannelExplicit": updater_channel_explicit(cfg),
                 "model": "navi",
@@ -57780,7 +57874,7 @@ class Handler(BaseHTTPRequestHandler):
                 # own launch flags — the Status rail's pill
                 # renders it; config intent never speaks
                 # for the process here.
-                "engine": engine_compute_payload(cfg, endpoint),
+                "engineCompute": engine_compute_payload(cfg, endpoint),
                 "engineSource": engine_state_payload(cfg),
                 "publicServer": public_state_payload(cfg, self._client_is_loopback()),
                 # Build 15 (#161): the running case, read true —
