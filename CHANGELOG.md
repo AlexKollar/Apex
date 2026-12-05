@@ -2,6 +2,175 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.9.2
+
+Release tag: v0.9.2e — Live Test Two's
+patch. v0.9.1e healed the federation on
+the operator's second live boot — Mesh
+Online, the gateway introduced, the
+engine source reading "Mesh · Neo-Arcadia
+· up" — and the seat still could not
+talk to her: every send froze the app,
+and the first load painted a degraded
+factory shell wearing a v0.3.0e footer.
+Both defects were seat-side, in the
+page, and both are fixed at their named
+mechanisms here. The build also lands
+the Row Account as a sign-in option in
+Settings → GitHub & Backup (beside
+GitHub, never replacing it) and gives
+the Persona Studio its own icon.
+Stable stays v0.8.0; this is an Edge
+prerelease.
+
+- The send gate reads the engine's
+  truth. sendChat() judged a send by
+  llama.status alone — a local-llamafile
+  fact — so on a Mesh seat (local server
+  stopped by design) a Navi-mode line
+  was silently diverted into the shell,
+  and the shell call had no .catch: a
+  rejected or non-JSON answer vanished
+  without a trace in the thread. The
+  gate now consults the bridge's engine
+  summary like the presence bar does:
+  Mesh arranged or a founding join
+  pending → the turn rides the model
+  path; a Navi-routed line ALWAYS rides
+  it, so a stopped local engine is the
+  bridge's named model state, never a
+  silent shell execution. The shell
+  call carries its catch: a failure
+  paints a block naming the command as
+  never run.
+- The bridge held the same divert one
+  layer down, and it is closed too.
+  Its command-line gate executed ANY
+  line while the local llamafile was
+  down — a Navi-routed question on a
+  Local seat included. The gate now
+  serves only lines that routed to the
+  CLI (plus the founding-join pending
+  answer it already carried); a Navi
+  line falls through to the model
+  route, where engine resolution names
+  the state and nothing is executed.
+  A CLI line with the model down still
+  runs as a command, exactly as
+  before.
+- Every send reaches a terminal state.
+  A chat stream that never emits its
+  final frame hung liveChat() forever —
+  naviThinking never cleared, the status
+  poll stayed suppressed behind it, the
+  seat froze. Stream reads are raced
+  against a 30-second stall bound (the
+  bridge heartbeats every 5 seconds; 30
+  is a dead road, not a slow answer) and
+  the fetch itself aborts at the same
+  bound: a stall resolves as the named
+  delivery failure, the thinking flag
+  always comes down, and the composer
+  and navigation stay usable.
+- Rendering is fault-isolated. render()
+  was monolithic and unguarded, and
+  syncNav() ran before the destination
+  pane was built — a throwing view
+  builder left the sidebar highlight on
+  the destination, the old pane up, and
+  every later navigation throwing at
+  the same builder. The builder chain
+  now runs under guard: a failure
+  paints a fallback pane naming the
+  view and the error, syncNav() runs
+  only after the pane commits, and the
+  rest of the app — including every
+  other view — keeps working. The
+  bench that proved it caught a third
+  freeze mechanism on the way: the
+  status painter read its payload
+  unguarded on the no-answer path, so
+  every render while a reply was in
+  flight threw inside the painter and
+  killed the render — and the send —
+  before the turn ever left the page.
+  The read is guarded; a send's render
+  now completes.
+- The ghost shell is gone. The factory
+  defaults carried "version": "0.3.0"
+  since long before decoupling, so a
+  first load painted the factory shell —
+  stripped chrome, a v0.3.0e footer,
+  "model disconnected" — and the first
+  /api/status fetch rode inside render()
+  with no retry: a delayed or failed
+  first fetch latched the factory UI
+  until a manual reload. The factory
+  version is now stamped from the build
+  (0.9.2); /api/status acquisition is a
+  named function with its own boot
+  driver — bounded backoff until the
+  bridge answers, a named
+  bridge-unreachable state past the
+  bound, and a slow knock after that —
+  and until the first answer lands the
+  page stands in a designed boot state
+  ("Waking up — asking the bridge where
+  Navi is…"), never presenting the
+  factory snapshot as a fact about the
+  seat.
+- Engine source and chat route are
+  reconciled. The composer pill could
+  show FediNet while Settings said
+  Local, and the bridge ran a legacy
+  federation-borrow pre-step before
+  engine resolution whenever the stored
+  route was not "local" — choosing
+  Local created no clean local path.
+  With the source Local (or None), the
+  turn's effective route is local on
+  both sides: the bridge runs no
+  pre-step, and the route answer the
+  pill renders says Local and names the
+  governing source. The stored route is
+  untouched and rules again when the
+  source changes; a flip stored under
+  governance is named on the pill row,
+  never a silent snap-back.
+- Member rosters refresh themselves.
+  A member seat's roster moved only on
+  a join, a knock, or a manual sync, so
+  a seat that joined at roster v12 sat
+  at v12 while the gateway published
+  v18. The bridge's health loop now
+  refreshes joined member rosters on a
+  15-minute cadence (first pass at
+  bridge start); a current roster costs
+  one ask and only the sync stamp
+  moves.
+- The Row Account stands beside
+  GitHub. Settings → GitHub & Backup
+  carries a Row Account card: sign in
+  with the house GitLab identity
+  (authorization-code + PKCE against
+  git.nocturnerow.com; the app is
+  registered, client id in the shipped
+  seed-config, so the card is live out
+  of the box). The callback mints only
+  a PENDING identity — the bind is the
+  operator's explicit press — and the
+  link record is keyed by the GitLab
+  sub, holding a profile snapshot only.
+  Local operator login stays sovereign,
+  Mesh trust is untouched, and the
+  backup's machine credential never
+  sees the link record.
+- The Persona Studio has its own
+  face: a faceted crystal persona mask,
+  shipped as assets/persona-studio-
+  icon.webp and worn in the Studio's
+  header.
+
 ## 0.9.1
 
 Release tag: v0.9.1e — the Founding

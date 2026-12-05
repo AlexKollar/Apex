@@ -73,6 +73,26 @@ Stdlib only. Endpoints:
   POST /api/github/signin/poll -> one poll of the token endpoint;
                       on success the token is stored locally only
   POST /api/github/signout -> deletes the local token file
+  GET  /api/rowaccount -> Row Account state: issuer/client-id
+                      configuration, the standing link (if any),
+                      and any pending confirmed identity awaiting
+                      the operator's explicit bind (Settings →
+                      GitHub & Backup reads it)
+  GET  /api/rowaccount/callback -> the browser leg of the Row
+                      Account OIDC flow (authorization code + PKCE
+                      against the house GitLab); produces a pending
+                      identity or a named failure, never a link
+  POST /api/rowaccount/settings {issuer, client_id} -> stores the
+                      OIDC configuration (the client id is a public
+                      identifier; the flow holds no secret)
+  POST /api/rowaccount/signin/start -> builds the authorize URL
+                      (PKCE S256, state, nonce) for the operator's
+                      own browser
+  POST /api/rowaccount/link -> the explicit bind: links the
+                      pending identity's GitLab sub to this seat
+  POST /api/rowaccount/unlink -> removes the link record from
+                      this seat only
+  POST /api/rowaccount/cancel -> drops any pending flow/identity
   POST /api/github/backup {dashboard} -> writes the ready-to-fly
                       essentials to the operator's backup repo
   POST /api/github/import/preview {dashboard} -> what an import
@@ -417,11 +437,11 @@ SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-04.94"
+BRIDGE_BUILD = "2026-12-05.95"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 94
+SHIPPED_BUILD_SEQ = 95
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -12804,13 +12824,62 @@ def mesh_probe_peers_soon():
     t.start()
 
 
+_FED_ROSTER_REFRESH_LAST = 0.0
+_FED_ROSTER_REFRESH_EVERY = 900  # 15 minutes
+
+
+def _fed_roster_refresh_members():
+    # v0.9.2e (Live Test Two, secondary): the member-side
+    # roster refresh the health loop drives on its slow
+    # cadence. Before this, a member seat's roster moved ONLY
+    # on a founding join, a knock, or a manual Federation-page
+    # sync — the founding join loop stands down once every
+    # grant is joined, so a seat that joined at roster v12 sat
+    # at v12 indefinitely while the gateway published v18, and
+    # the seat's federation face (and its borrow trust window)
+    # quietly went stale. A refresh is one cheap ask per
+    # joined member fedinet: when the roster is current the
+    # gateway answers roster=None and only the sync stamp
+    # moves. Gateway-role records are skipped (the gateway's
+    # roster is its own word), as are member records that
+    # never completed a join (no roster, no sync stamp —
+    # nothing to refresh). Every failure is the sync's own
+    # named sentence, swallowed here: the loop's job is the
+    # attempt, never a crash.
+    cfg = load_config()
+    for fed in federation_settings(cfg):
+        if not isinstance(fed, dict):
+            continue
+        if fed.get("role") == "gateway":
+            continue
+        if not fed.get("gatewayNodeId"):
+            continue
+        if _fed_roster_version(fed) <= 0 and not fed.get("rosterSyncedAt"):
+            continue
+        try:
+            _fed_roster_sync(load_config(), fed)
+        except Exception:
+            pass
+
+
 def mesh_health_loop():
     # The cadence itself. The loop runs for the bridge's life
     # once started and simply idles — no probes, no log — while
     # Mesh is off or nothing is paired.
+    # v0.9.2e: member rosters refresh on a slow sub-cadence of
+    # the same loop (see _fed_roster_refresh_members) — the
+    # first pass fires at loop start, so a bridge restart also
+    # heals a stale roster without waiting out the interval.
+    global _FED_ROSTER_REFRESH_LAST
     while True:
         try:
             mesh_probe_all_tracked()
+        except Exception:
+            pass
+        try:
+            if time.time() - _FED_ROSTER_REFRESH_LAST >= _FED_ROSTER_REFRESH_EVERY:
+                _FED_ROSTER_REFRESH_LAST = time.time()
+                _fed_roster_refresh_members()
         except Exception:
             pass
         time.sleep(30)
@@ -13721,9 +13790,30 @@ def chat_route_answer(cfg, chat_id):
             effective = {"mode": "mesh"}
         else:
             effective = {"mode": "local"}
+    # v0.9.2e (Live Test Two): the ENGINE SOURCE governs the
+    # turn. With Local (or None) chosen in Settings → Engine,
+    # _chat_route_body runs no federation/mesh borrow pre-step
+    # at all — the send resolves on this seat — so an effective
+    # face naming a federation or the Mesh would dress the turn
+    # in a road it will never take (the field's seat showed
+    # FediNet on the pill while Settings said Local, and the
+    # invisible pre-step preempted the turn). The effective
+    # face is Local while the source governs; the STORED route
+    # is untouched and rules again the moment the source
+    # leaves Local. "engineGoverned" names the governing
+    # source so the pill can say why its face is Local.
+    governed = None
+    try:
+        _src = engine_settings(cfg)["source"]
+    except Exception:
+        _src = None
+    if _src in ("local", "none") and effective.get("mode") != "local":
+        governed = _src
+        effective = {"mode": "local"}
+        automatic = False
     return {"ok": True, "chatId": str(chat_id or "")[:80],
             "route": stored, "effective": effective,
-            "automatic": automatic,
+            "automatic": automatic, "engineGoverned": governed,
             "available": avail}
 
 
@@ -24068,6 +24158,306 @@ def github_status_payload(cfg):
             },
         },
     }
+
+
+# ============================================================
+# Row Account — the house GitLab identity (v0.9.2e; Alex's
+# ruling 2026-12-04 23:35, the amendment to the One Login
+# scope paper). Apex's operator surface offers the Row
+# Account as a sign-in + identity-link option ALONGSIDE
+# GitHub, never replacing it, and never gating anything:
+# the local operator login stays sovereign (a seat opens
+# with no network, no house, no IdP), Mesh trust is
+# untouched (pairing stays key-based; a GitLab account
+# admits nobody to any FediNet), and unattended backup
+# keeps the stored machine credential it already holds —
+# this link is a badge on the seat, not a lock on its door.
+#
+# The link follows the scope paper's §5 whole: the GitLab
+# `sub` is the key; the bind is an explicit act by the
+# signed-in operator (the browser round-trip produces only
+# a PENDING identity — the seat links when the operator
+# presses Link on the card); and nothing merges silently:
+# a seat linked to one sub refuses a different sub by name
+# until it is unlinked.
+#
+# The flow is OAuth 2.0 authorization code + PKCE against
+# the GitLab's OIDC (discovery at
+# /.well-known/openid-configuration). The client is PUBLIC
+# — no secret exists or is stored; the access token is
+# spent once, on the userinfo read, and discarded. What
+# the seat keeps is the link record alone:
+# config/rowaccount-link.json, owner-only, holding the sub
+# and a profile snapshot. It is never part of a backup
+# (a backup gathers named files; this is not one of them).
+#
+# The OAuth app's client id is a public identifier, kept
+# in config/rowaccount-signin.json ({issuer, client_id}).
+# None ships: the operator registers the app once at their
+# GitLab — redirect URI
+# http://127.0.0.1:8675/api/rowaccount/callback, scopes
+# openid profile email, Confidential UNCHECKED (a public
+# PKCE client) — and the card says so, by name, until one
+# is set. The issuer defaults to the house GitLab.
+
+ROWACCOUNT_SIGNIN_PATH = os.path.join(ROOT, "config", "rowaccount-signin.json")
+ROWACCOUNT_LINK_PATH = os.path.join(ROOT, "config", "rowaccount-link.json")
+ROWACCOUNT_DEFAULT_ISSUER = "https://git.nocturnerow.com"
+_rowaccount_flow = {}
+
+
+def _rowaccount_esc(text):
+    return (str(text).replace("&", "&amp;").replace("<", "&lt;")
+            .replace(">", "&gt;").replace('"', "&quot;"))
+
+
+def rowaccount_redirect_uri():
+    return "http://127.0.0.1:%d/api/rowaccount/callback" % BRIDGE_PORT
+
+
+def rowaccount_signin_config():
+    issuer, client_id = ROWACCOUNT_DEFAULT_ISSUER, ""
+    try:
+        with open(ROWACCOUNT_SIGNIN_PATH) as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            if str(data.get("issuer") or "").strip():
+                issuer = str(data["issuer"]).strip().rstrip("/")
+            if str(data.get("client_id") or "").strip():
+                client_id = str(data["client_id"]).strip()
+    except Exception:
+        pass
+    return {"issuer": issuer, "client_id": client_id}
+
+
+def rowaccount_save_signin(patch):
+    cur = rowaccount_signin_config()
+    if patch.get("issuer") is not None:
+        iss = str(patch.get("issuer") or "").strip().rstrip("/")
+        if iss and not re.match(r"^https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=-]+$", iss):
+            return {"ok": False, "error": "The issuer must be a plain http(s) URL — the GitLab's own address, nothing else in it."}
+        if iss:
+            cur["issuer"] = iss
+    if patch.get("client_id") is not None:
+        cur["client_id"] = str(patch.get("client_id") or "").strip()[:120]
+    try:
+        os.makedirs(os.path.dirname(ROWACCOUNT_SIGNIN_PATH), exist_ok=True)
+        with open(ROWACCOUNT_SIGNIN_PATH, "w") as f:
+            json.dump(cur, f, indent=1)
+    except Exception as e:
+        return {"ok": False, "error": "The Row Account sign-in settings could not be saved: %s" % e}
+    return rowaccount_status_payload()
+
+
+def rowaccount_link():
+    try:
+        with open(ROWACCOUNT_LINK_PATH) as f:
+            data = json.load(f)
+        if isinstance(data, dict) and str(data.get("sub") or "").strip():
+            return data
+    except Exception:
+        pass
+    return None
+
+
+def _rowaccount_http(method, url, form=None, token=None):
+    # One OIDC request; returns (status, parsed JSON or text)
+    # and never raises for an HTTP error — the caller words
+    # the failure, the github_api convention.
+    headers = {"Accept": "application/json", "User-Agent": "navi-apex-bridge"}
+    data = None
+    if form is not None:
+        data = urllib.parse.urlencode(form).encode()
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            raw = resp.read().decode("utf-8", "replace")
+            try:
+                return resp.status, json.loads(raw)
+            except Exception:
+                return resp.status, raw
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "replace")
+        try:
+            return e.code, json.loads(raw)
+        except Exception:
+            return e.code, raw
+    except Exception as e:
+        return 0, str(e)
+
+
+def _rowaccount_discovery(issuer):
+    st, doc = _rowaccount_http("GET", issuer + "/.well-known/openid-configuration")
+    if st != 200 or not isinstance(doc, dict):
+        return None, "The Row GitLab at %s did not answer its OIDC discovery (%s). The seat's local sign-in is unaffected — this option simply can't start until the house answers." % (issuer, ("HTTP %d" % st) if st else "no answer")
+    if not doc.get("authorization_endpoint") or not doc.get("token_endpoint") or not doc.get("userinfo_endpoint"):
+        return None, "The OIDC discovery at %s is missing an endpoint the Row Account flow needs — this is not a GitLab-shaped passport office." % issuer
+    return doc, None
+
+
+def rowaccount_signin_start():
+    sc = rowaccount_signin_config()
+    if not sc["client_id"]:
+        return {"ok": False, "error": "No Row Account OAuth client id is configured on this seat, so sign-in can't start. Register the app once at the house GitLab (see the card), then set its client id — a public identifier, not a secret. The local operator sign-in is unaffected."}
+    doc, err = _rowaccount_discovery(sc["issuer"])
+    if err:
+        return {"ok": False, "error": err}
+    verifier = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(24)
+    _rowaccount_flow.clear()
+    _rowaccount_flow.update({
+        "state": state, "verifier": verifier,
+        "nonce": secrets.token_urlsafe(16), "created": time.time(),
+        "issuer": sc["issuer"], "identity": None,
+    })
+    q = urllib.parse.urlencode({
+        "client_id": sc["client_id"],
+        "redirect_uri": rowaccount_redirect_uri(),
+        "response_type": "code",
+        "scope": "openid profile email",
+        "state": state,
+        "nonce": _rowaccount_flow["nonce"],
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    })
+    return {"ok": True, "authorizeUrl": doc["authorization_endpoint"] + "?" + q}
+
+
+def rowaccount_handle_callback(params):
+    # The browser leg of the flow. Whatever happens, this
+    # only ever produces a PENDING identity (or a named
+    # failure) — the bind itself is the operator's act on
+    # the card in Apex, never this page's.
+    def page(title, body):
+        return ("<!doctype html><meta charset='utf-8'><title>" + title +
+                "</title><body style='background:#0b0f14;color:#dbe7ee;"
+                "font-family:system-ui,sans-serif;padding:40px;max-width:560px;margin:auto'>"
+                "<h2>" + title + "</h2><p>" + body + "</p></body>")
+    err = params.get("error")
+    if err:
+        return page("Row Account sign-in did not complete",
+                    "The passport office answered: " + _rowaccount_esc(str(err)) +
+                    ". Nothing was linked. Return to Apex and try again from the card.")
+    flow = _rowaccount_flow
+    if not flow or params.get("state") != flow.get("state"):
+        return page("Row Account sign-in did not complete",
+                    "This callback does not match the sign-in this seat started (its state is missing or stale). Nothing was linked. Start again from the card in Apex.")
+    if time.time() - float(flow.get("created") or 0) > 600:
+        _rowaccount_flow.clear()
+        return page("Row Account sign-in expired",
+                    "The sign-in took longer than ten minutes, so its state was dropped. Nothing was linked. Start again from the card in Apex.")
+    code = params.get("code")
+    if not code:
+        return page("Row Account sign-in did not complete",
+                    "The passport office returned no code. Nothing was linked.")
+    sc = rowaccount_signin_config()
+    doc, derr = _rowaccount_discovery(flow.get("issuer") or sc["issuer"])
+    if derr:
+        return page("Row Account sign-in did not complete", _rowaccount_esc(derr))
+    st, tok = _rowaccount_http("POST", doc["token_endpoint"], form={
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": rowaccount_redirect_uri(),
+        "client_id": sc["client_id"],
+        "code_verifier": flow["verifier"],
+    })
+    if st != 200 or not isinstance(tok, dict) or not tok.get("access_token"):
+        return page("Row Account sign-in did not complete",
+                    "The token exchange was refused (HTTP %d). Nothing was linked — the usual cause is a client id that does not match the registered app, or a confidential app (this flow is a public PKCE client; the app must not be confidential)." % st)
+    st, info = _rowaccount_http("GET", doc["userinfo_endpoint"], token=tok["access_token"])
+    # The access token has done its one job; it is never stored.
+    if st != 200 or not isinstance(info, dict) or not str(info.get("sub") or "").strip():
+        return page("Row Account sign-in did not complete",
+                    "The passport office would not say who signed in (HTTP %d). Nothing was linked." % st)
+    flow["identity"] = {
+        "sub": str(info["sub"]),
+        "username": str(info.get("preferred_username") or info.get("nickname") or ""),
+        "name": str(info.get("name") or ""),
+        "email": str(info.get("email") or ""),
+        "at": _now_iso(),
+    }
+    who = flow["identity"]["name"] or flow["identity"]["username"] or "your Row Account"
+    return page("Signed in at the Row GitLab",
+                "The passport office confirms " + _rowaccount_esc(who) +
+                ". One step remains, and it is yours by design: return to Apex → Settings → GitHub &amp; Backup → Row Account and press <b>Link this Row Account to this seat</b>. Until you do, nothing is linked.")
+
+
+def rowaccount_status_payload():
+    sc = rowaccount_signin_config()
+    link = rowaccount_link()
+    ident = _rowaccount_flow.get("identity") if _rowaccount_flow else None
+    pending = None
+    if ident:
+        pending = {
+            "username": ident.get("username") or "",
+            "name": ident.get("name") or "",
+            "email": ident.get("email") or "",
+            "conflict": bool(link and link.get("sub") != ident.get("sub")),
+            "alreadyLinked": bool(link and link.get("sub") == ident.get("sub")),
+        }
+    return {
+        "ok": True,
+        "issuer": sc["issuer"],
+        "clientId": sc["client_id"],
+        "clientIdConfigured": bool(sc["client_id"]),
+        "redirectUri": rowaccount_redirect_uri(),
+        "linked": link is not None,
+        "link": ({
+            "username": link.get("username") or "",
+            "name": link.get("name") or "",
+            "email": link.get("email") or "",
+            "linkedAt": link.get("linkedAt") or "",
+            "subTail": str(link.get("sub") or "")[-4:],
+        } if link else None),
+        "pending": pending,
+    }
+
+
+def rowaccount_link_confirm():
+    ident = _rowaccount_flow.get("identity") if _rowaccount_flow else None
+    if not ident:
+        return {"ok": False, "error": "There is no signed-in Row Account waiting to be linked. Sign in from this card first — the link binds only an identity the passport office has just confirmed."}
+    link = rowaccount_link()
+    if link and link.get("sub") != ident.get("sub"):
+        return {"ok": False, "error": "This seat is already linked to %s — a seat holds one Row Account link, and Apex never merges or replaces identities silently. Unlink that account first if you mean to replace it." % (("@" + link["username"]) if link.get("username") else "a different Row Account")}
+    if link and link.get("sub") == ident.get("sub"):
+        _rowaccount_flow.pop("identity", None)
+        return rowaccount_status_payload()
+    rec = {
+        "sub": ident["sub"],
+        "username": ident.get("username") or "",
+        "name": ident.get("name") or "",
+        "email": ident.get("email") or "",
+        "issuer": rowaccount_signin_config()["issuer"],
+        "linkedAt": _now_iso(),
+    }
+    try:
+        os.makedirs(os.path.dirname(ROWACCOUNT_LINK_PATH), exist_ok=True)
+        with open(ROWACCOUNT_LINK_PATH, "w") as f:
+            json.dump(rec, f, indent=1)
+        os.chmod(ROWACCOUNT_LINK_PATH, 0o600)
+    except Exception as e:
+        return {"ok": False, "error": "The link could not be written on this seat: %s" % e}
+    _rowaccount_flow.pop("identity", None)
+    return rowaccount_status_payload()
+
+
+def rowaccount_unlink():
+    try:
+        os.remove(ROWACCOUNT_LINK_PATH)
+    except OSError:
+        pass
+    return rowaccount_status_payload()
+
+
+def rowaccount_cancel():
+    _rowaccount_flow.clear()
+    return rowaccount_status_payload()
 
 
 def github_issues_payload():
@@ -56711,6 +57101,20 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self._send(404, {"ok": False, "error": "spellbook grimoire not found"})
             return
+        if _path == "/assets/persona-studio-icon.webp":
+            # v0.9.2e: the Persona Studio's icon — the faceted
+            # mask Alex commissioned for the Studio (his ruling
+            # on the build: the mask is the Studio's identity,
+            # as the grimoire is the Spellbook's). Bundled as a
+            # plain app asset on the spellbook precedent. A
+            # missing file answers 404, never a crash.
+            try:
+                with open(os.path.join(ROOT, "assets", "persona-studio-icon.webp"), "rb") as _pf:
+                    _pdata = _pf.read()
+                self._send(200, _pdata, "image/webp")
+            except OSError:
+                self._send(404, {"ok": False, "error": "persona studio icon not found"})
+            return
         if _path == "/assets/navi-portrait.jpg":
             # Issue #116: Navi's bundled portrait (the lamp-post key
             # art) for the chat presence header and message gutter.
@@ -57412,6 +57816,20 @@ class Handler(BaseHTTPRequestHandler):
             # backup/import records. (Settings → GitHub & Backup reads
             # it; the GitHub section itself is the project pulse.)
             self._send(200, github_status_payload(load_config()))
+        elif self.path == "/api/rowaccount":
+            # v0.9.2e: the Row Account link state in one answer —
+            # configuration, the standing link, and any pending
+            # identity the passport office has confirmed and the
+            # operator has not yet bound. (Settings → GitHub &
+            # Backup reads it; the card renders from this alone.)
+            self._send(200, rowaccount_status_payload())
+        elif self.path.split("?")[0] == "/api/rowaccount/callback":
+            # v0.9.2e: the browser leg of the Row Account OIDC
+            # flow. Produces a pending identity or a named
+            # failure page — never a link by itself.
+            _ra_q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            _ra_params = {k: v[0] for k, v in _ra_q.items()}
+            self._send(200, rowaccount_handle_callback(_ra_params).encode("utf-8"), "text/html; charset=utf-8")
         elif self.path == "/api/sync":
             # Build 3 (#176): the Sync card's resting state — when
             # the last round ran and what it said, so reopening the
@@ -58302,7 +58720,21 @@ class Handler(BaseHTTPRequestHandler):
                     payload["spoken"] = speak_reply(_ireply, cfg)
                 self._send(200, payload)
                 return
-            if not llamafile_alive(endpoint) and engine_settings(cfg)["source"] != "mesh":
+            # v0.9.2e (Live Test Two): this gate is the
+            # COMMAND-LINE road — it serves lines cli_route
+            # gave to the CLI (_cmd is not None) while no
+            # model is connected, plus the founding-join
+            # pending answer above its exec leg. It used to
+            # fire for EVERY line with a dead local llamafile,
+            # so a Navi-routed question on a Local seat whose
+            # server was stopped was executed by /bin/sh here
+            # — the page's old silent divert, one layer down.
+            # A Navi line with no join pending now falls
+            # through to the model route, where engine
+            # resolution names the state (local engine not
+            # running / unavailable / none chosen) and nothing
+            # is executed.
+            if not llamafile_alive(endpoint) and engine_settings(cfg)["source"] != "mesh" and (_cmd is not None or engine_pending_state(cfg) is not None):
                 _pend = engine_pending_state(cfg)
                 if _pend is not None:
                     # v0.9.1e: a Founding Grant seat whose join
@@ -58740,6 +59172,21 @@ class Handler(BaseHTTPRequestHandler):
                 _eng_src = engine_settings(cfg)["source"]
                 if _eng_src == "none":
                     _route = {"mode": "local"}  # empty state below; no borrow, no local
+                if _eng_src == "local":
+                    # v0.9.2e (Live Test Two): Local MEANS local.
+                    # The borrow pre-step below is a legacy road
+                    # that ran whenever the stored route was not
+                    # "local" — so a seat whose operator chose
+                    # Local in Settings still had its turns
+                    # preempted by an invisible federation
+                    # attempt, and the composer pill showed the
+                    # federation face while the turn went
+                    # elsewhere. With the source Local, the
+                    # effective route for the turn is local,
+                    # exactly as the "none" case above already
+                    # held; the stored route is untouched and
+                    # rules again when the source changes.
+                    _route = {"mode": "local"}
                 if not (_route and _route.get("mode") == "local"):
                     _ms = mesh_settings(cfg)
                     if _ms["enabled"] and _ms["borrow"]["enabled"] and _ms["borrow"]["peers"]:
@@ -61717,6 +62164,30 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             self._send(200, github_status_payload(load_config()))
+        elif self.path == "/api/rowaccount/settings":
+            # The issuer + OAuth client id are configuration
+            # values (the client id is a public identifier; the
+            # flow has no secret). Saved verbatim, answered with
+            # the fresh state.
+            data = self._body()
+            patch = {}
+            if data.get("issuer") is not None:
+                patch["issuer"] = data.get("issuer")
+            if data.get("client_id") is not None:
+                patch["client_id"] = data.get("client_id")
+            self._send(200, rowaccount_save_signin(patch))
+        elif self.path == "/api/rowaccount/signin/start":
+            self._send(200, rowaccount_signin_start())
+        elif self.path == "/api/rowaccount/link":
+            # The explicit bind — the operator's act, and the
+            # only road from a pending identity to a link.
+            self._send(200, rowaccount_link_confirm())
+        elif self.path == "/api/rowaccount/unlink":
+            # Removes the badge from this seat only; the Row
+            # Account itself is untouched.
+            self._send(200, rowaccount_unlink())
+        elif self.path == "/api/rowaccount/cancel":
+            self._send(200, rowaccount_cancel())
         elif self.path == "/api/chats/sync":
             # Write-through (#139): the writing window's whole set,
             # authoritative for the store it owns.
