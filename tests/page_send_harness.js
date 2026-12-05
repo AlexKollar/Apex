@@ -122,6 +122,7 @@ function makeStorage() {
 
 /* ---------------- scripted fetch ---------------- */
 const CALLS = [];
+const DETAILS = [];
 function jsonRes(body, status, ct) {
   status = status || 200;
   return {
@@ -182,24 +183,37 @@ function makeFetch(plan) {
   for (const k of Object.keys(plan)) queues[k] = plan[k].slice();
   function next(kind, opts) {
     const q = queues[kind];
-    if (!q || !q.length) return behave(null, opts);
+    if (!q || !q.length) {
+      // The GitHub state call's standing answer is a valid
+      // payload (the Settings → GitHub tab renders it whole);
+      // a bare {ok:true} is not a payload the card can read.
+      if (kind === "github") return Promise.resolve(jsonRes(GITHUB_PAYLOAD));
+      return behave(null, opts);
+    }
     const b = q.length > 1 ? q.shift() : q[0];
     return behave(b, opts);
   }
   return function (url, opts) {
     url = String(url);
     CALLS.push(url);
+    DETAILS.push({ url, method: (opts && opts.method) || "GET", body: (opts && opts.body) || "" });
     if (url.indexOf("/api/status") === 0) return next("status", opts);
     if (url.indexOf("/api/chat/route") === 0) return next("route", opts);
     if (url === "/api/chat") return next("chat", opts);
     if (url.indexOf("/api/shell/session") === 0) return next("shellsession", opts);
     if (url === "/api/shell") return next("shell", opts);
+    if (url.indexOf("/api/rowaccount/signin/start") === 0) return next("rastart", opts);
+    if (url.indexOf("/api/rowaccount") === 0) return next("rowaccount", opts);
+    if (url.indexOf("/api/github/issues") === 0) return next("ghissues", opts);
+    if (url.indexOf("/api/github/pulse") === 0) return next("ghpulse", opts);
+    if (url === "/api/github") return next("github", opts);
+    if (url === "/api/open") return next("open", opts);
     return Promise.resolve(jsonRes({ ok: true }));
   };
 }
 
 /* ---------------- status payloads ---------------- */
-const BRIDGE_STAMP = { bridge: "2026-12-05.95", buildSeq: 95, version: "0.9.2", versionStatus: "edge" };
+const BRIDGE_STAMP = { bridge: "2026-12-05.96", buildSeq: 96, version: "0.9.3", versionStatus: "edge" };
 function statusWith(engine, llamafileUp, modelState) {
   return Object.assign({}, BRIDGE_STAMP, {
     llamafile_reachable: !!llamafileUp,
@@ -225,6 +239,10 @@ function streamFinal(payload) {
 }
 
 /* ---------------- plans per scenario ---------------- */
+const ROW_PAYLOAD = { ok: true, issuer: "https://git.nocturnerow.com", clientId: "bench-client-id", clientIdConfigured: true, redirectUri: "http://127.0.0.1:8675/api/rowaccount/callback", linked: false, link: null, pending: null };
+const GITHUB_PAYLOAD = { ok: true, repoUrl: "https://github.com/AlexKollar/Apex", issuesUrl: "https://github.com/AlexKollar/Apex/issues", clientId: "bench-gh-client", clientIdConfigured: true, signedIn: false, login: "", backupRepo: "navi-backup", backupPrivate: true, backupItems: ["soul", "memory"], intervalDays: 1, lastBackupAt: null, lastBackupFileCount: null, lastBackupResult: "", lastImportAt: null, lastImportResult: "", hasBackup: false, identities: null };
+const AUTH_URL = "https://git.nocturnerow.com/oauth/authorize?client_id=bench-client-id&response_type=code&state=benchstate";
+
 function planFor(scenario) {
   switch (scenario) {
     case "mesh-send":
@@ -271,6 +289,39 @@ function planFor(scenario) {
       rejects.push({ kind: "json", body: MESH_STATUS });
       return { status: rejects };
     }
+    case "rowcard-delayed":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               rowaccount: [{ kind: "delay", ms: 600, then: { kind: "json", body: ROW_PAYLOAD } }] };
+    case "rowcard-hung":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               rowaccount: [{ kind: "hang" }] };
+    case "rowcard-reject":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               rowaccount: [{ kind: "reject", msg: "bridge down (bench)" }, { kind: "reject", msg: "bridge down (bench)" }, { kind: "reject", msg: "bridge down (bench)" }, { kind: "json", body: ROW_PAYLOAD }] };
+    case "rowcard-navigate":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               rowaccount: [{ kind: "delay", ms: 700, then: { kind: "json", body: ROW_PAYLOAD } }] };
+    case "rowcard-double-mount":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               rowaccount: [{ kind: "delay", ms: 800, then: { kind: "json", body: ROW_PAYLOAD } }] };
+    case "breakout-row":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               rowaccount: [{ kind: "json", body: ROW_PAYLOAD }],
+               rastart: [{ kind: "json", body: { ok: true, authorizeUrl: AUTH_URL } }],
+               open: [{ kind: "json", body: { ok: true, url: AUTH_URL } }] };
+    case "breakout-row-fail":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               rowaccount: [{ kind: "json", body: ROW_PAYLOAD }],
+               rastart: [{ kind: "json", body: { ok: true, authorizeUrl: AUTH_URL } }],
+               open: [{ kind: "json", body: { ok: false, error: "no browser could be opened on this seat (bench)" } }] };
+    case "breakout-link":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               open: [{ kind: "json", body: { ok: true } }] };
+    case "breakout-link-fail":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               open: [{ kind: "json", body: { ok: false, error: "xdg-open could not open a browser on this seat (bench)" } }] };
+    case "breakout-internal":
+      return { status: [{ kind: "json", body: MESH_STATUS }] };
     case "pill-governed":
       return { status: [{ kind: "json", body: MESH_STATUS }],
                route: [{ kind: "json", body: { ok: true, chatId: "1",
@@ -296,10 +347,12 @@ function buildContext(plan) {
     navigator: { userAgent: "page-send-harness", standalone: false, clipboard: { writeText: async () => {} }, mediaDevices: {}, serviceWorker: { register: async () => ({}) } },
     matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
     fetch: makeFetch(plan),
-    open: () => null,
+    WINOPEN: 0,
+    open: () => { sandbox.WINOPEN++; return null; },
     FileReader: class FileReader {},
     requestAnimationFrame: (fn) => setTimeout(fn, 0),
-    __CALLS: CALLS
+    __CALLS: CALLS,
+    __DETAILS: DETAILS
   };
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
@@ -320,6 +373,10 @@ async function until(fn, timeout) { var t0 = Date.now(); while (Date.now() - t0 
 function naviText(t) { return messages.some(function (m) { return m.who === "NAVI" && m.text === t; }); }
 function shellCalls() { return __CALLS.filter(function (u) { return u === "/api/shell"; }).length; }
 function chatCalls() { return __CALLS.filter(function (u) { return u === "/api/chat"; }).length; }
+function rowCalls() { return __CALLS.filter(function (u) { return u === "/api/rowaccount"; }).length; }
+function openDetails() { return __DETAILS.filter(function (d) { return d.url === "/api/open"; }); }
+function openCalls() { return openDetails().length; }
+function gotoGithubSettings() { settingsTab = "github"; goView("Settings"); }
 `;
 
 const DRIVERS = {
@@ -434,14 +491,14 @@ const DRIVERS = {
     check("fault: the failed view renders again once healed", mainEl.innerHTML.indexOf("chat-in") !== -1);
   `,
   "cold-delayed": `
-    check("factory stamp: version is the build's, pre-status", CONFIG.version === "0.9.2", CONFIG.version);
+    check("factory stamp: version is the build's, pre-status", CONFIG.version === "0.9.3", CONFIG.version);
     await sleep(250);
     check("boot state: status not yet seen during the outage", statusSeen === false, "statusSeen=" + statusSeen);
     check("boot state: presence is waking, not disconnected", /Waking up/.test(presenceState().text), presenceState().text);
     check("boot: delayed status lands without a reload", await until(function () { return statusSeen; }, 15000));
     check("boot: presence now reads the engine truth", presenceState().text === presenceText, presenceState().text);
     var nv = document.getElementById("nav-version-val");
-    check("boot: footer carries the build version", !!nv && nv.textContent.indexOf("0.9.2") !== -1, nv && nv.textContent);
+    check("boot: footer carries the build version", !!nv && nv.textContent.indexOf("0.9.3") !== -1, nv && nv.textContent);
     goView("Chat");
     check("boot: full Chat UI (composer, no CLI banner)", mainEl.innerHTML.indexOf("chat-in") !== -1 && mainEl.innerHTML.indexOf("Command-line mode") === -1);
   `,
@@ -453,6 +510,111 @@ const DRIVERS = {
     check("late bridge: presence recovers", presenceState().text === presenceText, presenceState().text);
     goView("Chat");
     check("late bridge: full Chat UI arrives", mainEl.innerHTML.indexOf("chat-in") !== -1 && mainEl.innerHTML.indexOf("Command-line mode") === -1);
+  `,
+  "rowcard-delayed": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    gotoGithubSettings();
+    check("card: first paint is the loading line", mainEl.innerHTML.indexOf("Loading Row Account state") !== -1);
+    check("card: the delayed answer paints the real payload with NO navigation", await until(function () { return mainEl.innerHTML.indexOf("Sign in with your Row Account") !== -1; }, 5000));
+    check("card: still on the Settings surface (no yank, no reload)", view === "Settings" && settingsTab === "github");
+    check("card: the state is the bridge's payload", !!rowState && rowState.clientIdConfigured === true && rowState.clientId === "bench-client-id");
+    check("card: fetch latch released", rowFetching === false);
+    check("card: exactly one state call was needed", rowCalls() === 1, "calls=" + rowCalls());
+  `,
+  "rowcard-hung": `
+    STATE_FETCH_TIMEOUT_MS = 300;
+    STATE_FETCH_RETRY_DELAYS = [10, 10];
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    gotoGithubSettings();
+    check("hung: the load reaches its NAMED failure within the bound", await until(function () { return mainEl.innerHTML.indexOf("did not answer the Row Account state call") !== -1; }, 6000));
+    check("hung: the spinner is gone", mainEl.innerHTML.indexOf("Loading Row Account state") === -1);
+    check("hung: a Retry act is painted", mainEl.innerHTML.indexOf("ra-retry") !== -1);
+    check("hung: no simulated state dresses as the live answer", rowState === null, JSON.stringify(rowState));
+    check("hung: the failure is recorded by name", typeof rowLoadError === "string" && rowLoadError.length > 0);
+    check("hung: fetch latch released (a re-ask is possible)", rowFetching === false);
+    check("hung: attempts were bounded (initial + 2 retries)", rowCalls() === 3, "calls=" + rowCalls());
+  `,
+  "rowcard-reject": `
+    STATE_FETCH_RETRY_DELAYS = [10, 10];
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    gotoGithubSettings();
+    check("reject: the named failure paints", await until(function () { return mainEl.innerHTML.indexOf("did not answer the Row Account state call") !== -1; }, 5000));
+    check("reject: no simulated state dresses as the live answer", rowState === null);
+    raRetry();
+    check("reject: Retry recovers when the bridge answers", await until(function () { return mainEl.innerHTML.indexOf("Sign in with your Row Account") !== -1; }, 5000));
+    check("reject: the recovered state is the real payload", !!rowState && rowState.clientId === "bench-client-id");
+    check("reject: the failure is cleared", rowLoadError === "");
+  `,
+  "rowcard-navigate": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    gotoGithubSettings();
+    goView("Chat");
+    check("away: the operator is on Chat while the load is in flight", view === "Chat" && mainEl.innerHTML.indexOf("chat-in") !== -1);
+    check("away: the settle lands in state without touching the view", await until(function () { return !!rowState; }, 5000));
+    check("away: the current view is uncorrupted (still Chat, composer intact)", view === "Chat" && mainEl.innerHTML.indexOf("chat-in") !== -1);
+    gotoGithubSettings();
+    check("away: returning paints the standing payload at once", mainEl.innerHTML.indexOf("Sign in with your Row Account") !== -1);
+    check("away: no second state call was needed", rowCalls() === 1, "calls=" + rowCalls());
+  `,
+  "rowcard-double-mount": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    gotoGithubSettings();
+    goView("Chat"); gotoGithubSettings(); goView("Chat"); gotoGithubSettings();
+    check("mounts: rapid in-out fired exactly ONE state call", rowCalls() === 1, "calls=" + rowCalls());
+    check("mounts: the payload paints when it lands", await until(function () { return mainEl.innerHTML.indexOf("Sign in with your Row Account") !== -1; }, 5000));
+    check("mounts: the latch is not wedged", rowFetching === false && !!rowState);
+  `,
+  "breakout-row": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    gotoGithubSettings();
+    check("row hop: card state loaded", await until(function () { return !!rowState && rowState.clientIdConfigured; }, 4000));
+    raSignInStart();
+    check("row hop: the bridge was asked to open the authorize address", await until(function () { return openCalls() === 1; }, 4000), JSON.stringify(openDetails()));
+    check("row hop: the act carries the authorize URL verbatim", openDetails().length === 1 && JSON.parse(openDetails()[0].body).url === "https://git.nocturnerow.com/oauth/authorize?client_id=bench-client-id&response_type=code&state=benchstate", openDetails().length ? openDetails()[0].body : "none");
+    check("row hop: window.open was never used", WINOPEN === 0, "winopen=" + WINOPEN);
+    check("row hop: the card claims the browser only after the bridge confirmed", rowAwaiting === true && /passport office/.test(rowMsg), rowMsg);
+  `,
+  "breakout-row-fail": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    gotoGithubSettings();
+    check("row hop fail: card state loaded", await until(function () { return !!rowState && rowState.clientIdConfigured; }, 4000));
+    raSignInStart();
+    check("row hop fail: the named failure lands ON THE CARD", await until(function () { return /could not be opened in your browser/.test(rowMsg); }, 4000), rowMsg);
+    check("row hop fail: the bridge's reason rides the message", /no browser could be opened on this seat/.test(rowMsg), rowMsg);
+    check("row hop fail: no round-trip is left waiting", rowAwaiting === false && rowPollTimer === null);
+    check("row hop fail: the message is an error, not a success", rowError === true);
+  `,
+  "breakout-link": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    openExternal("https://github.com/AlexKollar/Apex");
+    check("link: the bridge open act fired", await until(function () { return openCalls() === 1; }, 4000), JSON.stringify(openDetails()));
+    check("link: the act carries the address", openDetails().length === 1 && JSON.parse(openDetails()[0].body).url === "https://github.com/AlexKollar/Apex");
+    check("link: window.open was never used", WINOPEN === 0, "winopen=" + WINOPEN);
+    openGithubPageWindow("roadmap");
+    check("link: the Roadmap tab rides the same act", await until(function () { return openCalls() === 2; }, 4000));
+    check("link: the Roadmap address is the project's", openDetails().length === 2 && JSON.parse(openDetails()[1].body).url === NAVI_ROADMAP_URL, openDetails().length === 2 ? openDetails()[1].body : "none");
+  `,
+  "breakout-link-fail": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    openExternal("https://github.com/AlexKollar/Apex");
+    check("link fail: the failure is announced on the toast", await until(function () {
+      var t = document.getElementById("navi-toast");
+      return !!t && /could not be opened in your browser/.test(t.textContent || "");
+    }, 4000));
+    check("link fail: the toast names the bridge's reason and the address", (function () {
+      var t = document.getElementById("navi-toast");
+      return !!t && /xdg-open could not open a browser/.test(t.textContent || "") && (t.textContent || "").indexOf("https://github.com/AlexKollar/Apex") !== -1;
+    })(), document.getElementById("navi-toast") && document.getElementById("navi-toast").textContent);
+  `,
+  "breakout-internal": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("internal: an external https address IS a breakout", breakoutUrl("https://github.com/AlexKollar/Apex") === "https://github.com/AlexKollar/Apex", String(breakoutUrl("https://github.com/AlexKollar/Apex")));
+    check("internal: a loopback bridge address is NOT a breakout", breakoutUrl("http://127.0.0.1:8675/api/vault/export") === null);
+    check("internal: a relative address is NOT a breakout", breakoutUrl("/api/status") === null);
+    check("internal: a fragment is NOT a breakout", breakoutUrl("#section") === null);
+    check("internal: a file address is refused outright", breakoutUrl("file:///etc/passwd") === null);
+    goView("Chat"); goView("Settings"); goView("Chat"); render();
+    check("internal: plain navigation never fires the open act", openCalls() === 0, "open calls=" + openCalls());
   `,
   "pill-governed": `
     check("boot: status seen", await until(function () { return statusSeen; }, 4000));

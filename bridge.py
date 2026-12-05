@@ -93,6 +93,13 @@ Stdlib only. Endpoints:
   POST /api/rowaccount/unlink -> removes the link record from
                       this seat only
   POST /api/rowaccount/cancel -> drops any pending flow/identity
+  POST /api/open {url} -> the breakout act (v0.9.3e): opens an
+                      http(s) address in the seat's OS default
+                      browser and answers which happened — every
+                      page breakout (the Row Account authorize
+                      hop, external links, release links) rides
+                      this one act, never the app window's or
+                      the shell's discretion
   POST /api/github/backup {dashboard} -> writes the ready-to-fly
                       essentials to the operator's backup repo
   POST /api/github/import/preview {dashboard} -> what an import
@@ -387,6 +394,7 @@ import traceback
 import urllib.error
 import urllib.parse
 import urllib.request
+import webbrowser
 import zipfile
 import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -432,16 +440,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.9.2"
+SHIPPED_VERSION = "0.9.3"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-05.95"
+BRIDGE_BUILD = "2026-12-05.96"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 95
+SHIPPED_BUILD_SEQ = 96
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -24385,6 +24393,76 @@ def rowaccount_handle_callback(params):
     return page("Signed in at the Row GitLab",
                 "The passport office confirms " + _rowaccount_esc(who) +
                 ". One step remains, and it is yours by design: return to Apex → Settings → GitHub &amp; Backup → Row Account and press <b>Link this Row Account to this seat</b>. Until you do, nothing is linked.")
+
+
+def _browser_open_os(url):
+    # The OS act itself, isolated as the seam the benches
+    # stand in for (the mesh_try_borrow pattern): hand the
+    # address to the seat's default browser via xdg-open,
+    # with Python's webbrowser as the fallback road. A fast
+    # non-zero xdg-open exit is a real refusal and is named;
+    # a process still running after the grace has taken the
+    # address and counts as dispatched (it is not killed —
+    # on some desktops the opener stays attached to the
+    # browser it launched).
+    try:
+        proc = subprocess.Popen(["xdg-open", url],
+                                stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+    except FileNotFoundError:
+        try:
+            if webbrowser.open(url, new=2):
+                return True, ""
+        except Exception as e:
+            return False, "the browser open failed on this seat: %s" % e
+        return False, ("no browser could be opened on this seat — "
+                       "xdg-open is absent and no webbrowser browser "
+                       "answered.")
+    except Exception as e:
+        return False, "the browser open failed on this seat: %s" % e
+    deadline = time.time() + 3.0
+    while time.time() < deadline:
+        rc = proc.poll()
+        if rc is None:
+            time.sleep(0.05)
+            continue
+        if rc == 0:
+            return True, ""
+        return False, ("xdg-open could not open a browser on this "
+                       "seat (exit %d) — no default browser "
+                       "answered." % rc)
+    return True, ""
+
+
+def browser_open(payload):
+    # v0.9.3e (Alex's ruling, Live Test Three): anything that
+    # opens or breaks out of Apex opens in the real browser,
+    # and the open is THIS act — the page asks, the bridge
+    # opens the OS default browser, and the answer says which
+    # happened. Only http(s) addresses are openable; anything
+    # else is refused by name before the OS is touched. The
+    # address rides as a single argv element — never a shell
+    # string — so a crafted address cannot become a command.
+    url = payload.get("url") if isinstance(payload, dict) else None
+    if not isinstance(url, str) or not url.strip():
+        return {"ok": False,
+                "error": "No address was given to open."}
+    url = url.strip()
+    parts = urllib.parse.urlparse(url)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        return {"ok": False,
+                "error": "Only http(s) addresses open in the "
+                         "browser — that address was refused: "
+                         + url[:120]}
+    try:
+        ok, err = _browser_open_os(url)
+    except Exception as e:
+        return {"ok": False,
+                "error": "the browser open failed on this seat: %s" % e}
+    if ok:
+        return {"ok": True, "url": url}
+    return {"ok": False, "error": err}
 
 
 def rowaccount_status_payload():
@@ -62188,6 +62266,11 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, rowaccount_unlink())
         elif self.path == "/api/rowaccount/cancel":
             self._send(200, rowaccount_cancel())
+        elif self.path == "/api/open":
+            # v0.9.3e: the breakout act — the page asks, the
+            # bridge opens the seat's OS default browser, and
+            # the answer names the outcome either way.
+            self._send(200, browser_open(self._body()))
         elif self.path == "/api/chats/sync":
             # Write-through (#139): the writing window's whole set,
             # authoritative for the store it owns.

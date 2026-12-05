@@ -2,6 +2,83 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.9.3
+
+Release tag: v0.9.3e — Live Test Three's
+patch. v0.9.2e passed the stranger-seat
+proof in the field — a borrowed answer
+over the founding Mesh on a foreign
+network — and the same sitting surfaced
+two defects in the surface around that
+proof. Both are fixed here, at their
+named mechanisms. Stable stays v0.8.0;
+this is an Edge prerelease.
+
+- The Row Account card's first paint no
+  longer latches. The card fired its
+  state load with render-on-settle
+  switched off, so a successful answer
+  landed in a variable nobody painted
+  until an unrelated navigation forced
+  a render — the card sat on "Loading
+  Row Account state…" while the answer
+  stood in memory (the operator's
+  leave-and-return was the field proof:
+  the remount did not re-ask, it finally
+  looked). The load is now the page's
+  one bounded pattern: an abort-bound
+  fetch, bounded retries on the boot
+  driver's backoff shape, a repaint
+  when the load settles on the surface
+  that owns the card, and a NAMED
+  terminal failure with a Retry act —
+  never the simulated record the old
+  catch substituted for a live answer
+  that did not come, and never an
+  eternal spinner. The same treatment
+  reaches the card's twin (the GitHub
+  state load) and the three milder
+  siblings the sweep found (the
+  context-weight measure, the Doors
+  tracker settings, the engine state);
+  the loads that already rendered on
+  settle with named failures stand as
+  they were, audited. The card itself
+  is benched for the first time: the
+  0.9.2 benches drove the bridge's Row
+  Account functions and never the
+  card's first paint.
+
+- Every breakout opens the real
+  browser, through the bridge. On the
+  operator's seat the Row Account
+  sign-in hop simply never opened a
+  browser — it rode window.open from an
+  async callback, which is a popup
+  blocker's natural prey, and the app
+  shell's own open commands were the
+  other road, left to the shell's
+  discretion. By the operator's ruling
+  the mechanism is now one: the page
+  asks the bridge (POST /api/open) and
+  the bridge opens the seat's OS
+  default browser (xdg-open, webbrowser
+  as fallback), accepting only http(s)
+  addresses and naming any refusal.
+  Every breakout rides it — the Row
+  Account authorize hop, the GitHub
+  section's Roadmap / Discussions /
+  issue pages (their shell-webview
+  windows are retired), external links
+  under the page's click interceptor,
+  the Wire reader's open-the-original
+  fallback — and every one reports its
+  outcome on the surface that asked:
+  the card, or the standing warning
+  toast. Loopback and same-origin
+  navigation stays inside the app,
+  exactly as before.
+
 ## 0.9.2
 
 Release tag: v0.9.2e — Live Test Two's

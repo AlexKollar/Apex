@@ -30,7 +30,7 @@ Doctrine under test (§5 + the amendment's three lines):
 Usage: python3 tests/rowaccount_bench.py [bridge.py path]
 Exit 0 = all pass; 1 = a failure (named).
 """
-import base64, hashlib, importlib.util, json, os, shutil, sys, tempfile, threading
+import base64, hashlib, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import urllib.parse
 
@@ -198,6 +198,35 @@ def main():
     block = src_text.split("# Row Account — the house GitLab identity")[1].split("def github_issues_payload")[0]
     outside = src_text.replace(block, "")
     check("backup gather never names the link record", "rowaccount-link" not in outside)
+
+    # 9. v0.9.3e: the CARD itself, driven in the page harness.
+    # The 0.9.2 bench above drove only the bridge functions —
+    # and the defect that shipped was in the card's first
+    # paint (fire-once fetch, no render on settle, no bound,
+    # simulated state substituted on failure). These scenarios
+    # drive the real page: a delayed answer must paint with no
+    # navigation; a hung endpoint must reach the named failure
+    # inside the bound; a rejected load must rest at the named
+    # failure and recover on Retry; a settle that lands after
+    # the operator navigated away must not corrupt the view;
+    # rapid remounts must not wedge the latch.
+    print("9: page harness — the Row Account card's first paint")
+    harness = os.path.join(os.path.dirname(os.path.abspath(__file__)), "page_send_harness.js")
+    page_html = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "app", "index.html")
+    for sc in ["rowcard-delayed", "rowcard-hung", "rowcard-reject",
+               "rowcard-navigate", "rowcard-double-mount"]:
+        try:
+            out = subprocess.run(["node", harness, page_html, sc],
+                                 capture_output=True, text=True, timeout=120)
+            d = json.loads(out.stdout.strip().splitlines()[-1])
+        except Exception as e:
+            check("page/%s: harness ran" % sc, False, str(e))
+            continue
+        if "fatal" in d:
+            check("page/%s: harness ran" % sc, False, d["fatal"][:200])
+            continue
+        for r in d["results"]:
+            check("page/%s: %s" % (sc, r["label"]), r["pass"], r.get("evidence", ""))
 
     server.shutdown()
     failed = [label for label, ok in RESULTS if not ok]
