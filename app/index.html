@@ -2538,6 +2538,7 @@ var statusHidden = true;
 // connect probe flips it to running. While stopped, chat is a plain
 // command line.
 var llama = { status: "stopped", endpoint: "http://localhost:8080", error: null, modelState: "unreachable" };
+var engineLive = null; // v0.9.1e: the bridge's compact engine truth from the status poll — presence and chat mode judge her by her engine source, not the local llamafile alone
 // Sudo mode (Build 3, #209): NO password lives in this page at
 // all. Arming happens in Settings \u2192 System \u2014 a masked prompt
 // whose value rides exactly one /api/sudo/arm request into the
@@ -2824,8 +2825,8 @@ var speakPlaying = false;
 // which is exactly how chat 400s and sudo-auth 404s present. The
 // status column says so, loudly, instead of leaving the operator to
 // decode bare error strings.
-var BRIDGE_BUILD = "2026-12-04.93";
-var SHIPPED_BUILD_SEQ = 93;
+var BRIDGE_BUILD = "2026-12-04.94";
+var SHIPPED_BUILD_SEQ = 94;
 var BRIDGE_PORT = 8675;
 var bridgeStale = false;
 var pageStale = false;   // build .91: the reverse mismatch — this PAGE is older than the bridge answering (an update landed under an open dashboard); the status column offers a reload
@@ -9753,6 +9754,23 @@ function presenceState() {
   if (call) return { text: "In a call with you", dot: "#34d399", pulse: true, typing: false };
   if (CONFIG.backend !== "live") return { text: "Simulated (mock mode)", dot: "#f5b544", pulse: false, typing: false };
   if (llama.status === "running") return { text: presenceText, dot: "#34d399", pulse: true, typing: false };
+  // v0.9.1e: the local llamafile is only ONE of her engines
+  // now. The bridge's engine truth (engineLive, from the
+  // status poll) judges the rest: a Mesh seat whose lender is
+  // up HAS her here; a grant seat still joining says so; a
+  // Mesh seat whose lender is dark names the lender, not a
+  // llamafile it may not even carry. The disconnected line
+  // below remains only for a seat whose chosen engine is the
+  // local one (or which has chosen none with nothing
+  // arranged) — the pre-0.9 world it was written for.
+  var e = engineLive;
+  if (e && e.source === "mesh") {
+    if (e.lenderUp) return { text: presenceText, dot: "#34d399", pulse: true, typing: false };
+    var ln = (e.lendingPeers && e.lendingPeers.length) ? e.lendingPeers[0].name : "her lender";
+    return { text: "Navi is not here — " + ln + " isn't answering over the Mesh.", dot: "#9fb3c8", pulse: false, typing: false };
+  }
+  if (e && e.pending) return { text: "Navi is on her way — " + e.chipText.replace(/^Mesh · /, "").toLowerCase() + ".", dot: "#f5b544", pulse: true, typing: false };
+  if (e && e.source === "none") return { text: "Navi isn't running on this seat yet — no engine source is chosen.", dot: "#9fb3c8", pulse: false, typing: false };
   return { text: "Navi is not here — her model is disconnected.", dot: "#9fb3c8", pulse: false, typing: false };
 }
 // Her presence bar (Build 8): Navi's status leaves the Chat
@@ -11795,6 +11813,7 @@ function federationHtml() {
       (f.ownNumber ? "<span style='color:var(--dim);font-size:12px'>You are Node " + f.ownNumber + "</span>" : "") +
       "<span style='color:var(--dim);font-size:12px'>Roster v" + f.rosterVersion + "</span></div>";
     if (f.staleSentence) h += "<p style='color:#f5b544;font-size:12px;margin-top:6px'>" + esc(f.staleSentence) + "</p>";
+    if (f.joinState && !f.joinState.joined) h += "<div style='margin-top:10px;border:1px solid #f5b544;border-radius:8px;padding:10px'><p style='font-size:12px;margin:0'><b>The founding join has not landed.</b> " + esc(f.joinState.detail) + "</p><div class='row' style='margin-top:8px;flex-wrap:wrap;gap:8px'><button class='act' data-fed-retryjoin='" + esc(f.id) + "' style='min-height:44px'>Retry the founding join</button><span style='color:var(--dim);font-size:12px'>Attempts so far: " + (f.joinState.attempts || 0) + " — it also retries on its own as the road changes.</span></div></div>";
     if (fedMsg.error && fedMsg.errorFor === f.id) h += "<p style='color:#f58a8a;font-size:12px;margin-top:6px'>" + esc(fedMsg.error) + "</p>";
     if (f.gatewayCardPng) {
       h += "<div style='margin-top:10px'><img src='data:image/png;base64," + f.gatewayCardPng + "' alt='The gateway card for " + esc(f.name) + "' style='width:280px;max-width:100%;border-radius:8px'><div class='row' style='margin-top:6px'><a class='ghost' style='min-height:44px;display:inline-flex;align-items:center;padding:0 14px;text-decoration:none' href='data:image/png;base64," + f.gatewayCardPng + "' download='gateway-card-" + esc(f.name.replace(/[^A-Za-z0-9]+/g, "-")) + ".png'>Download the gateway card</a><span style='color:var(--dim);font-size:12px'>Green — admission + introduction, never trust by itself. Send the file itself, inside a .zip for chat apps.</span></div></div>";
@@ -11926,6 +11945,7 @@ function wireFederation() {
   qa("[data-fed-deny]").forEach(function (b) { b.onclick = function () { var pr = split(b.getAttribute("data-fed-deny")); federationAct({ act: "deny", fedinetId: pr[0], nodeId: pr[1], badge: fedBadge() }, pr[0]); }; });
   qa("[data-fed-expel]").forEach(function (b) { b.onclick = function () { var pr = split(b.getAttribute("data-fed-expel")); federationAct({ act: "expel", fedinetId: pr[0], nodeId: pr[1], badge: fedBadge() }, pr[0]); }; });
   qa("[data-fed-knock]").forEach(function (b) { b.onclick = function () { federationAct({ act: "knock", fedinetId: b.getAttribute("data-fed-knock") }, b.getAttribute("data-fed-knock")); }; });
+  qa("[data-fed-retryjoin]").forEach(function (b) { b.onclick = function () { federationAct({ act: "retry-join", fedinetId: b.getAttribute("data-fed-retryjoin") }, b.getAttribute("data-fed-retryjoin")); }; });
   qa("[data-fed-sync]").forEach(function (b) { b.onclick = function () { federationAct({ act: "sync", fedinetId: b.getAttribute("data-fed-sync") }, b.getAttribute("data-fed-sync")); }; });
   qa("[data-fed-leave]").forEach(function (b) { b.onclick = function () { federationAct({ act: "leave", fedinetId: b.getAttribute("data-fed-leave") }, b.getAttribute("data-fed-leave")); }; });
   qa("[data-fed-dissolve]").forEach(function (b) { b.onclick = function () {
@@ -16045,6 +16065,7 @@ function feedCardHtml() {
 // silent snap-back. A completed download never flips the source;
 // the Persona card offers the flip once the engine is ready.
 var engineState = null, engineMsg = "", engineFetching = false;
+var engineRefusal = null; // v0.9.1e: the last REFUSED source flip, as an event — set only by a set-source answer carrying refused:true, cleared by a landed flip. It renders on the source card as its own block, in its own voice, never as the standing status line (v0.9.0e rendered the refusal AS the status line: the flip answered nothing visible — the silent snap-back).
 function fetchEngineState() {
   if (engineFetching || CONFIG.backend !== "live") return;
   engineFetching = true;
@@ -16076,7 +16097,9 @@ function engineSourceCardHtml() {
   if (!e) h += "<p style='color:var(--dim)'>Reading the bridge's engine state…</p>";
   else {
     h += "<p>Current: <b>" + esc(e.chipText) + "</b>. Failover is ask-first: a failed source surfaces a named failure and an offer — it never switches silently. When Local is chosen and both a local engine and a lender exist, resolution prefers local-first.</p>";
+    if (e.pending) h += "<p style='color:#f5b544;font-size:12px'>Standing state: " + esc(e.pending.detail) + "</p>";
     h += "<div class='row'>" + [["local", "Local"], ["mesh", "Mesh"], ["none", "None yet"]].map(function (o) { return "<button class='" + (e.source === o[0] ? "act" : "ghost") + "' data-engsrc='" + o[0] + "'>" + o[1] + "</button>"; }).join("") + "</div>";
+    if (engineRefusal) h += "<div role='alert' style='border:1px solid #f87171;border-radius:8px;padding:10px;margin-top:10px'><p style='color:#f87171;margin:0'><b>That flip was refused — just now.</b> " + esc(engineRefusal.error) + "</p>" + (engineRefusal.remedy ? "<div class='row' style='margin-top:8px'><button class='act' id='eng-remedy'>" + esc(engineRefusal.remedy.label) + "</button></div>" : "") + "</div>";
     if (e.source === "local" && !e.present) h += "<p style='margin-top:8px'>No local engine on disk. <button class='act' id='eng-dl2'>Download it inline</button> — the source flips only when the engine is actually present and digest-verified.</p>";
     if (e.lendingPeers && e.lendingPeers.length) h += "<p style='color:var(--dim);font-size:12px'>Lending seats introduced: " + e.lendingPeers.map(function (p) { return esc(p.name); }).join(", ") + "</p>";
     h += "<p style='color:var(--dim);font-size:12px'>The download itself lives under Settings → Persona — who she is and whether she lives here is one thought.</p>";
@@ -16088,7 +16111,16 @@ function wireEngineCards() {
   var post = function (path, body, after) {
     fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); }).then(function (j) {
       if (j && j.engine) engineState = j.engine;
-      engineMsg = (j && !j.ok && j.error) ? j.error : "";
+      if (path === "/api/engine/source") {
+        // The switch gate: a refused flip is an EVENT on this
+        // card (engineRefusal), a landed flip clears it, and
+        // neither is ever the standing status line.
+        if (j && j.refused) { engineRefusal = { error: j.error || "", remedy: j.remedy || null, at: j.refusedAt || 0 }; engineMsg = ""; }
+        else if (j && j.ok) { engineRefusal = null; engineMsg = ""; }
+        else engineMsg = (j && j.error) ? j.error : "";
+      } else {
+        engineMsg = (j && !j.ok && j.error) ? j.error : "";
+      }
       if (after) after(j);
       render();
     }).catch(function () { engineMsg = "The bridge did not answer — the engine state is unchanged."; render(); });
@@ -16098,6 +16130,22 @@ function wireEngineCards() {
   var fl = document.getElementById("eng-flip-local"); if (fl) fl.onclick = function () { post("/api/engine/source", { source: "local" }, null); };
   var ge = document.getElementById("eng-goto-engine"); if (ge) ge.onclick = function () { settingsTab = "engine"; render(); };
   document.querySelectorAll("[data-engsrc]").forEach(function (b) { b.onclick = function () { post("/api/engine/source", { source: b.getAttribute("data-engsrc") }, null); }; });
+  var rm = document.getElementById("eng-remedy");
+  if (rm && engineRefusal && engineRefusal.remedy) rm.onclick = function () {
+    var r = engineRefusal.remedy;
+    if (r.kind === "retry-join") {
+      fetch("/api/federation", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ act: "retry-join", fedinetId: r.fedinetId || "" }) }).then(function (x) { return x.json(); }).then(function (j) {
+        engineRefusal = null;
+        engineMsg = (j && (j.sentence || j.error)) || "";
+        fetchEngineState();
+        render();
+      }).catch(function () { engineMsg = "The bridge did not answer — the join state is unchanged."; render(); });
+    } else if (r.kind === "download") {
+      post("/api/engine/download", {}, null);
+    } else {
+      goView("Federation");
+    }
+  };
 }
 
 function renderFedinetSection(live) {
@@ -17465,14 +17513,20 @@ function render() {
   // polling: the status fetch (and its llamafile probe on the
   // bridge) waits for the reply, so nothing competes with the
   // model for the machine's cores mid-answer.
-  if (CONFIG.backend === "live" && !naviThinking && !(call && callState === "thinking")) { var rowsRevAtFetch = rowsOwnRev; var rowsLightRevAtFetch = rowsLightRev; var rowContentRevAtFetch = rowContentRev; var seatRevAtFetch = seatRev; fetch("/api/status").then(gateGuard).then(function (r) { return r.json(); }).then(function (j) { bridgeStale = !!j && j.bridge !== BRIDGE_BUILD; pageStale = !!j && typeof j.buildSeq === "number" && j.buildSeq > SHIPPED_BUILD_SEQ; if (j && typeof j.buildSeq === "number") bridgeBuildSeq = j.buildSeq; publicReportLive = !!(j && j.publicServer); if (j && j.publicServer) publicState = j.publicServer; if (j && j.dhd) dhdState = j.dhd; if (j && j.mesh) meshState = j.mesh; if (j && j.sudo) { sudoState = j.sudo; CONFIG.sudo = !!j.sudo.enabled; } if (j && j.notifications) applyNotifications(j.notifications); if (j && Array.isArray(j.presenceExtra)) presenceExtra = j.presenceExtra; if (j && j.feed && !rowsOwnTogglePending && rowsOwnRev === rowsRevAtFetch) rowsOwnState = j.feed; if (j && j.contextWeight && !rowsLightTogglePending && rowsLightRev === rowsLightRevAtFetch) { if (rowsLightState) rowsLightState.light = !!j.contextWeight.light; else rowsLightState = { light: !!j.contextWeight.light, counts: null }; } if (j && j.rowContentNotify && !rowContentTogglePending && rowContentRev === rowContentRevAtFetch) rowContentState = { enabled: !!j.rowContentNotify.enabled }; if (j && j.seat && !seatSwitchPending && seatRev === seatRevAtFetch) { var prevSeatAccount = null; try { prevSeatAccount = localStorage.getItem("navi.seatAccount"); } catch (e) {} seatState = j.seat; if (prevSeatAccount && j.seat.account && prevSeatAccount !== j.seat.account) { try { localStorage.removeItem("navi.chats"); localStorage.removeItem("navi.activeChat"); } catch (e) {} if (typeof seedChats === "function") seedChats(); else { chats = []; activeChatId = 1; messages = []; } } try { localStorage.setItem("navi.seatAccount", String(j.seat.account || "")); } catch (e) {} } if (j && "openCase" in j) openCaseState = j.openCase; if (j && j.root) bridgeRoot = j.root; if (j && j.updaterChannel) { if (typeof j.updaterChannelExplicit === "boolean") updaterChannelExplicit = j.updaterChannelExplicit; if (j.updaterChannel !== updater.channel && updater.state !== "checking" && updater.state !== "applying") { updater.channel = j.updaterChannel; CONFIG.updaterChannel = j.updaterChannel; if (view === "Settings") render(); } } if (j && "update" in j) applyBackgroundUpdate(j.update); if (j && j.version) { CONFIG.version = j.version; if (j.versionStatus) CONFIG.versionStatus = j.versionStatus; var nv = document.getElementById("nav-version-val"); if (nv) nv.textContent = j.version + verTag(j.versionStatus); var nvv = document.getElementById("nav-version"); if (nvv) { nvv.setAttribute("aria-label", "Apex version " + j.version + (j.versionStatus && j.versionStatus !== "stable" ? " (" + j.versionStatus + ")" : "")); nvv.classList.remove("st-alpha", "st-edge", "st-beta", "st-stable"); nvv.classList.add("st-" + (j.versionStatus || "stable")); } } convergeFromStatus(j); renderStatus(j); }).catch(function () { bridgeStale = false; pageStale = false; publicReportLive = false; renderStatus(null); }); }
+  if (CONFIG.backend === "live" && !naviThinking && !(call && callState === "thinking")) { var rowsRevAtFetch = rowsOwnRev; var rowsLightRevAtFetch = rowsLightRev; var rowContentRevAtFetch = rowContentRev; var seatRevAtFetch = seatRev; fetch("/api/status").then(gateGuard).then(function (r) { return r.json(); }).then(function (j) { bridgeStale = !!j && j.bridge !== BRIDGE_BUILD; pageStale = !!j && typeof j.buildSeq === "number" && j.buildSeq > SHIPPED_BUILD_SEQ; if (j && typeof j.buildSeq === "number") bridgeBuildSeq = j.buildSeq; publicReportLive = !!(j && j.publicServer); if (j && j.publicServer) publicState = j.publicServer; if (j && j.dhd) dhdState = j.dhd; if (j && j.mesh) meshState = j.mesh; if (j && j.engine) engineLive = j.engine; if (j && j.sudo) { sudoState = j.sudo; CONFIG.sudo = !!j.sudo.enabled; } if (j && j.notifications) applyNotifications(j.notifications); if (j && Array.isArray(j.presenceExtra)) presenceExtra = j.presenceExtra; if (j && j.feed && !rowsOwnTogglePending && rowsOwnRev === rowsRevAtFetch) rowsOwnState = j.feed; if (j && j.contextWeight && !rowsLightTogglePending && rowsLightRev === rowsLightRevAtFetch) { if (rowsLightState) rowsLightState.light = !!j.contextWeight.light; else rowsLightState = { light: !!j.contextWeight.light, counts: null }; } if (j && j.rowContentNotify && !rowContentTogglePending && rowContentRev === rowContentRevAtFetch) rowContentState = { enabled: !!j.rowContentNotify.enabled }; if (j && j.seat && !seatSwitchPending && seatRev === seatRevAtFetch) { var prevSeatAccount = null; try { prevSeatAccount = localStorage.getItem("navi.seatAccount"); } catch (e) {} seatState = j.seat; if (prevSeatAccount && j.seat.account && prevSeatAccount !== j.seat.account) { try { localStorage.removeItem("navi.chats"); localStorage.removeItem("navi.activeChat"); } catch (e) {} if (typeof seedChats === "function") seedChats(); else { chats = []; activeChatId = 1; messages = []; } } try { localStorage.setItem("navi.seatAccount", String(j.seat.account || "")); } catch (e) {} } if (j && "openCase" in j) openCaseState = j.openCase; if (j && j.root) bridgeRoot = j.root; if (j && j.updaterChannel) { if (typeof j.updaterChannelExplicit === "boolean") updaterChannelExplicit = j.updaterChannelExplicit; if (j.updaterChannel !== updater.channel && updater.state !== "checking" && updater.state !== "applying") { updater.channel = j.updaterChannel; CONFIG.updaterChannel = j.updaterChannel; if (view === "Settings") render(); } } if (j && "update" in j) applyBackgroundUpdate(j.update); if (j && j.version) { CONFIG.version = j.version; if (j.versionStatus) CONFIG.versionStatus = j.versionStatus; var nv = document.getElementById("nav-version-val"); if (nv) nv.textContent = j.version + verTag(j.versionStatus); var nvv = document.getElementById("nav-version"); if (nvv) { nvv.setAttribute("aria-label", "Apex version " + j.version + (j.versionStatus && j.versionStatus !== "stable" ? " (" + j.versionStatus + ")" : "")); nvv.classList.remove("st-alpha", "st-edge", "st-beta", "st-stable"); nvv.classList.add("st-" + (j.versionStatus || "stable")); } } convergeFromStatus(j); renderStatus(j); }).catch(function () { bridgeStale = false; pageStale = false; publicReportLive = false; renderStatus(null); }); }
   else renderStatus(null);
   var h = "";
   if (view === "Chat") {
     // Her presence lives in the persistent bar above every
     // view now (Build 8) — the Chat view carries no header of
     // its own; the thread simply starts below the bar.
-    var cliMode = llama.status !== "running";
+    // v0.9.1e: command-line mode is a fact about the ENGINE,
+    // not about the local llamafile alone — a Mesh seat and a
+    // still-joining grant seat are never in it (the bridge
+    // answers their turns by name; it executes nothing). Only
+    // a seat with no model path and nothing arranged drops to
+    // the shell, exactly as the engine-free design intends.
+    var cliMode = llama.status !== "running" && !(engineLive && (engineLive.source === "mesh" || engineLive.pending));
     // No header bar over the thread (build .52, issue #15): the
     // strip that read "Chat · <session> · navi.llamafile
     // connected · CLI-first chat" is gone entirely, at the
@@ -17480,6 +17534,7 @@ function render() {
     // the status column and the mode in the composer's pills and
     // hint, so the thread simply starts at the top now.
     if (cliMode) h += "<div class='card' style='border-color:#f87171;color:#f87171'>Command-line mode — navi.llamafile is disconnected, so there's no model to answer. What you type runs as a shell command and you get the system output. Connect from the status column to bring the model back." + (CONFIG.sudo ? " Sudo mode is on — commands run as root." : "") + "</div>";
+    else if (engineLive && engineLive.pending) h += "<div class='card' style='border-color:#f5b544;color:#f5b544'>" + esc(engineLive.pending.detail) + " What you type is a question for Navi — it is never run as a command.</div>";
     // The reference shelf (v0.5.10e, #283): in a case chat the
     // shelf stands at the head of the room, labeled as
     // reference — visibly apart from the thread and from the

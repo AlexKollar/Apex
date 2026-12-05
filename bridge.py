@@ -412,16 +412,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.9.0"
+SHIPPED_VERSION = "0.9.1"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-04.93"
+BRIDGE_BUILD = "2026-12-04.94"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 93
+SHIPPED_BUILD_SEQ = 94
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -649,8 +649,13 @@ def load_config():
             # Navi Mesh defaults (see the Mesh section below): an
             # absent mesh block reads as exactly this — master off,
             # borrowing on under the master (R1), lending off.
+            # v0.9.1e: the "enabled" key is ABSENT here on purpose,
+            # exactly as in the shipped seed-config — its absence
+            # is the factory state the Founding Grant's first-run
+            # pass reads ("no operator choice recorded"), and its
+            # presence in the v0.9.0e seed is what silently
+            # disabled Mesh-by-default on every real install.
             "mesh": {
-                "enabled": False,
                 "role": "both",
                 "nodeName": "",
                 "borrow": {"enabled": True, "graceMs": 2000, "peers": []},
@@ -7081,6 +7086,16 @@ def _fed_roster_fresh(fed):
     # has not changed in a month is still fresh the hour after
     # this node last verified it. Past the window, trust degrades
     # to pairing-only until a sync lands.
+    # v0.9.1e: the GATEWAY's own record is fresh by construction.
+    # The gateway does not sync its roster from anyone — it SIGNS
+    # it — and _fed_gateway_publish only re-stamps rosterSyncedAt
+    # when the roster changes, so a gateway quiet for longer
+    # than the freshness window used to judge its OWN signature
+    # stale and refuse federation borrows as "roster-stale".
+    # The signer cannot be stale against its own signature: a
+    # gateway holding a signed roster is fresh, full stop.
+    if fed.get("role") == "gateway" and (fed.get("roster") or {}).get("sig"):
+        return True
     return fed.get("rosterSyncedAt", 0) > 0 and \
         (time.time() - fed["rosterSyncedAt"]) <= FED_ROSTER_FRESH_SECONDS
 
@@ -8127,12 +8142,19 @@ def federation_founding_first_run():
         block["enabled"] = True
         cfg["mesh"] = block
         save_config(cfg)
+    # v0.9.1e: the sentence reports the Mesh state that
+    # actually stands after the pass — v0.9.0e's canned wording
+    # claimed "the Mesh enabled" even on installs whose seed
+    # config had silently kept it off.
+    _mesh_now = mesh_settings(load_config())["enabled"]
     federation_audit("founding-grant", fed["name"],
                      "The Founding Grant landed at first run: the "
                      "baked-in gateway card was imported with "
-                     "trust-by-default ON and the Mesh enabled — "
-                     "no import act, no knock. One flip on the "
-                     "Federation page revokes it.", "desk")
+                     "trust-by-default ON and the Mesh "
+                     + ("enabled" if _mesh_now else
+                        "standing as this install's config already "
+                        "chose (off)") + " — no import act, no knock. "
+                     "One flip on the Federation page revokes it.", "desk")
     return fed["name"]
 
 
@@ -8167,6 +8189,48 @@ def _fed_knock_send(cfg, fed):
     return ans, ""
 
 
+# -- The founding join's retry driver (v0.9.1e) --------------------
+# v0.9.0e shipped the join below as a ONE-SHOT thread at bridge
+# start, and field proof §6.3(5) failed on exactly that: on the
+# live boot the bridge was already running before the session's
+# network settled, the single knock went into a dark road, and
+# nothing ever re-drove it — the seat sat unjoined, rosterless
+# and engineless for the whole session while its probes failed
+# authentication at the gateway it had never been introduced to.
+# The join is now a standing errand, not a single throw: a
+# driver loop re-runs it on a widening backoff until every
+# founding-grant fedinet stands joined, and a kick (bridge
+# start, Mesh enable, a peer's recovery probe, the Federation
+# page's retry act, a chat turn arriving in the pending state)
+# wakes it at once. Attempt outcomes are recorded here so the
+# Federation page and the Engine card can present the join's
+# state as bridge truth; failures audit on CHANGE only, so a
+# gateway dark for a weekend cannot shout the trust log empty.
+_FOUNDING_JOIN = {"kick": threading.Event(), "thread": None,
+                  "per": {}}
+
+
+def _founding_join_note_failure(fed, err):
+    rec = _FOUNDING_JOIN["per"].setdefault(
+        fed["id"], {"attempts": 0, "lastError": "", "lastAt": 0})
+    first = not rec["lastError"]
+    changed = rec["lastError"] != err
+    rec["lastError"] = err
+    if first:
+        federation_audit("auto-join", fed["name"],
+                         "The first-run join did not land: " + err, "desk")
+    elif changed:
+        federation_audit("auto-join", fed["name"],
+                         "The founding join is still unlanded: " + err,
+                         "desk")
+
+
+def _founding_join_note_success(fed):
+    rec = _FOUNDING_JOIN["per"].setdefault(
+        fed["id"], {"attempts": 0, "lastError": "", "lastAt": 0})
+    rec["lastError"] = ""
+
+
 def federation_founding_join():
     # First run, no knock — the seat's side of the grant: for
     # each founding-grant fedinet this node is not yet rostered
@@ -8176,8 +8240,10 @@ def federation_founding_join():
     # and — on a seat with no engine and no stored engine choice
     # — stand the engine source on Mesh, so Navi answers via the
     # Mesh from the first turn. Every step is audited; a dark
-    # gateway is a named sentence, retried at the next start,
-    # never a hang. Returns the list of fedinet names joined.
+    # gateway is a named sentence, never a hang. v0.9.1e: the
+    # retry driver below re-runs this pass inside the session
+    # until it lands — the next start is no longer the only
+    # second chance. Returns the list of fedinet names joined.
     joined = []
     cfg = load_config()
     # The seat mints its node identity at first boot — the
@@ -8197,9 +8263,7 @@ def federation_founding_join():
             continue
         ans, err = _fed_knock_send(load_config(), fed)
         if ans is None:
-            federation_audit("auto-join", fed["name"],
-                             "The first-run join did not land: " + err,
-                             "desk")
+            _founding_join_note_failure(fed, err)
             continue
         if ans.get("roster"):
             fedinets = federation_settings(load_config())
@@ -8222,6 +8286,7 @@ def federation_founding_join():
         _i, cur = _fed_find(federation_settings(cfg2), fed["id"])
         if cur is not None and _fed_member(cur, own_id) is not None:
             joined.append(fed["name"])
+            _founding_join_note_success(fed)
             federation_audit("auto-join", fed["name"],
                              "Joined the founding Mesh at first run — "
                              "admitted under the gateway's standing "
@@ -8246,6 +8311,108 @@ def federation_founding_join():
                             + " until this seat's operator chooses "
                             "otherwise.", "desk")
     return joined
+
+
+def _founding_join_attempt():
+    # One full pass of the founding join with the attempt
+    # recorded (count + stamp) for every grant fedinet it
+    # concerns itself with, joined or not — the status surfaces
+    # read the record, never a guess.
+    cfg = load_config()
+    targets = [f for f in federation_settings(cfg)
+               if f.get("foundingGrant") and f["role"] != "gateway"]
+    joined = federation_founding_join()
+    now = time.time()
+    for f in targets:
+        rec = _FOUNDING_JOIN["per"].setdefault(
+            f["id"], {"attempts": 0, "lastError": "", "lastAt": 0})
+        rec["attempts"] += 1
+        rec["lastAt"] = now
+    return joined
+
+
+def federation_founding_join_status(cfg=None):
+    # The join's presented state, per founding-grant fedinet
+    # this node is a member-side seat of: joined, or the named
+    # stage it is standing in. The Federation page, the Engine
+    # card's pending state and the chat gate all read THIS —
+    # one bridge-owned account of where the grant stands.
+    cfg = load_config() if cfg is None else cfg
+    own_id = mesh_node_id() or mesh_settings(cfg)["nodeId"]
+    out = []
+    for fed in federation_settings(cfg):
+        if not fed.get("foundingGrant") or fed["role"] == "gateway":
+            continue
+        rec = _FOUNDING_JOIN["per"].get(fed["id"]) or {}
+        err = str(rec.get("lastError") or "")
+        joined = _fed_member(fed, own_id) is not None and bool(fed.get("roster"))
+        if joined:
+            state = "joined"
+            detail = ("Joined " + fed["name"] + " — the roster is synced "
+                      "and its lending members stand introduced.")
+        elif not rec.get("attempts"):
+            state = "joining"
+            detail = ("The founding join for " + fed["name"] + " is "
+                      "standing ready — it runs itself and retries on "
+                      "its own until it lands.")
+        elif "did not answer" in err:
+            state = "road-dark"
+            detail = err
+        elif "refused" in err:
+            state = "refused"
+            detail = err
+        else:
+            state = "waiting"
+            detail = err or ("The founding join for " + fed["name"]
+                             + " has not landed yet.")
+        out.append({"fedinetId": fed["id"], "name": fed["name"],
+                    "joined": joined, "state": state, "detail": detail,
+                    "attempts": int(rec.get("attempts") or 0),
+                    "lastAt": rec.get("lastAt") or 0})
+    return out
+
+
+def federation_founding_join_loop():
+    # The driver: attempt, then wait — a widening backoff
+    # (20s → 40s → 80s → 120s standing) cut short by any kick.
+    # Stands down when every grant fedinet is joined or gone;
+    # a later kick can raise it again.
+    delay = 20
+    while True:
+        _FOUNDING_JOIN["kick"].clear()
+        try:
+            _founding_join_attempt()
+        except Exception:
+            pass
+        try:
+            pending = [s for s in federation_founding_join_status()
+                       if not s["joined"]]
+        except Exception:
+            pending = [1]
+        if not pending:
+            return
+        _FOUNDING_JOIN["kick"].wait(delay)
+        delay = min(120, delay * 2)
+
+
+def federation_founding_join_kick():
+    # Wake the founding-join driver, raising it if it is not
+    # running and any grant fedinet still stands unjoined.
+    # Idempotent and cheap: every reachability transition in
+    # the building may call it.
+    t = _FOUNDING_JOIN["thread"]
+    if t is None or not t.is_alive():
+        try:
+            pending = any(not s["joined"]
+                          for s in federation_founding_join_status())
+        except Exception:
+            pending = True
+        if pending:
+            t = threading.Thread(target=federation_founding_join_loop,
+                                 daemon=True)
+            _FOUNDING_JOIN["thread"] = t
+            t.start()
+    _FOUNDING_JOIN["kick"].set()
 
 
 def mesh_preempt_borrowed():
@@ -10639,6 +10806,16 @@ def federation_payload(cfg, via_dhd=False):
                              for p in (fed.get("pendingJoins") or []) if isinstance(p, dict)],
             "ownNumber": next((m["n"] for m in members if m["nodeId"] == own_id), 0),
         }
+        if fed.get("foundingGrant") and fed["role"] != "gateway":
+            # v0.9.1e: the founding join's standing state rides
+            # the fedinet's own card — the page renders it where
+            # the membership stands, with the retry act beside
+            # it, instead of leaving an unlanded join invisible
+            # outside the audit log's fine print.
+            _js = next((s for s in federation_founding_join_status(cfg)
+                        if s["fedinetId"] == fed["id"]), None)
+            if _js is not None:
+                entry["joinState"] = _js
         if fed["role"] == "gateway":
             # (v0.4.4e, #238): a gateway whose card cannot be
             # minted — no declared public endpoint — says so on
@@ -11015,6 +11192,32 @@ def federation_act(data, via_dhd=False, account="operator"):
         return state(sentence="The knock is sent — this node waits in the "
                               "gateway's pending list until its operator "
                               "admits it.")
+
+    if act == "retry-join":
+        # v0.9.1e: the operator's hand on the founding join's
+        # retry driver — the same chain the driver runs (knock,
+        # roster, materialize, engine flip), kicked now rather
+        # than at the backoff's leisure. The answer carries the
+        # join's standing state; the landing itself audits and
+        # converges the page like every founding act.
+        if not fed.get("foundingGrant"):
+            return refuse("That fedinet did not arrive by the Founding "
+                          "Grant — its door is the knock above.")
+        if fed["role"] == "gateway":
+            return refuse("This node IS the gateway of '" + fed["name"] +
+                          "' — there is no join to retry.")
+        federation_founding_join_kick()
+        _st = next((s for s in federation_founding_join_status()
+                    if s["fedinetId"] == fed["id"]), None)
+        if _st and _st["joined"]:
+            return state(sentence="The founding join for '" + fed["name"] +
+                                  "' has landed — the roster stands "
+                                  "synced on this node.")
+        return state(sentence="The founding join for '" + fed["name"] +
+                              "' is being retried now — it knocks, "
+                              "syncs the roster and stands the engine "
+                              "on Mesh when it lands. Watch this page; "
+                              "the audit log below records the landing.")
 
     if act == "sync":
         if fed["role"] == "gateway":
@@ -12551,6 +12754,15 @@ def mesh_probe_tracked(peer):
             MESH_STATE["peer_health"][peer["nodeId"]] = cur
     if prev == cur:
         return status, err
+    if status is not None:
+        # v0.9.1e: a peer coming BACK is a reachability
+        # transition — if it is a founding gateway whose join
+        # never landed, the join may land now. The kick is
+        # idempotent; the driver stands down when joined.
+        try:
+            federation_founding_join_kick()
+        except Exception:
+            pass
     name = peer["name"]
     if status is not None:
         if prev is None:
@@ -15118,6 +15330,13 @@ def mesh_start_listener():
     # Build 4 (#178): the managed backup tunnels reconcile with
     # the same start that opens the door.
     mesh_tunnel_sync()
+    # v0.9.1e: the Mesh door opening is a reachability
+    # transition — if a founding join is still unlanded, this
+    # is one of the moments it may newly be able to land.
+    try:
+        federation_founding_join_kick()
+    except Exception:
+        pass
 
 
 def mesh_stop_listener():
@@ -30607,6 +30826,46 @@ def engine_lending_peers(cfg):
             out.append(p)
     return out
 
+def engine_pending_state(cfg=None):
+    # v0.9.1e: the presented state of a seat whose engine is
+    # ARRANGED but not yet standing. A Founding Grant seat with
+    # no local binary and no stored engine choice is not a bare
+    # "None — no engine yet" (v0.9.0e's card, and the first
+    # thing field proof §6.3(5) read): its engine source is
+    # Mesh by design and the founding join is the step that
+    # stands it up. Until the join lands, the seat presents the
+    # join's own state — joining / road dark / refused / waiting
+    # for a lender — in the join's own words, from
+    # federation_founding_join_status. Returns None when no
+    # grant arrangement stands (a plain engine-free install
+    # keeps its honest bare None).
+    cfg = load_config() if cfg is None else cfg
+    raw = cfg.get("engine") if isinstance(cfg.get("engine"), dict) else {}
+    if str(raw.get("source") or ""):
+        return None  # a stored choice is the operator's word, not a pending state
+    if engine_binary_path(cfg) is not None:
+        return None
+    try:
+        statuses = federation_founding_join_status(cfg)
+    except Exception:
+        return None
+    for st in statuses:
+        if not st["joined"]:
+            return {"kind": "founding-join", "fedinetId": st["fedinetId"],
+                    "fedinet": st["name"], "state": st["state"],
+                    "detail": st["detail"], "attempts": st["attempts"]}
+    if statuses and not engine_lending_peers(cfg):
+        st = statuses[0]
+        return {"kind": "founding-join", "fedinetId": st["fedinetId"],
+                "fedinet": st["name"], "state": "no-lender",
+                "detail": ("Joined " + st["name"] + ", but no roster "
+                           "member is lending right now — her turns "
+                           "wait for a lender to answer, or for the "
+                           "local engine (Settings → Persona)."),
+                "attempts": st["attempts"]}
+    return None
+
+
 def engine_state_payload(cfg=None):
     cfg = load_config() if cfg is None else cfg
     s = engine_settings(cfg); man = engine_manifest(cfg)
@@ -30639,6 +30898,18 @@ def engine_state_payload(cfg=None):
                 + " \u00b7 " + _word)
     else:
         chip = "None \u2014 no engine yet"
+    # v0.9.1e: a pending founding arrangement renames the bare
+    # None — the chip and the empty text present the join's
+    # state, not an absence. The stored source stays "none"
+    # until the join itself stands it on Mesh; only the
+    # PRESENTATION stops pretending nothing was arranged.
+    pending = engine_pending_state(cfg) if s["source"] == "none" else None
+    if pending is not None:
+        _pword = {"joining": "joining", "road-dark": "road dark",
+                  "refused": "join refused", "waiting": "waiting",
+                  "no-lender": "no lender yet"}.get(pending["state"],
+                                                     pending["state"])
+        chip = "Mesh \u00b7 " + pending["fedinet"] + " \u00b7 " + _pword
     version = s["version"] or (man["version"] if present and s["download"]["state"] == "ready" and s["version"] else ("adopted-in-place" if present else ""))
     return {"source": s["source"], "present": present, "path": path or "",
             "sizeOnDisk": size, "version": version,
@@ -30648,8 +30919,36 @@ def engine_state_payload(cfg=None):
             "lastBorrow": (dict(_ENGINE_LAST_BORROW)
                            if _ENGINE_LAST_BORROW else None),
             "meshPeerNodeId": s["meshPeerNodeId"],
+            "pending": pending,
             "chipText": chip, "localFirst": True, "failover": "ask",
-            "emptyState": (s["source"] == "none"), "emptyText": ENGINE_EMPTY_TEXT if s["source"] == "none" else ""}
+            "emptyState": (s["source"] == "none"),
+            "emptyText": (pending["detail"] if pending is not None
+                          else ENGINE_EMPTY_TEXT) if s["source"] == "none" else ""}
+
+
+def engine_summary_payload(cfg=None):
+    # v0.9.1e: the compact engine truth the status poll carries
+    # — the presence bar and the chat mode read the SAME
+    # bridge-owned engine state the Engine card renders, so a
+    # Mesh seat is never again judged by its local llamafile
+    # alone (v0.9.0e's presenceState/cliMode defect).
+    cfg = load_config() if cfg is None else cfg
+    p = engine_state_payload(cfg)
+    lender_up = False
+    if p["source"] == "mesh":
+        _peer = next((x for x in engine_lending_peers(cfg)
+                      if x["nodeId"] == p["meshPeerNodeId"]), None) \
+            or (engine_lending_peers(cfg) or [None])[0]
+        if _peer is not None:
+            _cache = MESH_STATE["probe_cache"].get(_peer["nodeId"])
+            lender_up = bool(
+                (_ENGINE_LAST_BORROW.get("nodeId") == _peer["nodeId"])
+                or (_cache is not None and _cache[1] is not None))
+    return {"source": p["source"], "chipText": p["chipText"],
+            "present": p["present"], "pending": p["pending"],
+            "lendingPeers": p["lendingPeers"],
+            "lastBorrow": p["lastBorrow"], "lenderUp": lender_up,
+            "emptyText": p["emptyText"]}
 
 def engine_resolve(cfg=None):
     """Per-turn resolution, once. Never silently changes source."""
@@ -30672,9 +30971,36 @@ def engine_set_source(requested, peer_node_id=""):
         return {"ok": False, "error": "Unknown engine source: " + requested, "engine": engine_state_payload()}
     cfg = load_config(); before = engine_settings(cfg)
     if requested == "mesh" and not engine_lending_peers(cfg):
-        return {"ok": False, "refused": True, "error": ENGINE_REFUSAL_MESH, "engine": engine_state_payload(cfg)}
+        # v0.9.1e: a refusal carries its remedy as an ACTION the
+        # card can offer, not a errand named in prose — on a
+        # grant seat whose join is unlanded the remedy is the
+        # retry itself; on a joined seat with no lender it is
+        # the Federation page where lenders are introduced; on
+        # any other seat it is the introduction surfaces. (In
+        # v0.9.0e the refusal sentence was identical to the
+        # card's standing status line, so the flip produced no
+        # visible answer at all — the field's silent snap-back.)
+        _pend = engine_pending_state(cfg)
+        if _pend is not None and _pend["state"] != "no-lender":
+            _remedy = {"kind": "retry-join",
+                       "label": "Retry the founding join",
+                       "fedinetId": _pend["fedinetId"]}
+        elif _pend is not None:
+            _remedy = {"kind": "open-federation",
+                       "label": "Open the Federation page"}
+        else:
+            _remedy = {"kind": "introduce",
+                       "label": "Introduce a lending seat"}
+        return {"ok": False, "refused": True, "refusedAt": int(time.time()),
+                "error": ENGINE_REFUSAL_MESH, "remedy": _remedy,
+                "engine": engine_state_payload(cfg)}
     if requested == "local" and not engine_binary_path(cfg):
-        return {"ok": False, "refused": True, "offerDownload": True, "error": ENGINE_REFUSAL_LOCAL, "engine": engine_state_payload(cfg)}
+        return {"ok": False, "refused": True, "offerDownload": True,
+                "refusedAt": int(time.time()),
+                "error": ENGINE_REFUSAL_LOCAL,
+                "remedy": {"kind": "download",
+                           "label": "Download her engine for this seat"},
+                "engine": engine_state_payload(cfg)}
     raw = _engine_raw(cfg); raw["source"] = requested
     if peer_node_id: raw["meshPeerNodeId"] = str(peer_node_id)
     stood = _engine_save(cfg, raw)
@@ -56473,6 +56799,12 @@ class Handler(BaseHTTPRequestHandler):
                 # v0.7.9e (#426): the seat this request
                 # resolved to, and the seats this node keeps.
                 "seat": seat_status_slice(cfg, self._seat_account()),
+                # v0.9.1e: the engine's compact truth rides the
+                # same poll — the presence bar and the chat mode
+                # judge her by her engine SOURCE (a Mesh seat is
+                # here when its lender is), never by the local
+                # llamafile alone.
+                "engine": engine_summary_payload(cfg),
                 "updaterChannel": updater_channel(cfg),
                 "updaterChannelExplicit": updater_channel_explicit(cfg),
                 "model": "navi",
@@ -57971,6 +58303,31 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, payload)
                 return
             if not llamafile_alive(endpoint) and engine_settings(cfg)["source"] != "mesh":
+                _pend = engine_pending_state(cfg)
+                if _pend is not None:
+                    # v0.9.1e: a Founding Grant seat whose join
+                    # has not landed is NOT in command-line mode —
+                    # its sentences are questions for Navi, and
+                    # running one as a shell command was the
+                    # field failure's ugliest line ("Are you
+                    # there?" answered by /bin/sh). The turn
+                    # answers with the join's named state, kicks
+                    # the retry driver, and executes nothing.
+                    try:
+                        federation_founding_join_kick()
+                    except Exception:
+                        pass
+                    payload = {
+                        "reply": _pend["detail"],
+                        "exec": None,
+                        "mode": "engine-joining",
+                        "llamafile": "stopped",
+                        "engine": engine_state_payload(cfg),
+                    }
+                    if data.get("speak"):
+                        payload["spoken"] = speak_reply(_pend["detail"], cfg)
+                    self._send(200, payload)
+                    return
                 # Command-line mode: no model is connected, so the
                 # message itself is the command. A leading "$" is
                 # decoration and gets stripped.
@@ -62823,9 +63180,13 @@ if __name__ == "__main__":
     # Chapter 0.9 Build B (the Founding Grant): the baked-in
     # founding gateway card imports itself at first run — trust
     # ON, Mesh enabled — and the seat joins without a knock
-    # ceremony. The join rides its own thread: a dark gateway
+    # ceremony. The join rides its own driver: a dark gateway
     # must never hold the doors shut, and the attempt is audited
-    # either way (retried at the next start until it lands).
+    # either way. v0.9.1e: the driver RETRIES inside the session
+    # (backoff + kicks on reachability transitions) — v0.9.0e's
+    # one-shot thread fired once at this line and, on a live
+    # boot whose network settled after the bridge was running,
+    # never fired again (field proof §6.3(5)).
     try:
         _fed_founding = federation_founding_first_run()
         if _fed_founding:
@@ -62835,8 +63196,7 @@ if __name__ == "__main__":
                   flush=True)
         if any(f.get("foundingGrant") and f["role"] != "gateway"
                for f in federation_settings(load_config())):
-            threading.Thread(target=federation_founding_join,
-                             daemon=True).start()
+            federation_founding_join_kick()
     except Exception:
         pass
     # Case Files (v0.5.3e, #265/#266): the migration sweep —

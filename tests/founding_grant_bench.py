@@ -6,7 +6,10 @@ in isolated ROOTs, house style (see federation_evaporation_bench.py).
 Three bridge instances run in-process — a bench-minted GATEWAY
 ("Neo-Arcadia"), a second LENDER, and a FRESH SEAT — each with real
 Ed25519 identities minted by the bridge's own mesh_ensure_identity.
-The only stubbed leg is TRANSPORT: each module's _mesh_request is
+The fresh seat is seeded with the SHIPPED seed-config beside the
+bridge under test, byte-for-byte (v0.9.1e — never an empty dict;
+see founding_chain_bench.py for the same chain over REAL
+transport). The only stubbed leg is TRANSPORT: each module's _mesh_request is
 replaced with an in-process dispatcher that signs with the CALLER
 module's real key (mesh_signed_headers) and delivers to the target
 module's real door handlers (mesh_handle_status / mesh_handle_borrow
@@ -249,9 +252,24 @@ def main():
     feds[_i] = lf
     l2._federation_save(cfg, feds)
 
-    # --- The fresh seat: NOTHING seeded but an empty config ---
+    # --- The fresh seat: seeded with the SHIPPED seed-config --
+    # v0.9.1e gate repair: v0.9.0e's bench seeded this seat with
+    # an EMPTY config {} — the one shape in which the founding
+    # pass's Mesh guard can fire — while every real install
+    # carries the package's seed-config, whose mesh block
+    # pre-answered "enabled": false and silently disabled
+    # Mesh-by-default in the field (proof §6.3(5)). The seat now
+    # receives the seed-config that ships beside the bridge
+    # under test, byte-for-byte, exactly as an install lays it
+    # down. Never seed a "fresh seat" from a dict literal again.
     seat, seat_tmp = load_bridge(src, "seat")
-    seed(seat, {})
+    seed_cfg_src = os.path.join(os.path.dirname(src), "config",
+                                "navi.config.json")
+    with open(seed_cfg_src, "rb") as f:
+        seed_cfg_bytes = f.read()
+    os.makedirs(os.path.dirname(seat.CONFIG_PATH), exist_ok=True)
+    with open(seat.CONFIG_PATH, "wb") as f:
+        f.write(seed_cfg_bytes)
     os.makedirs(os.path.join(seat_tmp, "docker"), exist_ok=True)
     with open(os.path.join(seat_tmp, "docker", "gateway-card.png"),
               "wb") as f:

@@ -2,6 +2,91 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.9.1
+
+Release tag: v0.9.1e — the Founding
+Grant, made true in the field. v0.9.0e's
+out-of-the-gate promise failed its own
+field proof (§6.3(5)) on the operator's
+live boot: the shipped seed-config
+carried the Mesh switch pre-answered
+"off", so Mesh-by-default never stood a
+chance; the founding join fired exactly
+once at bridge start — into a road the
+live session had not finished building —
+and nothing re-drove it; the seat's
+manual Mesh flip was refused by name at
+the bridge but rendered as the card's
+standing status line, a silent snap-back;
+and her presence surfaces judged a Mesh
+seat by its absent local llamafile. This
+build fixes the mechanism, not the
+sentences around it. Stable stays
+v0.8.0; this is an Edge prerelease.
+
+- The seed no longer pre-answers the
+  Mesh question. The shipped
+  config/navi.config.json and the
+  load_config fallback carry no mesh
+  "enabled" key: its absence is the
+  factory state the founding pass reads,
+  and the founding pass now fires on
+  real installs.
+- The founding join is a standing
+  errand. A retry driver re-runs it on a
+  widening backoff until it lands, and
+  kicks wake it at once — Mesh enable, a
+  peer's recovery probe, the Federation
+  page's new "retry the founding join"
+  act, a chat turn arriving while the
+  join stands unlanded. A live seat
+  heals inside its own session; failures
+  audit on change only.
+- A grant seat presents its state. While
+  the join stands unlanded (or landed
+  with no lender answering), the Engine
+  card, the presence bar and the chat
+  banner present the join's named state
+  — joining / road dark / refused / no
+  lender yet — instead of a bare None,
+  and a chat sentence in that state is
+  answered by name, never executed as a
+  shell command.
+- Presence and chat mode read the
+  engine's own truth. The status poll
+  carries a compact engine summary;
+  presenceState and the chat's CLI mode
+  consult it — source Mesh with a lender
+  up means she is here, whatever the
+  local llamafile is doing.
+- The switch gate holds on the Engine
+  card. A refused source flip lands as
+  a distinct event on the same card —
+  "That flip was refused — just now" —
+  with its remedy as an action on the
+  card (retry the founding join, open
+  the Federation page, download the
+  engine), never as the standing status
+  line in the same words.
+- The gateway is never stale against
+  its own signature. Roster freshness
+  for a gateway-role fedinet reads its
+  signed roster as fresh by
+  construction; a quiet gateway no
+  longer refuses federation borrows as
+  "roster-stale" 72 hours after its
+  last membership change.
+- The gates were rebuilt (see the
+  ceremony record): the founding bench
+  seeds from the shipped seed-config,
+  never an empty dict; a new chain
+  bench runs the founding chain over
+  real transport against a real gateway
+  instance, including a gateway dark at
+  first start that returns — and
+  foundingGrantApplied is retired as a
+  gate metric.
+
 ## 0.9.0
 
 Release tag: v0.9.0e — Chapter 0.9, the
