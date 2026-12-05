@@ -55,6 +55,33 @@ operator closes the docs window directly so the wiki docks back
 into the Docs view. Closing the main window still quits the app,
 docs window and all.
 
+## The invoke grant, and the new-window floor (v0.9.5e)
+
+The dashboard is served from `http://localhost:8675` — a
+*remote* origin to Tauri, whose IPC refuses command
+invocations from remote origins unless a capability grants
+them. The grant stands in two halves, both required:
+`build.rs` declares the five commands in the app manifest
+(so tauri-build generates their `allow-<command>`
+permissions), and `tauri.conf.json`'s
+`app.security.capabilities` grants exactly those five
+permissions to exactly that origin on the `main` and `docs`
+windows. Remove either half and every invoke rejects with
+"not allowed by ACL" while the handlers sit sound and
+unreached — that was the shipped state before this build.
+
+The main window's config entry carries `"create": false`:
+the framework does not build it, `main()` does — from that
+same config entry, via `WebviewWindowBuilder::from_config` —
+because the new-window handler is a builder-only setting.
+The handler is the floor under any `window.open` /
+`target=_blank` the page attempts: an http(s) address is
+handed to the OS browser and the in-shell window denied;
+every other scheme is denied outright. Deliberate opens
+(sign-in hops and their kin) do not ride the floor — they
+go through the bridge's open act, which confirms and names
+its failures.
+
 ## Microphone in the shell
 
 Calls and push-to-talk need the webview's getUserMedia. On Linux,

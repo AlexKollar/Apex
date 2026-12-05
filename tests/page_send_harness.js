@@ -95,6 +95,7 @@ function makeDocument() {
     head: new FakeEl("head"),
     activeElement: null,
     hidden: false,
+    _listeners: {},
     getElementById(id) {
       if (!byId.has(id)) byId.set(id, new FakeEl("div"));
       return byId.get(id);
@@ -104,7 +105,7 @@ function makeDocument() {
     querySelector() { return null; },
     querySelectorAll() { return []; },
     getElementsByTagName() { return []; },
-    addEventListener() {},
+    addEventListener(type, fn) { (doc._listeners[type] = doc._listeners[type] || []).push(fn); },
     removeEventListener() {}
   };
   return doc;
@@ -176,6 +177,13 @@ function behave(b, opts) {
     });
   }
   if (b.kind === "stream") return Promise.resolve(streamRes(b.frames, b.end || "done", b.frameDelay || 0));
+  if (b.kind === "bytes") return Promise.resolve({
+    status: 200, ok: true,
+    headers: { get: (h) => (String(h).toLowerCase() === "content-type" ? "application/zip" : null) },
+    arrayBuffer: async () => new Uint8Array([80, 75, 3, 4, 20, 0]).buffer,
+    json: async () => { throw new Error("not json"); },
+    text: async () => ""
+  });
   return Promise.resolve(jsonRes({ ok: true }));
 }
 function makeFetch(plan) {
@@ -208,13 +216,15 @@ function makeFetch(plan) {
     if (url.indexOf("/api/github/pulse") === 0) return next("ghpulse", opts);
     if (url === "/api/github") return next("github", opts);
     if (url === "/api/open") return next("open", opts);
+    if (url.indexOf("/api/vault/export") === 0) return next("vaultexport", opts);
+    if (url.indexOf("/api/downloads/save") === 0) return next("downloadsave", opts);
     if (url.indexOf("/api/guardian/state") === 0) return next("guardian", opts);
     return Promise.resolve(jsonRes({ ok: true }));
   };
 }
 
 /* ---------------- status payloads ---------------- */
-const BRIDGE_STAMP = { bridge: "2026-12-05.97", buildSeq: 97, version: "0.9.4", versionStatus: "edge" };
+const BRIDGE_STAMP = { bridge: "2026-12-05.98", buildSeq: 98, version: "0.9.5", versionStatus: "edge" };
 function statusWith(engine, llamafileUp, modelState) {
   return Object.assign({}, BRIDGE_STAMP, {
     llamafile_reachable: !!llamafileUp,
@@ -337,6 +347,20 @@ function planFor(scenario) {
                           { kind: "json", body: { enabled: true, level: "strict" } }] };
     case "studio-nav":
       return { status: [{ kind: "json", body: MESH_STATUS }] };
+    case "docs-acl-fail":
+    case "docs-acl-toast":
+    case "docs-invoke-ok":
+      return { status: [{ kind: "json", body: MESH_STATUS }] };
+    case "vault-export-shell":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               vaultexport: [{ kind: "bytes" }],
+               downloadsave: [{ kind: "json", body: { ok: true, path: "/home/bench/Downloads/apex-vault-export.zip" } }] };
+    case "vault-export-shell-fail":
+      return { status: [{ kind: "json", body: MESH_STATUS }],
+               vaultexport: [{ kind: "bytes" }],
+               downloadsave: [{ kind: "json", body: { ok: false, error: "the Downloads folder is not writable (bench)" } }] };
+    case "vault-export-browser":
+      return { status: [{ kind: "json", body: MESH_STATUS }] };
     case "pill-governed":
       return { status: [{ kind: "json", body: MESH_STATUS }],
                route: [{ kind: "json", body: { ok: true, chatId: "1",
@@ -349,12 +373,28 @@ function planFor(scenario) {
 }
 
 /* ---------------- context + drivers ---------------- */
+/* v0.9.5e: the shell scenarios. In "reject" mode the stub
+ * shell answers every invoke the way Tauri's ACL gate did
+ * through v0.9.4e — with the framework's own sentence. In
+ * "ok" mode it keeps the docs window's state the way the
+ * real shell's commands do. Either way the page's REAL
+ * invoke path (docsTauriInvoke and its catches) is what is
+ * under test — only the shell on the other side of the IPC
+ * is stood in for, and its answers are the field's. */
+const TAURI_SCENARIOS = {
+  "docs-acl-fail": "reject",
+  "docs-acl-toast": "reject",
+  "docs-invoke-ok": "ok",
+  "vault-export-shell": "ok",
+  "vault-export-shell-fail": "ok"
+};
+
 function buildContext(plan) {
   const doc = makeDocument();
   const sandbox = {
     console,
     setTimeout, clearTimeout, setInterval, clearInterval,
-    TextEncoder, TextDecoder, AbortController, URL, Blob: class Blob {},
+    TextEncoder, TextDecoder, AbortController, URL, btoa, atob, Blob: class Blob {},
     localStorage: makeStorage(),
     sessionStorage: makeStorage(),
     document: doc,
@@ -367,8 +407,23 @@ function buildContext(plan) {
     FileReader: class FileReader {},
     requestAnimationFrame: (fn) => setTimeout(fn, 0),
     __CALLS: CALLS,
-    __DETAILS: DETAILS
+    __DETAILS: DETAILS,
+    __DOC: doc
   };
+  const tmode = TAURI_SCENARIOS[SCENARIO];
+  if (tmode) {
+    const invokeCalls = [];
+    const shellState = { docsOpen: false };
+    sandbox.__INVOKE_CALLS = invokeCalls;
+    sandbox.__TAURI__ = { core: { invoke: (cmd, args) => {
+      invokeCalls.push(cmd);
+      if (tmode === "reject") return Promise.reject(new Error("Command " + cmd + " not allowed by ACL"));
+      if (cmd === "open_docs_window") { shellState.docsOpen = true; return Promise.resolve(null); }
+      if (cmd === "close_docs_window") { shellState.docsOpen = false; return Promise.resolve(null); }
+      if (cmd === "docs_window_open") return Promise.resolve(shellState.docsOpen);
+      return Promise.resolve(null);
+    } } };
+  }
   sandbox.window = sandbox;
   sandbox.globalThis = sandbox;
   sandbox.self = sandbox;
@@ -508,14 +563,14 @@ const DRIVERS = {
     check("fault: the failed view renders again once healed", mainEl.innerHTML.indexOf("chat-in") !== -1);
   `,
   "cold-delayed": `
-    check("factory stamp: version is the build's, pre-status", CONFIG.version === "0.9.4", CONFIG.version);
+    check("factory stamp: version is the build's, pre-status", CONFIG.version === "0.9.5", CONFIG.version);
     await sleep(250);
     check("boot state: status not yet seen during the outage", statusSeen === false, "statusSeen=" + statusSeen);
     check("boot state: presence is waking, not disconnected", /Waking up/.test(presenceState().text), presenceState().text);
     check("boot: delayed status lands without a reload", await until(function () { return statusSeen; }, 15000));
     check("boot: presence now reads the engine truth", presenceState().text === presenceText, presenceState().text);
     var nv = document.getElementById("nav-version-val");
-    check("boot: footer carries the build version", !!nv && nv.textContent.indexOf("0.9.4") !== -1, nv && nv.textContent);
+    check("boot: footer carries the build version", !!nv && nv.textContent.indexOf("0.9.5") !== -1, nv && nv.textContent);
     goView("Chat");
     check("boot: full Chat UI (composer, no CLI banner)", mainEl.innerHTML.indexOf("chat-in") !== -1 && mainEl.innerHTML.indexOf("Command-line mode") === -1);
   `,
@@ -727,6 +782,77 @@ const DRIVERS = {
     check("studio view: the header mark paints with its asset", mainEl.innerHTML.indexOf("persona-studio-icon.webp") !== -1, mainEl.innerHTML.slice(0, 200));
     render();
     check("studio view: the header mark HOLDS across a re-render", mainEl.innerHTML.indexOf("persona-studio-icon.webp") !== -1);
+  `,
+  "docs-acl-fail": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("shell: the page sees the shell", docsInShell() === true);
+    goView("Docs");
+    popOutDocs();
+    check("acl: the refused pop-out is marked blocked", await until(function () { return docsPopBlocked === true; }, 4000));
+    check("acl: the shell's own words are recorded, not discarded", docsInvokeError === "Command open_docs_window not allowed by ACL", docsInvokeError);
+    check("acl: the blocked card NAMES the refusal", mainEl.innerHTML.indexOf("The shell's answer") !== -1 && mainEl.innerHTML.indexOf("not allowed by ACL") !== -1, mainEl.innerHTML.slice(0, 400));
+    check("acl: no window is dressed as open", docsShellOut === false && docsPoppedOut() === false);
+  `,
+  "docs-acl-toast": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    var anchor = { nodeType: 1, tagName: "A", parentNode: null,
+      getAttribute: function (k) { return k === "href" ? "http://127.0.0.1:8675/#popdocs" : null; },
+      hasAttribute: function () { return false; } };
+    var ev = { button: 0, target: anchor, preventDefault: function () {} };
+    (__DOC._listeners.click || []).forEach(function (fn) { fn(ev); });
+    check("toast: the interceptor fired the docs invoke", await until(function () { return __INVOKE_CALLS.indexOf("open_docs_window") !== -1; }, 4000), __INVOKE_CALLS.join(","));
+    check("toast: the refusal toast NAMES the shell's answer", await until(function () {
+      var t = document.getElementById("navi-toast");
+      return !!t && (t.textContent || "").indexOf("not allowed by ACL") !== -1;
+    }, 4000), document.getElementById("navi-toast") && document.getElementById("navi-toast").textContent);
+    check("toast: the refusal is the shell's, in words — never 'did not answer'", (function () {
+      var t = document.getElementById("navi-toast");
+      return !!t && (t.textContent || "").indexOf("the shell refused") !== -1 && (t.textContent || "").indexOf("did not answer") === -1;
+    })(), document.getElementById("navi-toast") && document.getElementById("navi-toast").textContent);
+  `,
+  "docs-invoke-ok": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    goView("Docs");
+    popOutDocs();
+    check("invoke ok: open_docs_window was invoked", await until(function () { return __INVOKE_CALLS.indexOf("open_docs_window") !== -1; }, 4000), __INVOKE_CALLS.join(","));
+    check("invoke ok: the page holds the window open", docsShellOut === true && docsPoppedOut() === true);
+    render();
+    check("invoke ok: the Docs view shows the popped-out placeholder", mainEl.innerHTML.indexOf("popped out in its own window") !== -1, mainEl.innerHTML.slice(0, 200));
+    check("invoke ok: no refusal is recorded", docsInvokeError === "", docsInvokeError);
+    dockDocs();
+    check("invoke ok: docking invokes close_docs_window", __INVOKE_CALLS.indexOf("close_docs_window") !== -1, __INVOKE_CALLS.join(","));
+    check("invoke ok: the page state docks", docsShellOut === false);
+  `,
+  "vault-export-shell": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("vault shell: the page sees the shell", docsInShell() === true);
+    vaultState = { notes: [] };
+    vaultExportLive();
+    check("vault shell: the export was fetched and the save was asked", await until(function () {
+      return __CALLS.indexOf("/api/vault/export") !== -1 && __CALLS.indexOf("/api/downloads/save") !== -1;
+    }, 4000), __CALLS.join(","));
+    check("vault shell: window.open was never used", WINOPEN === 0, "winopen=" + WINOPEN);
+    check("vault shell: the save carried the export's filename", (function () { var d = __DETAILS.filter(function (x) { return x.url === "/api/downloads/save"; }); return d.length === 1 && JSON.parse(d[0].body).filename === "apex-vault-export.zip"; })(), JSON.stringify(__DETAILS.filter(function (x) { return x.url === "/api/downloads/save"; })));
+    check("vault shell: the surface names where the .zip landed", await until(function () { return vaultMsg.indexOf("/home/bench/Downloads/apex-vault-export.zip") !== -1; }, 4000), vaultMsg);
+  `,
+  "vault-export-shell-fail": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    vaultState = { notes: [] };
+    vaultExportLive();
+    check("vault shell fail: the failure is NAMED on the surface", await until(function () { return vaultMsg.indexOf("could not be saved") !== -1; }, 4000), vaultMsg);
+    check("vault shell fail: the bridge's reason rides the message", vaultMsg.indexOf("not writable (bench)") !== -1, vaultMsg);
+    check("vault shell fail: the manual address is spelled out", vaultMsg.indexOf("/api/vault/export") !== -1, vaultMsg);
+    check("vault shell fail: window.open was never used", WINOPEN === 0, "winopen=" + WINOPEN);
+    check("vault shell fail: no success is claimed", vaultMsg.indexOf("Exported the vault") === -1, vaultMsg);
+  `,
+  "vault-export-browser": `
+    check("boot: status seen", await until(function () { return statusSeen; }, 4000));
+    check("vault browser: the page is NOT in the shell", docsInShell() === false);
+    vaultState = { notes: [] };
+    vaultExportLive();
+    check("vault browser: window.open carried the export (behavior unchanged)", WINOPEN === 1, "winopen=" + WINOPEN);
+    check("vault browser: the classic success line stands", vaultMsg.indexOf("Exported the vault as a .zip of the folder") !== -1, vaultMsg);
+    check("vault browser: no bridge save was asked", __CALLS.indexOf("/api/downloads/save") === -1, __CALLS.join(","));
   `,
   "pill-governed": `
     check("boot: status seen", await until(function () { return statusSeen; }, 4000));

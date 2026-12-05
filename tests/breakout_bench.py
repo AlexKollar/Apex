@@ -142,9 +142,14 @@ def main():
     real_sense, real_launch = mod._browser_sense_default, mod._browser_launch
     real_webbrowser, real_which = mod.webbrowser, mod.shutil.which
     launches = []
-    def launch_stub(argv):
+    def launch_stub(argv, env=None):
+        # v0.9.5e: the chain passes its composed launch
+        # environment (env_import_bench covers its contents);
+        # this bench records that an env dict rode the launch.
         launches.append(list(argv))
+        launch_stub.envs.append(env)
         return launch_stub.behavior.get(argv[0], (False, "exit 1"))
+    launch_stub.envs = []
     launch_stub.behavior = {}
     wb = {"mode": "ok"}
     def wb_open(url, new=0):
@@ -206,6 +211,9 @@ def main():
     launch_stub.behavior = {"xdg-open": (True, "")}
     ok, err, attempts = mod._browser_open_os(URL)
     check("G5: the happy path is exactly one open", ok is True and launches == [["xdg-open", URL]], str(launches) + " " + str(attempts))
+    check("G6: every launch carried the composed launch environment (v0.9.5e)",
+          len(launch_stub.envs) > 0 and all(isinstance(e, dict) for e in launch_stub.envs),
+          str(launch_stub.envs)[:120])
     mod._browser_sense_default, mod._browser_launch = real_sense, real_launch
     mod.webbrowser, mod.shutil.which = real_webbrowser, real_which
 

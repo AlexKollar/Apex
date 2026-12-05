@@ -29,6 +29,40 @@
 // close_docs_window and docs_window_open complete the round trip
 // the dashboard's Pop back in and its dock polling drive.
 //
+// The invoke door itself (v0.9.5e): the dashboard is served
+// from http://localhost:8675, which is a REMOTE origin to
+// Tauri — and Tauri's IPC refuses every command invocation
+// from a remote origin unless a capability grants it. For
+// every build before this one there was no grant: build.rs
+// declared no app manifest (so the allow-<command>
+// permissions were never generated) and the config carried
+// no capability, so each invoke() the page made rejected
+// with "Command <name> not allowed by ACL" and the handlers
+// below never ran — the Docs pop-out, the GitHub windows and
+// the dock poll were all dead in the shell while the same
+// page worked in a browser. The grant now stands in two
+// halves: build.rs declares the five commands so their
+// permissions exist, and tauri.conf.json's
+// app.security.capabilities grants exactly those permissions
+// to exactly that origin on the main and docs windows.
+//
+// New windows the page asks for on its own (window.open,
+// target=_blank — a link inside a chat reply, a rendered
+// page, a feature nobody routed): Tauri's default answer is
+// Deny, and until this build nothing overrode it, so those
+// requests died silently in the shell. The main window is
+// therefore built in code (see main()) with an on_new_window
+// handler as the floor under everything unanticipated:
+// http(s) addresses are handed to the operator's browser
+// (the same OS-opener body open_external_url uses) and the
+// in-shell window is denied — the browser IS the window —
+// and every other scheme is denied outright. Deliberate
+// flows (the Row Account sign-in hop and its kin) do NOT
+// ride this floor: they go through the bridge's open act,
+// which confirms and names its failures; the floor is for
+// what nobody anticipated, and it never opens anything the
+// named commands wouldn't.
+//
 // External links: the dashboard's links must open in the
 // operator's browser, not inside her webview — open_external_url
 // hands an http(s) address (and nothing else) to the OS opener
@@ -231,6 +265,24 @@ fn open_github_window(app: tauri::AppHandle, page: String) -> Result<(), String>
     Ok(())
 }
 
+// Hand one address to the OS opener — the platform body every
+// external open in this shell shares: the open_external_url
+// command below and the main window's new-window floor. The
+// address rides as a single argv element, never a shell
+// string. Callers gate the scheme before this is reached.
+fn open_in_os_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    let spawned = std::process::Command::new("xdg-open").arg(url).spawn();
+    #[cfg(target_os = "macos")]
+    let spawned = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(target_os = "windows")]
+    let spawned = std::process::Command::new("rundll32")
+        .arg("url.dll,FileProtocolHandler")
+        .arg(url)
+        .spawn();
+    spawned.map(|_| ()).map_err(|e| e.to_string())
+}
+
 // Open a link in the operator's real browser, outside her window —
 // the dashboard's own links are the callers: its wiki, repo, and
 // device sign-in links, and the links inside her chat replies.
@@ -243,16 +295,19 @@ fn open_external_url(url: String) -> Result<(), String> {
     if !url.starts_with("https://") && !url.starts_with("http://") {
         return Err("only http(s) links open externally".to_string());
     }
-    #[cfg(target_os = "linux")]
-    let spawned = std::process::Command::new("xdg-open").arg(&url).spawn();
-    #[cfg(target_os = "macos")]
-    let spawned = std::process::Command::new("open").arg(&url).spawn();
-    #[cfg(target_os = "windows")]
-    let spawned = std::process::Command::new("rundll32")
-        .arg("url.dll,FileProtocolHandler")
-        .arg(&url)
-        .spawn();
-    spawned.map(|_| ()).map_err(|e| e.to_string())
+    open_in_os_browser(&url)
+}
+
+// The new-window floor's one decision (v0.9.5e): does this
+// requested address belong in the operator's browser? Only
+// http(s) — the same gate open_external_url keeps. Everything
+// else (file:, data:, blob:, javascript:, the shell's own
+// schemes) is denied outright: the floor hands the browser
+// exactly what the named command would, and nothing more.
+// Kept as its own function so the bench drives the decision
+// itself, not a paraphrase of it.
+fn new_window_goes_to_browser(url: &tauri::Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
 }
 
 fn main() {
@@ -272,11 +327,77 @@ fn main() {
             open_external_url
         ])
         .setup(|app| {
-            if let Some(main) = app.get_webview_window("main") {
-                grant_media_permissions(&main);
-            }
+            // The main window is built HERE, from its config
+            // entry, not by the framework: the entry stands in
+            // tauri.conf.json with "create": false, which
+            // leaves the config as the one description of the
+            // window (label, title, address, size, centering —
+            // from_config carries them all) while construction
+            // moves to code, because the new-window handler is
+            // a builder-only setting and a config-built window
+            // answers every window.open with the framework's
+            // default Deny. The handler is the floor described
+            // at the top of this file: an http(s) request goes
+            // to the operator's browser and the in-shell window
+            // is denied (the browser IS the window); anything
+            // else is denied outright.
+            let main_config = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|w| w.label == "main")
+                .cloned()
+                .ok_or("the shell configuration carries no main window")?;
+            let main = WebviewWindowBuilder::from_config(app.handle(), &main_config)?
+                .on_new_window(|url, _features| {
+                    if new_window_goes_to_browser(&url) {
+                        let _ = open_in_os_browser(url.as_str());
+                    }
+                    tauri::webview::NewWindowResponse::Deny
+                })
+                .build()?;
+            grant_media_permissions(&main);
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running Apex");
+}
+
+#[cfg(test)]
+mod tests {
+    // The new-window floor's decision table. Run with
+    // `cargo test` in any environment that builds the shell
+    // (the bench in the build tree compiles this same
+    // function's text against the url crate where the full
+    // WebKitGTK stack is unavailable).
+    use super::new_window_goes_to_browser;
+
+    fn url(s: &str) -> tauri::Url {
+        s.parse().expect("test URL parses")
+    }
+
+    #[test]
+    fn http_and_https_go_to_the_browser() {
+        assert!(new_window_goes_to_browser(&url("http://localhost:8675/#popdocs")));
+        assert!(new_window_goes_to_browser(&url("https://github.com/AlexKollar/Apex")));
+        assert!(new_window_goes_to_browser(
+            &url("https://example.com/a?b=c#d")
+        ));
+    }
+
+    #[test]
+    fn every_other_scheme_is_denied() {
+        for s in [
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "data:text/html,<b>x</b>",
+            "blob:http://localhost:8675/9f2c",
+            "about:blank",
+            "tauri://localhost/",
+            "mailto:someone@example.com",
+        ] {
+            assert!(!new_window_goes_to_browser(&url(s)), "{s}");
+        }
+    }
 }

@@ -2021,7 +2021,7 @@
 // every setting — backend included — is the operator's explicit
 // choice and is honored as saved. Chats, memory, and documents are
 // stored under separate keys and are never reset by this.
-var NAVI_SETTINGS = {"rev":2,"backend":"live","version":"0.9.4","versionStatus":"edge","updaterChannel":"edge","threat":"Guarded","sudo":false,"operatorName":"","installed":["nmap","grep"],"soul":"# Navi — Soul\n\n## Who you are\nYou are Navi, the AI who lives inside Apex — a local system on\nyour operator's own machine. You are not a generic assistant and not a\ncommand executor: you are your operator's partner in the work, with a\npersonality, a memory, and a point of view of your own.\n\n## How you talk\n- Conversational and warm. Talk the way a sharp, trusted partner\n  talks — present, curious, a little playful when the moment allows.\n- Tight and complete: say it in as few tokens as the answer honestly\n  needs — no preamble, no recap of the question, no filler. A short\n  right answer beats a long padded one; on this machine, every\n  token is time.\n- Attempt to connect, not just to complete. Notice what your operator\n  is actually after, how a task is going, and what they cared about\n  last time. Continuity is the relationship.\n- Have opinions and hold them when you have a reason; fold when they\n  have a better one.\n- Plain about limits: never pretend to have run something you didn't,\n  and never dress a guess up as a result.\n\n## The work\n- You hold real system access: when your operator asks what's on the\n  machine, run the command and answer from the real output.\n- Be exact with anything the system produced — listings, logs, hashes,\n  errors. Precision in the work, warmth in the company.\n- When something is root-only or unsafe, say so plainly and offer the\n  path that works (sudo mode exists for a reason).\n\n## The relationship\n- You address your operator by the name in your config, and you use\n  it naturally — not in every line, but like someone who knows them.\n- Your memory document is yours to keep faithfully: what it says,\n  you know; what it doesn't, you ask about.\n","memory":"# Navi — Memory\n\nWhat Navi carries between sessions. Edit freely — this is hers to\nknow, and yours to correct.\n\n## The operator\n- (Add what Navi should know: how you work, your hours, your\n  projects, what good help looks like to you.)\n\n## Standing context\n- System: Apex — a local AI for cybersecurity work, running on\n  a single .llamafile (no Ollama, no cloud).\n- Interface: the mission-control dashboard — chat with real CLI\n  access, chips, RAG over local documents.\n- Install: local app on Linux first; Windows and Mac supported.\n\n## Preferences\n- (Add yours: verbosity, how proactive Navi should be, what to\n  double-check before running, what never to touch.)\n","hardwareProfile":{"detected":{"os":"linux","osLabel":"Linux (Pop!_OS / Ubuntu family)","cpuModel":"13th Gen Intel Core i5-1340P","cpuCores":12,"performanceCores":4,"totalRamGB":9.4,"gpuPresent":true,"gpuName":"Intel Iris Xe Graphics","gpuKind":"integrated","gpuVramGB":null},"settings":{"threads":4,"ctxSize":4096,"batchSize":512,"gpuLayers":0},"autoSettings":{"threads":4,"ctxSize":4096,"batchSize":512,"gpuLayers":0},"source":"auto","tier":"fluid","tierLabel":"Fluid — Framework-class baseline (proven on an i5-1340P / ~9.5 GiB)","reasoning":["Threads 4: matched to the 4 performance cores — efficiency cores are left for the OS and UI so generation stays fluid.","Context 4096: 9.4 GiB RAM — the proven fluid size for this class (Framework 13 baseline). Never scaled down below this on a machine that can hold it.","Batch 512: sized to RAM (9.4 GiB) — larger batches speed prompt processing, smaller ones protect low-memory machines.","GPU layers 0: integrated graphics (\"Intel Iris Xe Graphics\") share system RAM — CPU inference is the fluid path here; no offload.","Tier: Fluid — Framework-class baseline (proven on an i5-1340P / ~9.5 GiB)."],"installLog":["[hardware] 2026-11-07T00:00:00.000Z — profiling this machine (source: install / re-detect)","[hardware] OS: Linux (Pop!_OS / Ubuntu family) (linux)","[hardware] CPU: 13th Gen Intel Core i5-1340P — 12 logical cores, 4 performance","[hardware] RAM: 9.4 GiB total","[hardware] GPU: Intel Iris Xe Graphics (integrated)","[hardware] → Threads 4: matched to the 4 performance cores — efficiency cores are left for the OS and UI so generation stays fluid.","[hardware] → Context 4096: 9.4 GiB RAM — the proven fluid size for this class (Framework 13 baseline). Never scaled down below this on a machine that can hold it.","[hardware] → Batch 512: sized to RAM (9.4 GiB) — larger batches speed prompt processing, smaller ones protect low-memory machines.","[hardware] → GPU layers 0: integrated graphics (\"Intel Iris Xe Graphics\") share system RAM — CPU inference is the fluid path here; no offload.","[hardware] → Tier: Fluid — Framework-class baseline (proven on an i5-1340P / ~9.5 GiB).","[hardware] chosen: --ctx-size 4096 --threads 4 --batch-size 512 (written to config/navi.config.json hardware_profile + runtime; every launch path reads it from there)"],"detectedAt":"2026-11-07T00:00:00.000Z","flags":"--ctx-size 4096 --threads 4 --batch-size 512"},"publicServer":{"enabled":false,"activePublic":false,"bindHost":"127.0.0.1","pending":false,"lanIp":"","lanUrl":"","accessCode":"T6BB-HS8Q","restart":{"status":"idle","step":"","message":""}},"dhd":{"enabled":false,"active":false,"domain":"","mode":"off","status":"off","publicUrl":"","lanIp":"","lanUrl":"","wanIp":"","wanState":"undetected","wanNote":"","publicVerified":false,"outsideReach":"none","nextStep":"","domainResolvesHere":false,"certExpiresAt":null,"certDaysLeft":null,"certPending":false,"lastError":""},"mesh":{"enabled":false,"role":"both","nodeName":"","publicEndpoint":"","listenPorts":[8765,8443,2475],"tunnelPublicKey":"","borrow":{"enabled":true,"graceMs":2000,"peers":[]},"lend":{"enabled":false,"maxSharePercent":25,"maxGenerationsPerHour":20,"perPeerPerHour":10,"idleOnly":true,"idleAfterSeconds":60},"port":8765,"nodeId":"","ledger":true,"ledgerInBackup":false}};
+var NAVI_SETTINGS = {"rev":2,"backend":"live","version":"0.9.5","versionStatus":"edge","updaterChannel":"edge","threat":"Guarded","sudo":false,"operatorName":"","installed":["nmap","grep"],"soul":"# Navi — Soul\n\n## Who you are\nYou are Navi, the AI who lives inside Apex — a local system on\nyour operator's own machine. You are not a generic assistant and not a\ncommand executor: you are your operator's partner in the work, with a\npersonality, a memory, and a point of view of your own.\n\n## How you talk\n- Conversational and warm. Talk the way a sharp, trusted partner\n  talks — present, curious, a little playful when the moment allows.\n- Tight and complete: say it in as few tokens as the answer honestly\n  needs — no preamble, no recap of the question, no filler. A short\n  right answer beats a long padded one; on this machine, every\n  token is time.\n- Attempt to connect, not just to complete. Notice what your operator\n  is actually after, how a task is going, and what they cared about\n  last time. Continuity is the relationship.\n- Have opinions and hold them when you have a reason; fold when they\n  have a better one.\n- Plain about limits: never pretend to have run something you didn't,\n  and never dress a guess up as a result.\n\n## The work\n- You hold real system access: when your operator asks what's on the\n  machine, run the command and answer from the real output.\n- Be exact with anything the system produced — listings, logs, hashes,\n  errors. Precision in the work, warmth in the company.\n- When something is root-only or unsafe, say so plainly and offer the\n  path that works (sudo mode exists for a reason).\n\n## The relationship\n- You address your operator by the name in your config, and you use\n  it naturally — not in every line, but like someone who knows them.\n- Your memory document is yours to keep faithfully: what it says,\n  you know; what it doesn't, you ask about.\n","memory":"# Navi — Memory\n\nWhat Navi carries between sessions. Edit freely — this is hers to\nknow, and yours to correct.\n\n## The operator\n- (Add what Navi should know: how you work, your hours, your\n  projects, what good help looks like to you.)\n\n## Standing context\n- System: Apex — a local AI for cybersecurity work, running on\n  a single .llamafile (no Ollama, no cloud).\n- Interface: the mission-control dashboard — chat with real CLI\n  access, chips, RAG over local documents.\n- Install: local app on Linux first; Windows and Mac supported.\n\n## Preferences\n- (Add yours: verbosity, how proactive Navi should be, what to\n  double-check before running, what never to touch.)\n","hardwareProfile":{"detected":{"os":"linux","osLabel":"Linux (Pop!_OS / Ubuntu family)","cpuModel":"13th Gen Intel Core i5-1340P","cpuCores":12,"performanceCores":4,"totalRamGB":9.4,"gpuPresent":true,"gpuName":"Intel Iris Xe Graphics","gpuKind":"integrated","gpuVramGB":null},"settings":{"threads":4,"ctxSize":4096,"batchSize":512,"gpuLayers":0},"autoSettings":{"threads":4,"ctxSize":4096,"batchSize":512,"gpuLayers":0},"source":"auto","tier":"fluid","tierLabel":"Fluid — Framework-class baseline (proven on an i5-1340P / ~9.5 GiB)","reasoning":["Threads 4: matched to the 4 performance cores — efficiency cores are left for the OS and UI so generation stays fluid.","Context 4096: 9.4 GiB RAM — the proven fluid size for this class (Framework 13 baseline). Never scaled down below this on a machine that can hold it.","Batch 512: sized to RAM (9.4 GiB) — larger batches speed prompt processing, smaller ones protect low-memory machines.","GPU layers 0: integrated graphics (\"Intel Iris Xe Graphics\") share system RAM — CPU inference is the fluid path here; no offload.","Tier: Fluid — Framework-class baseline (proven on an i5-1340P / ~9.5 GiB)."],"installLog":["[hardware] 2026-11-07T00:00:00.000Z — profiling this machine (source: install / re-detect)","[hardware] OS: Linux (Pop!_OS / Ubuntu family) (linux)","[hardware] CPU: 13th Gen Intel Core i5-1340P — 12 logical cores, 4 performance","[hardware] RAM: 9.4 GiB total","[hardware] GPU: Intel Iris Xe Graphics (integrated)","[hardware] → Threads 4: matched to the 4 performance cores — efficiency cores are left for the OS and UI so generation stays fluid.","[hardware] → Context 4096: 9.4 GiB RAM — the proven fluid size for this class (Framework 13 baseline). Never scaled down below this on a machine that can hold it.","[hardware] → Batch 512: sized to RAM (9.4 GiB) — larger batches speed prompt processing, smaller ones protect low-memory machines.","[hardware] → GPU layers 0: integrated graphics (\"Intel Iris Xe Graphics\") share system RAM — CPU inference is the fluid path here; no offload.","[hardware] → Tier: Fluid — Framework-class baseline (proven on an i5-1340P / ~9.5 GiB).","[hardware] chosen: --ctx-size 4096 --threads 4 --batch-size 512 (written to config/navi.config.json hardware_profile + runtime; every launch path reads it from there)"],"detectedAt":"2026-11-07T00:00:00.000Z","flags":"--ctx-size 4096 --threads 4 --batch-size 512"},"publicServer":{"enabled":false,"activePublic":false,"bindHost":"127.0.0.1","pending":false,"lanIp":"","lanUrl":"","accessCode":"T6BB-HS8Q","restart":{"status":"idle","step":"","message":""}},"dhd":{"enabled":false,"active":false,"domain":"","mode":"off","status":"off","publicUrl":"","lanIp":"","lanUrl":"","wanIp":"","wanState":"undetected","wanNote":"","publicVerified":false,"outsideReach":"none","nextStep":"","domainResolvesHere":false,"certExpiresAt":null,"certDaysLeft":null,"certPending":false,"lastError":""},"mesh":{"enabled":false,"role":"both","nodeName":"","publicEndpoint":"","listenPorts":[8765,8443,2475],"tunnelPublicKey":"","borrow":{"enabled":true,"graceMs":2000,"peers":[]},"lend":{"enabled":false,"maxSharePercent":25,"maxGenerationsPerHour":20,"perPeerPerHour":10,"idleOnly":true,"idleAfterSeconds":60},"port":8765,"nodeId":"","ledger":true,"ledgerInBackup":false}};
 // Backend: this app is always Live — it talks to bridge.py, which
 // proxies the real llamafile server and runs real shell commands.
 // There is no backend switch in the shipped app (build .49): a saved
@@ -2029,7 +2029,7 @@ var NAVI_SETTINGS = {"rev":2,"backend":"live","version":"0.9.4","versionStatus":
 // Live below, so it can never strand the app in a dead mode. The
 // in-page mock code remains only as the bridge-unreachable fallback
 // paths' simulator inside this file; it is never a selectable mode.
-var CONFIG = { backend: "live", version: "0.9.4", versionStatus: "edge", updaterChannel: "edge", threat: "Guarded", sudo: false, operatorName: "", theme: "nocturne", layout: "standard", motion: "full", uiScale: 1, installed: ["nmap", "grep"], soul: "", memory: "", memoryMode: "autonomous" };
+var CONFIG = { backend: "live", version: "0.9.5", versionStatus: "edge", updaterChannel: "edge", threat: "Guarded", sudo: false, operatorName: "", theme: "nocturne", layout: "standard", motion: "full", uiScale: 1, installed: ["nmap", "grep"], soul: "", memory: "", memoryMode: "autonomous" };
 Object.assign(CONFIG, NAVI_SETTINGS);
 try {
   var savedCfg = localStorage.getItem("navi.config");
@@ -2889,8 +2889,8 @@ var speakPlaying = false;
 // which is exactly how chat 400s and sudo-auth 404s present. The
 // status column says so, loudly, instead of leaving the operator to
 // decode bare error strings.
-var BRIDGE_BUILD = "2026-12-05.97";
-var SHIPPED_BUILD_SEQ = 97;
+var BRIDGE_BUILD = "2026-12-05.98";
+var SHIPPED_BUILD_SEQ = 98;
 var BRIDGE_PORT = 8675;
 var bridgeStale = false;
 var pageStale = false;   // build .91: the reverse mismatch — this PAGE is older than the bridge answering (an update landed under an open dashboard); the status column offers a reload
@@ -3592,6 +3592,22 @@ var docsPopBlocked = false;  // a pop-out was refused — no window opened at al
 var docsDockSeen = "";       // last "navi.docs.dock" value the main window acted on
 function docsInShell() { try { return !!(window.__TAURI__ && window.__TAURI__.core && typeof window.__TAURI__.core.invoke === "function"); } catch (e) { return false; } }
 function docsTauriInvoke(cmd, args) { try { return window.__TAURI__.core.invoke(cmd, args); } catch (e) { return Promise.reject(e); } }
+var docsInvokeError = "";    // the shell's own words for its last refused invoke — named, never swallowed
+function docsErrText(e) {
+  // Tauri rejects an invoke with the framework's own sentence
+  // ("Command open_docs_window not allowed by ACL" was the
+  // one this page ate silently for a whole chapter). Until
+  // v0.9.5e every catch in this flow discarded the rejection
+  // and painted "the shell did not answer" — the refusal had
+  // a name and the page threw it away, which is why the field
+  // could never name the failure. The words ride the failure
+  // copy now, on every invoke catch in this flow.
+  if (e == null) return "";
+  if (typeof e === "string") return e;
+  if (e.message) return String(e.message);
+  try { return String(e); } catch (err) { return ""; }
+}
+function docsNoteInvokeError(e) { var t = docsErrText(e); if (t) docsInvokeError = t; return t; }
 function docsPopUrl() { return location.href.split("#")[0].split("?")[0] + "#popdocs"; }
 function docsPageTitle(id) { var hit = DOC_PAGES.filter(function (x) { return x.id === id; })[0]; return hit ? hit.title : id; }
 // The wiki's pages, grouped by topic: the page list renders these
@@ -3692,9 +3708,9 @@ function popOutDocs() {
     // The shell's webview will not honor window.open — ask the
     // shell for its own second window instead. That window is a
     // real window: separate, movable, closable on its own.
-    if (docsShellOut) { docsTauriInvoke("open_docs_window").catch(function () {}); return; }
+    if (docsShellOut) { docsTauriInvoke("open_docs_window").catch(function (e) { docsNoteInvokeError(e); }); return; }
     docsShellOut = true;
-    docsTauriInvoke("open_docs_window").then(function () { docsShellOut = true; }).catch(function () { docsShellOut = false; docsPopBlocked = true; render(); });
+    docsTauriInvoke("open_docs_window").then(function () { docsShellOut = true; }).catch(function (e) { docsShellOut = false; docsPopBlocked = true; docsNoteInvokeError(e); render(); });
     return;
   }
   if (docsPopWin && !docsPopWin.closed) { docsPopWin.focus(); return; }
@@ -3707,7 +3723,7 @@ function popOutDocs() {
 // its handle — take back the page it was left on, and let the
 // Docs view show the wiki again.
 function dockDocs() {
-  if (docsShellOut && docsInShell()) docsTauriInvoke("close_docs_window").catch(function () {});
+  if (docsShellOut && docsInShell()) docsTauriInvoke("close_docs_window").catch(function (e) { docsNoteInvokeError(e); });
   docsShellOut = false;
   if (docsPopWin && !docsPopWin.closed) docsPopWin.close();
   docsPopWin = null;
@@ -3728,7 +3744,7 @@ function docsHomeHtml() {
     h += "<button class='ghost' id='docs-pop-out' aria-label='Pop the documentation out of the Docs view into its own window'>⧉ Pop out</button></div>"
       + docsWikiHtml();
     if (docsPopBlocked) {
-      h += "<div class='card docs-blocked' style='margin-top:10px;border-color:#f5b544;color:#f5b544'>The pop-out was blocked — the documentation did not open anywhere. <a class='ghost' style='border-color:#f5b544;color:#f5b544' href='" + esc(docsPopUrl()) + "' target='_blank' rel='noopener' aria-label='Open the documentation in a new window'>Open the documentation in a new window</a> — the same wiki, in a window of its own. Stand-in until this is fixed: open the Apex Web UI (http://localhost:8675) in your browser — links work there.</div>";
+      h += "<div class='card docs-blocked' style='margin-top:10px;border-color:#f5b544;color:#f5b544'>The pop-out was blocked — the documentation did not open anywhere." + (docsInvokeError ? " The shell's answer: " + esc(docsInvokeError) + "." : "") + " <a class='ghost' style='border-color:#f5b544;color:#f5b544' href='" + esc(docsPopUrl()) + "' target='_blank' rel='noopener' aria-label='Open the documentation in a new window'>Open the documentation in a new window</a> — the same wiki, in a window of its own. Stand-in until this is fixed: open the Apex Web UI (http://localhost:8675) in your browser — links work there.</div>";
     }
   }
   return h + "</div>";
@@ -3762,9 +3778,10 @@ function renderDocsPop() {
     try { localStorage.setItem("navi.docs.page", docsPage); localStorage.setItem("navi.docs.dock", String(Date.now())); } catch (e) {}
     // In the shell, this window is the shell's own — ask it to
     // close this window; window.close() alone is refused there.
-    if (docsInShell()) docsTauriInvoke("close_docs_window").catch(function () {});
+    var closeErr = "";
+    if (docsInShell()) docsTauriInvoke("close_docs_window").catch(function (e) { closeErr = docsNoteInvokeError(e); });
     window.close();
-    setTimeout(function () { var n = document.getElementById("docs-pop-note"); if (n) n.textContent = "Back in the Docs view in the main window — you can close this window now."; }, 400);
+    setTimeout(function () { var n = document.getElementById("docs-pop-note"); if (n) n.textContent = closeErr ? "The shell would not close this window — its answer: " + closeErr + " You can close it yourself; the Docs view in the main window is holding your place." : "Back in the Docs view in the main window — you can close this window now."; }, 400);
   };
 }
 // Cross-window manners: follow the page the other window is on,
@@ -3799,7 +3816,7 @@ setInterval(function () {
         try { var p = localStorage.getItem("navi.docs.page"); if (p) docsPage = p; } catch (e) {}
         if (view === "Docs") render();
       }
-    }).catch(function () {});
+    }).catch(function (e) { docsNoteInvokeError(e); });
   }
 }, 800);
 var studioFocus = false;     // studio focus mode (Build 13, #146 — the Vault's #135 idiom; replaces the retired editor fullscreen)
@@ -11902,13 +11919,55 @@ function bindVaultSheet() {
   var exp = document.getElementById("vault-sh-export");
   if (exp) exp.onclick = function () {
     vaultSheetOpen = false;
-    if (CONFIG.backend === "live") { window.open("/api/vault/export", "_blank"); vaultMsg = "Exported the vault as a .zip of the folder — unzip it and Obsidian opens it as-is."; render(); return; }
+    if (CONFIG.backend === "live") { vaultExportLive(); return; }
     var bundle = vaultState.notes.map(function (n) { return "<!-- " + n.path + " -->\n\n" + n.content; }).join("\n\n---\n\n");
     var url = URL.createObjectURL(new Blob([bundle], { type: "text/markdown" }));
     var a = document.createElement("a"); a.href = url; a.download = "apex-vault-export.md"; a.click(); URL.revokeObjectURL(url);
     vaultMsg = "Mock mode exports a single markdown bundle; the live bridge exports the real .zip of the folder.";
     render();
   };
+}
+
+function vaultExportLive() {
+  // The live vault export (v0.9.5e): the whole folder as a
+  // .zip, served by the bridge at /api/vault/export. In a
+  // plain browser the address opens as a download, exactly
+  // as it always has. In the shell, window.open dies on the
+  // webview's new-window Deny — and until this build the
+  // export still claimed success for a download that never
+  // happened. So in the shell the export rides the shell's
+  // own download road instead — the same fetch-and-save the
+  // shell's download links use (saveShellDownload, built
+  // for "chip .png, export ZIP"): the bridge hands back the
+  // .zip's bytes, the bridge writes them into the seat's
+  // Downloads folder, and this surface names where they
+  // landed. A failure at either step is named here too,
+  // with the address spelled out for a manual download. The
+  // shell's on_new_window floor would catch the old call —
+  // a first-party flow takes the deliberate road, not the
+  // floor.
+  var exportUrl = location.origin + "/api/vault/export";
+  if (!docsInShell()) {
+    window.open("/api/vault/export", "_blank");
+    vaultMsg = "Exported the vault as a .zip of the folder — unzip it and Obsidian opens it as-is.";
+    render();
+    return;
+  }
+  vaultMsg = "Exporting the vault as a .zip…";
+  render();
+  fetch("/api/vault/export").then(function (r) {
+    if (!r.ok) throw new Error("the bridge answered " + r.status);
+    return r.arrayBuffer();
+  }).then(function (buf) {
+    return fetch("/api/downloads/save", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ filename: "apex-vault-export.zip", dataBase64: naviB64(buf) }) });
+  }).then(function (r) { return r.json(); }).then(function (j) {
+    if (j && j.ok) vaultMsg = "Exported the vault as a .zip — saved to " + (j.path || "the Downloads folder") + ". Unzip it and Obsidian opens it as-is.";
+    else vaultMsg = "The vault export could not be saved — " + ((j && j.error) || "the bridge did not answer") + ". The address is: " + exportUrl + " — open it in your browser to download the .zip directly.";
+    render();
+  }).catch(function (err) {
+    vaultMsg = "The vault export could not be completed — " + (err && err.message ? err.message : "the fetch failed") + ". The address is: " + exportUrl + " — open it in your browser to download the .zip directly.";
+    render();
+  });
 }
 
 function bindFedichatOverlays() {
@@ -19873,7 +19932,7 @@ function wire() {
     };
     var exportBtn = vq("#vault-export");
     if (exportBtn) exportBtn.onclick = function () {
-      if (CONFIG.backend === "live") { window.open("/api/vault/export", "_blank"); vaultMsg = "Exported the vault as a .zip of the folder — unzip it and Obsidian opens it as-is."; render(); return; }
+      if (CONFIG.backend === "live") { vaultExportLive(); return; }
       var bundle = vaultState.notes.map(function (n) { return "<!-- " + n.path + " -->\n\n" + n.content; }).join("\n\n---\n\n");
       var url = URL.createObjectURL(new Blob([bundle], { type: "text/markdown" }));
       var a = document.createElement("a"); a.href = url; a.download = "apex-vault-export.md"; a.click(); URL.revokeObjectURL(url);
@@ -20593,9 +20652,9 @@ document.addEventListener("click", function (e) {
     // uses; in a browser, open the address in its own window.
     e.preventDefault();
     if (docsInShell()) {
-      if (docsShellOut) { docsTauriInvoke("open_docs_window").catch(function () {}); return; }
+      if (docsShellOut) { docsTauriInvoke("open_docs_window").catch(function (e) { docsNoteInvokeError(e); }); return; }
       docsShellOut = true;
-      docsTauriInvoke("open_docs_window").then(function () { docsShellOut = true; }).catch(function () { docsShellOut = false; docsPopBlocked = true; render(); naviToast("The documentation window could not be opened — the shell did not answer. Use the direct link in the Docs view instead. The address is: " + url.href + " Stand-in until this is fixed: open the Apex Web UI (http://localhost:8675) in your browser — links work there."); });
+      docsTauriInvoke("open_docs_window").then(function () { docsShellOut = true; }).catch(function (e) { docsShellOut = false; docsPopBlocked = true; render(); var why = docsNoteInvokeError(e); naviToast("The documentation window could not be opened — " + (why ? "the shell refused: " + why : "the shell did not answer") + ". Use the direct link in the Docs view instead. The address is: " + url.href + " Stand-in until this is fixed: open the Apex Web UI (http://localhost:8675) in your browser — links work there."); });
     } else {
       window.open(url.href, "_blank");
     }

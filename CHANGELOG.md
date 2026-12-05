@@ -2,6 +2,107 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.9.5
+
+Release tag: v0.9.5e — the four-wall
+window round. On the operator's seat,
+everything that needed a new window
+failed, and the failures wore one
+symptom ("the button doesn't work") for
+four separate mechanisms, each named by
+diagnosis and two of them field-proven
+from the seat's own terminal before
+this build was cut. All four are fixed
+here. Stable stays v0.8.0; this is an
+Edge prerelease.
+
+- The shell can hear the page again.
+  The dashboard is served from
+  http://localhost:8675 — a remote
+  origin to the Tauri shell — and
+  Tauri's IPC refuses every command
+  invocation from a remote origin
+  unless a capability grants it. No
+  grant existed: the shell's build
+  script declared no app manifest (so
+  the commands' allow permissions were
+  never generated) and the config
+  carried no capability, so every
+  invoke() rejected with "not allowed
+  by ACL" and the sound handlers behind
+  it never ran — the Docs pop-out, the
+  GitHub windows, and the dock poll
+  were all dead in the shell. The grant
+  now stands in both halves: the build
+  script declares the five commands,
+  and the config grants exactly those
+  five permissions to exactly that
+  origin on the main and docs windows.
+  And the page's invoke catches no
+  longer discard the rejection: the
+  shell's own words ride the failure
+  copy, so no future refusal hides
+  behind "did not answer" again.
+
+- window.open has a floor. The main
+  window is built in code (from its
+  config entry, which now stands with
+  create:false) so it can carry a
+  new-window handler — the framework's
+  default answer to a page's
+  window.open / target=_blank is Deny,
+  and nothing overrode it. The handler
+  hands http(s) addresses to the
+  operator's browser (the same OS
+  opener the shell's external-link
+  command uses) and denies the in-shell
+  window; every other scheme is denied
+  outright. Deliberate flows still ride
+  the bridge's open act, which confirms
+  and names its failures; the floor is
+  for everything nobody anticipated —
+  chat links, rendered content, future
+  features — which used to be born
+  broken in the shell.
+
+- The bridge opens browsers with the
+  session's own air. The bridge is
+  started at boot by its user unit,
+  before any graphical session exists;
+  its environment held only
+  XDG_RUNTIME_DIR, and every opener it
+  spawned inherited that poverty and
+  exited 1 in chorus on a seat where
+  Firefox stood running. The open act
+  now composes its LAUNCH environment
+  at open time: the bridge's own
+  environment, the user manager's
+  environment over it (sessions publish
+  the display and bus there), and the
+  shell process's own environment
+  filling the gaps (on the field seat,
+  the manager held no DISPLAY — the
+  shell did). The composition rides the
+  launch only; the bridge's own
+  environment is never mutated, and a
+  genuinely headless seat gets the same
+  named failure as before.
+
+- The vault export downloads in the
+  shell. Its live-mode call sites used
+  window.open and claimed success for
+  a download the Deny had eaten. In
+  the shell the export now rides the
+  shell's own download road — the
+  fetch-and-save the shell's download
+  links already use: the bridge writes
+  the .zip into the seat's Downloads
+  folder and the surface names where
+  it landed, or names the failure with
+  the address spelled out. In a plain
+  browser the export behaves exactly
+  as before.
+
 ## 0.9.4
 
 Release tag: v0.9.4e — Live Test Three's

@@ -213,7 +213,10 @@ def main():
                  "stream-stall", "stream-error", "send-navigate", "double-send",
                  "render-fault", "cold-delayed", "cold-late", "pill-governed",
                  "flicker-poll", "flicker-entrance", "flicker-scroll",
-                 "flicker-guardian", "studio-nav"]
+                 "flicker-guardian", "studio-nav",
+                 "docs-acl-fail", "docs-acl-toast", "docs-invoke-ok",
+                 "vault-export-shell", "vault-export-shell-fail",
+                 "vault-export-browser"]
     for sc in scenarios:
         try:
             out = subprocess.run(["node", harness, os.path.join(repo, "app", "index.html"), sc],

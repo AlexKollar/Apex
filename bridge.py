@@ -440,16 +440,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.9.4"
+SHIPPED_VERSION = "0.9.5"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-05.97"
+BRIDGE_BUILD = "2026-12-05.98"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 97
+SHIPPED_BUILD_SEQ = 98
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -24412,7 +24412,102 @@ def _browser_env():
     return {"kind": "other", "desktop": ""}
 
 
-def _browser_launch(argv):
+# The four session variables a graphical launch lives or
+# dies by (v0.9.5e). The bridge is started at boot by its
+# user unit (linger), before any graphical session exists,
+# so its own environment reliably holds only
+# XDG_RUNTIME_DIR — DISPLAY, WAYLAND_DISPLAY and
+# DBUS_SESSION_BUS_ADDRESS are born with the compositor and
+# nothing ever imported them. Every opener the chain spawned
+# inherited that poverty verbatim and died at exit 1, in
+# chorus, on a seat where Firefox stood installed and
+# running (Alex's field readings, 2026-12-05 02:59 EST:
+# the bridge's environ carried XDG_RUNTIME_DIR alone; the
+# shell process carried all four; the user manager carried
+# the bus and the Wayland display but NOT DISPLAY). Sensing
+# never noticed — it reads files. Launching is session work.
+_BROWSER_ENV_VARS = ("DISPLAY", "WAYLAND_DISPLAY",
+                     "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")
+_BROWSER_ENV_LOCK = threading.Lock()
+
+
+def _browser_shell_donor_env():
+    # The same-uid navi-apex-shell process's /proc environ:
+    # the shell is launched inside the operator's session by
+    # construction, so its environment is session-true — the
+    # donor of last resort for any of the four variables no
+    # other source named. Best-effort: any failure reads as
+    # no donor, never as an error.
+    found = {}
+    try:
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open("/proc/%s/cmdline" % pid, "rb") as f:
+                    argv0 = f.read().split(b"\0")[0]
+                if os.path.basename(
+                        argv0.decode("utf-8", "replace")) != "navi-apex-shell":
+                    continue
+                if os.stat("/proc/%s" % pid).st_uid != os.getuid():
+                    continue
+                with open("/proc/%s/environ" % pid, "rb") as f:
+                    raw = f.read()
+            except Exception:
+                continue
+            for part in raw.split(b"\0"):
+                k, sep, v = part.partition(b"=")
+                if sep:
+                    key = k.decode("utf-8", "replace")
+                    if key in _BROWSER_ENV_VARS:
+                        found[key] = v.decode("utf-8", "replace")
+            if found:
+                break
+    except Exception:
+        pass
+    return found
+
+
+def _browser_session_env():
+    # The LAUNCH environment for one open, composed at open
+    # time from living sources — never captured at bridge
+    # start (a boot-born bridge has no session to capture)
+    # and never written back: the bridge's own os.environ is
+    # not mutated; the composition rides the launch only.
+    # Order, per the field readings: the bridge's own
+    # environment first; the user manager's environment over
+    # it (sessions publish DISPLAY / WAYLAND_DISPLAY /
+    # DBUS_SESSION_BUS_ADDRESS there when they start — on
+    # Alex's seat it held the bus and the Wayland display);
+    # the shell process's environ fills the gaps the manager
+    # leaves (on that seat: DISPLAY itself). When no source
+    # names a variable, the launch carries the environment
+    # exactly as it stands today — a genuinely headless seat
+    # gets today's named failure, unchanged.
+    env = dict(os.environ)
+    try:
+        out = subprocess.run(["systemctl", "--user",
+                              "show-environment"],
+                             capture_output=True, text=True,
+                             timeout=5)
+        if out.returncode == 0:
+            for line in (out.stdout or "").splitlines():
+                k, sep, v = line.partition("=")
+                k = k.strip()
+                if sep and k in _BROWSER_ENV_VARS and v.strip():
+                    env[k] = v.strip()
+    except Exception:
+        pass
+    missing = [k for k in _BROWSER_ENV_VARS if not env.get(k)]
+    if missing:
+        donor = _browser_shell_donor_env()
+        for k in missing:
+            if donor.get(k):
+                env[k] = donor[k]
+    return env
+
+
+def _browser_launch(argv, env=None):
     # One launch act, isolated as the seam the benches stand
     # in for (the mesh_try_borrow pattern): argv with the
     # address as a single element, never a shell string.
@@ -24420,12 +24515,15 @@ def _browser_launch(argv):
     # after the grace — it has taken the address and counts
     # as dispatched (it is never killed; on some desktops
     # the opener stays attached to the browser it launched).
-    # Otherwise (False, the named outcome).
+    # Otherwise (False, the named outcome). env, when given,
+    # is the composed launch environment (_browser_session_
+    # env) — the child gets IT, not the bridge's own poverty.
     try:
         proc = subprocess.Popen(argv,
                                 stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL,
-                                start_new_session=True)
+                                start_new_session=True,
+                                env=env)
     except FileNotFoundError:
         return False, "absent"
     except Exception as e:
@@ -24537,21 +24635,44 @@ def _browser_open_os(url):
     # and the Row Account card's sentence doubled it).
     attempts = []
     env = _browser_env()
+    # v0.9.5e: the launch environment is composed HERE, at
+    # open time, from the living session (see
+    # _browser_session_env) — every leg below launches with
+    # it, so a boot-born bridge opens browsers as if it had
+    # been born in the session it serves.
+    launch_env = _browser_session_env()
     sensed, how = _browser_sense_default(env)
     if sensed and sensed != "webbrowser":
-        ok, why = _browser_launch([sensed, url])
+        ok, why = _browser_launch([sensed, url], launch_env)
         attempts.append("%s: %s" % (how, "opened" if ok else why))
         if ok:
             return True, "", attempts
     if env.get("kind") == "linux":
-        ok, why = _browser_launch(["xdg-open", url])
+        ok, why = _browser_launch(["xdg-open", url], launch_env)
         attempts.append("xdg-open: %s" % ("opened" if ok else why))
         if ok:
             return True, "", attempts
     # webbrowser: on darwin/windows this is the sensed
     # platform default itself; on linux the generic road.
+    # It launches from THIS process, so the composed
+    # environment is lent to os.environ for the call's
+    # duration only — under a lock, restored exactly, never
+    # a mutation the bridge keeps.
     try:
-        if webbrowser.open(url, new=2):
+        with _BROWSER_ENV_LOCK:
+            saved = {k: os.environ.get(k) for k in _BROWSER_ENV_VARS}
+            for k in _BROWSER_ENV_VARS:
+                if launch_env.get(k):
+                    os.environ[k] = launch_env[k]
+            try:
+                opened = webbrowser.open(url, new=2)
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+        if opened:
             attempts.append("webbrowser: opened")
             return True, "", attempts
         attempts.append("webbrowser: no browser answered")
@@ -24566,7 +24687,7 @@ def _browser_open_os(url):
             p = shutil.which(name)
             if not p:
                 continue
-            ok, why = _browser_launch([p, url])
+            ok, why = _browser_launch([p, url], launch_env)
             attempts.append("%s: %s" % (name, "opened" if ok else why))
             if ok:
                 return True, "", attempts
