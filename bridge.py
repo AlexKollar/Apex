@@ -449,15 +449,15 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
 SHIPPED_VERSION = "0.10.6"
-SHIPPED_VERSION_STATUS = "edge"
+SHIPPED_VERSION_STATUS = "stable"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-06.106"
+BRIDGE_BUILD = "2026-12-06.107"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 106
+SHIPPED_BUILD_SEQ = 107
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
