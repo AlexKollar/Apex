@@ -17,6 +17,16 @@ The verify-and-stamp runs on every install, headless included:
 the probe is display-free, and the stamp is the one contract
 every install path — a terminal install and the updater's apply
 path alike — leaves behind (v0.10.2e, #522).
+Where the two backends' APIs diverge, the shell resolves by
+capability, never by version guessing: the UserScript frames
+enum is read under whichever name the seat's typelib carries
+(WebKitGTK renamed it; v0.10.3e, #527), and the
+download-started signal is connected on whichever object
+carries it — the network session on 6.0, the web context on
+4.1. The pyshell bench's catalogue mode (section C) runs the
+whole view-construction path against fake namespaces built
+from the real GIR catalogues of both backends, so a rename
+upstream benches red here before it can crash a seat.
 
 The Tauri/Rust shell that stood here through v0.9.6e is retired.
 What it cost the house is the record: the ACL gate that made the

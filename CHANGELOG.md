@@ -2,6 +2,63 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.10.3
+
+Release tag: v0.10.3e — the
+un-un-un-unfucked build. A
+single-defect-class patch: v0.10.2e's
+window verified OK on a WebKitGTK
+6.0 seat — the loader fix was real —
+and then died at first view
+construction on a renamed enum
+(#527). The audit this time was run
+against the real GIR catalogues of
+both backends, and it found a second
+instance of the same class waiting
+one step later. Stable stays v0.8.0;
+this is an Edge prerelease.
+
+- The frames enum resolves by
+  capability (#527). _make_view read
+  WebKit.UserScriptInjectedFrames
+  unconditionally; WebKitGTK 6.0
+  renamed it UserContentInjectedFrames,
+  and current 4.1 typelibs carry only
+  the new name too (the 2.46 GIRs are
+  the evidence) — so the old name
+  survives only on legacy 4.1 seats.
+  The shell now tries the current
+  name first and the legacy name as
+  fallback, and names the refusal if
+  a namespace carries neither.
+- Downloads ride the object that
+  carries the signal. 6.0 moved
+  download-started from the web
+  context to the network session;
+  the old connect would have raised
+  on the 6.0 context immediately
+  after the enum fix. The shell
+  connects to the view's network
+  session where the backend offers
+  one, the context otherwise.
+- The parity bench that would have
+  caught this. The pyshell bench
+  gains section C: its fake gi is
+  built from the real GIR catalogues
+  (tests/gi_catalogues/, extracted
+  from the gir1.2-webkit-6.0 and
+  gir1.2-webkit2-4.1 GIR XML with
+  provenance recorded) and the
+  shell's whole view-construction
+  path runs against each backend.
+  The v0.10.2e code dies there with
+  the field's verbatim AttributeError;
+  the audit's findings are pinned as
+  standing facts (C4) so a future
+  rename benches red instead of
+  crashing a seat. Full regression
+  792/792 (pyshell 86, +29 new).
+
 ## 0.10.2
 
 Release tag: v0.10.2e — the

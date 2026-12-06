@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Apex — standalone shell (Python, v0.10.2e).
+# Apex — standalone shell (Python, v0.10.3e).
 #
 # A single window on the dashboard the local bridge serves at
 # http://localhost:8675, in the house's own language now: the
@@ -468,6 +468,31 @@ def _subprocess_probe(pair):
         return False
 
 
+def injected_frames_enum(webkit_ns):
+    # The frames enum the UserScript constructor wants,
+    # resolved by CAPABILITY, never by version guessing:
+    # WebKitGTK renamed UserScriptInjectedFrames to
+    # UserContentInjectedFrames — the 6.0 API was born
+    # with the new name, and the 4.1 API took it too
+    # (the 2.46 GIRs carry ONLY the new name on both
+    # backends; older 4.1 typelibs carry only the old).
+    # v0.10.2e read the old name unconditionally and
+    # died on a 6.0 seat at first view construction
+    # (#527). Try the current name first, then the
+    # legacy one; a namespace carrying neither is a
+    # backend this shell cannot drive — say so.
+    for name in ("UserContentInjectedFrames",
+                 "UserScriptInjectedFrames"):
+        found = getattr(webkit_ns, name, None)
+        if found is not None:
+            return found
+    raise AttributeError(
+        "the WebKit namespace carries neither "
+        "UserContentInjectedFrames nor "
+        "UserScriptInjectedFrames — this shell cannot "
+        "place her shim in the page")
+
+
 def load_backend(gi=None, probe=None):
     # Choose the seat's backend WITHOUT poisoning the
     # choice: enumerate the typelib catalogue first (no
@@ -598,7 +623,7 @@ class ApexShell:
         ucm = WebKit.UserContentManager()
         script = WebKit.UserScript(
             self.shim,
-            WebKit.UserScriptInjectedFrames.TOP_FRAME,
+            injected_frames_enum(WebKit).TOP_FRAME,
             WebKit.UserScriptInjectionTime.START, None, None)
         ucm.add_script(script)
         ucm.register_script_message_handler("apexShell")
@@ -614,9 +639,20 @@ class ApexShell:
         ucm.connect("script-message-received::apexShell",
                     lambda mgr, result, v=view:
                     self._on_message(v, result))
-        ctx = view.get_context()
         try:
-            ctx.connect("download-started", self._on_download)
+            # Downloads: 6.0 moved the download-started
+            # signal off the web context onto the network
+            # session (WebKit.NetworkSession, reached from
+            # the view); 4.1 keeps it on the context.
+            # Connect to whichever object the backend
+            # actually offers — connecting the signal on
+            # the 6.0 context raises, it does not degrade.
+            if hasattr(view, "get_network_session"):
+                view.get_network_session().connect(
+                    "download-started", self._on_download)
+            else:
+                view.get_context().connect(
+                    "download-started", self._on_download)
         except Exception:
             pass
         view.load_uri(url)

@@ -82,6 +82,22 @@ no extraction, no harness crate:
      getattr'd, benches RED against this fake with the
      field seat's own words.
 
+  C. (v0.10.3e, #527) Catalogue parity: the fake gi is
+     built from the REAL GIR catalogues (extracted from
+     the gir1.2-webkit-6.0 / gir1.2-webkit2-4.1 GIR XML,
+     provenance in tests/gi_catalogues/) and the shell's
+     whole view-construction path runs against each —
+     activate, docs, github, window.open decisions, the
+     download flow, the per-backend JS road. The audit
+     that produced the fix is pinned as standing facts
+     (C4). v0.10.2e dies in this section at _make_view
+     with the field's verbatim AttributeError: its
+     "6.0 API parity audit" had covered the JS-eval
+     branch and missed the enum renames — and the
+     download-started signal's move from the web context
+     to the network session, the second defect the real
+     audit caught before it could crash the same way.
+
   R. (v0.10.1e, #518) start.sh's window step, run whole
      against a fake seat (a stub shell whose --verify
      verdict the bench controls, a stub bridge already
@@ -97,9 +113,10 @@ as the named BackendUnavailable the installer's --verify
 probe reports. What is proven: every decision the shell
 makes, the whole invoke door, the PTT state machine at
 its seams, the shim's contract, the stamp contract, the
-backend choice on the #518 seats, the launcher's
-speaking window step, and the updater-applied install
-stamping the tree it installs. The live window — opens on
+backend choice on the #518 seats, the view-construction
+path against both backends' real GIR catalogues, the
+launcher's speaking window step, and the updater-applied
+install stamping the tree it installs. The live window — opens on
 Wayland, pop-out clicked, a real microphone
 transcribed — is Alex's field proof on the pulled
 build, named as owed in the release kit, never claimed
@@ -334,6 +351,369 @@ def main():
           and getattr(be["Gtk"], "__bench_ns__", "") == "Gtk"
           and getattr(be["WebKit"], "__bench_ns__", "") == "WebKit", str(calls["imported"]))
 
+    print("C: catalogue parity — view construction against the REAL GIR catalogues (#527)")
+    import contextlib as _contextlib
+    import difflib as _difflib
+    import types as _ctypes
+
+    # The fake gi in this section is built from the real
+    # GIR catalogues in tests/gi_catalogues/ — extracted
+    # from the actual gir1.2-webkit-6.0 / gir1.2-webkit2-4.1
+    # GIR XML (provenance recorded in each file), trimmed
+    # to the shell's surface with inheritance merged, so an
+    # attribute the real typelib does not carry raises
+    # here exactly as it raises on a seat. Section B's fake
+    # modelled import semantics; this one models the API
+    # SURFACE, and the shell's whole view-construction path
+    # runs against it — _make_view and friends, not just
+    # load_backend. v0.10.2e dies in this section at
+    # _make_view with the field's verbatim AttributeError
+    # (build evidence): the catalogue, like the real 6.0
+    # typelib, carries UserContentInjectedFrames and not
+    # the UserScriptInjectedFrames the old code read.
+    CAT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gi_catalogues")
+
+    class CatEnumValue:
+        def __init__(self, enum_name, member):
+            self.enum_name = enum_name
+            self.member = member
+        def __repr__(self):
+            return "<%s.%s>" % (self.enum_name, self.member)
+
+    class CatEnum:
+        def __init__(self, ns_name, enum_name, members):
+            self._ns = ns_name
+            self._name = enum_name
+            self._members = members
+        def __getattr__(self, item):
+            if item in self._members:
+                return CatEnumValue(self._name, item)
+            raise AttributeError(item)
+
+    class CatLog:
+        def __init__(self):
+            self.constructed = []
+            self.calls = []
+            self.connects = []
+            self.set_props = []
+
+    class CatInstance:
+        def __init__(self, log, cat, ns_name, cls_name, entry):
+            object.__setattr__(self, "_log", log)
+            object.__setattr__(self, "_cat", cat)
+            object.__setattr__(self, "_ns", ns_name)
+            object.__setattr__(self, "_cls", cls_name)
+            object.__setattr__(self, "_entry", entry)
+            object.__setattr__(self, "_props", {})
+            object.__setattr__(self, "_child", None)
+            object.__setattr__(self, "_seed_uri", None)
+            object.__setattr__(self, "_siblings", {})
+        def __repr__(self):
+            return "<cat %s.%s>" % (self._ns, self._cls)
+        def __getattr__(self, item):
+            entry = self._entry
+            if item in entry["all_methods"]:
+                return lambda *a, **kw: self._invoke(item, a, kw)
+            if item in entry["all_properties"]:
+                return self._props.get(item.replace("_", "-"))
+            raise AttributeError("'gi.repository.%s.%s' object has no attribute '%s'"
+                                 % (self._ns, self._cls, item))
+        def _sibling(self, cls_name):
+            if cls_name not in self._siblings:
+                entry = self._cat[self._ns]["classes"][cls_name]
+                self._siblings[cls_name] = CatInstance(self._log, self._cat, self._ns, cls_name, entry)
+            return self._siblings[cls_name]
+        def _invoke(self, name, args, kwargs):
+            log = self._log
+            log.calls.append((self._cls, name, args))
+            if name == "connect":
+                log.connects.append((self, args[0], args[1]))
+                return 1
+            if name == "set_property":
+                if args[0] not in self._entry["all_properties"]:
+                    raise TypeError("unknown property: %s" % (args[0],))
+                log.set_props.append((self._cls, args[0], args[1]))
+                return None
+            if name == "get_settings":
+                return self._sibling("Settings")
+            if name == "get_context":
+                return self._sibling("WebContext")
+            if name == "get_network_session":
+                return self._sibling("NetworkSession")
+            if name == "get_child":
+                return self._child
+            if name == "get_children":
+                return [self._child] if self._child is not None else []
+            if name in ("set_child", "add"):
+                object.__setattr__(self, "_child", args[0])
+                return None
+            if name == "get_request":
+                req = self._sibling("URIRequest")
+                object.__setattr__(req, "_seed_uri", self._seed_uri)
+                return req
+            if name == "get_uri":
+                return self._seed_uri
+            return None
+
+    class CatClass:
+        def __init__(self, log, cat, ns_name, cls_name, entry):
+            self._log = log
+            self._cat = cat
+            self._ns = ns_name
+            self._cls = cls_name
+            self._entry = entry
+        def __call__(self, *args, **kwargs):
+            entry = self._entry
+            if entry["kind"] == "record":
+                # A record's Python constructor IS its GIR
+                # `new` (WebKit.UserScript): positional
+                # arity is the catalogue's, with the
+                # trailing nullable parameters omittable.
+                ctor = entry["constructors"].get("new")
+                if ctor is not None:
+                    required = 0
+                    for p in ctor:
+                        if p["nullable"]:
+                            break
+                        required += 1
+                    if not (required <= len(args) <= len(ctor)):
+                        raise TypeError("%s.%s constructor takes %d..%d positional arguments (%d given)"
+                                        % (self._ns, self._cls, required, len(ctor), len(args)))
+            for key in kwargs:
+                if key.replace("_", "-") not in entry["all_properties"]:
+                    raise TypeError("%s.%s has no property '%s'" % (self._ns, self._cls, key))
+            inst = CatInstance(self._log, self._cat, self._ns, self._cls, entry)
+            for key, value in kwargs.items():
+                inst._props[key.replace("_", "-")] = value
+            self._log.constructed.append((self._ns, self._cls, args, kwargs))
+            return inst
+
+    class CatNamespace(_ctypes.ModuleType):
+        def __init__(self, log, cat, ns_name):
+            super().__init__("gi.repository." + ns_name)
+            self._log = log
+            self._cat = cat
+            self._ns = ns_name
+            self._entry = cat[ns_name]
+        def __getattr__(self, item):
+            entry = self._entry
+            if item in entry["classes"]:
+                return CatClass(self._log, self._cat, self._ns, item, entry["classes"][item])
+            if item in entry["enums"]:
+                return CatEnum(self._ns, item, entry["enums"][item])
+            if item in entry["functions"]:
+                def fn(*a, **kw):
+                    self._log.calls.append((self._ns, item, a))
+                    if item == "idle_add" and a:
+                        a[0]()
+                    return 0
+                return fn
+            names = list(entry["classes"]) + list(entry["enums"]) + list(entry["functions"])
+            msg = "'gi.repository.%s' object has no attribute '%s'" % (self._ns, item)
+            close = _difflib.get_close_matches(item, names, n=1, cutoff=0.5)
+            if close:
+                msg += ". Did you mean: '%s'?" % close[0]
+            raise AttributeError(msg)
+
+    class CatGi:
+        def __init__(self, log, cat, versions):
+            self._log = log
+            self._cat = cat
+            self._versions = versions
+            self._pins = {}
+            self._ns_cache = {}
+        def require_version(self, ns, version):
+            if ns in self._pins and self._pins[ns] != version:
+                raise ValueError("Namespace %s already requires version %s" % (ns, self._pins[ns]))
+            if version not in self._versions.get(ns, []):
+                raise ValueError("Namespace %s not available with version %s" % (ns, version))
+            self._pins[ns] = version
+        def namespace(self, ns):
+            if ns not in self._ns_cache:
+                self._ns_cache[ns] = CatNamespace(self._log, self._cat, ns)
+            return self._ns_cache[ns]
+        def girepository_module(self):
+            versions = self._versions
+            class _Repo:
+                @staticmethod
+                def get_default():
+                    return _ctypes.SimpleNamespace(
+                        enumerate_versions=lambda ns: list(versions.get(ns, [])))
+            return _ctypes.SimpleNamespace(Repository=_Repo)
+
+    @_contextlib.contextmanager
+    def with_cat_gi(gi):
+        real_import_module = importlib.import_module
+        def fake_import_module(name, package=None):
+            if name == "gi":
+                return gi
+            if name == "gi.repository.GIRepository":
+                return gi.girepository_module()
+            if name.startswith("gi.repository."):
+                return gi.namespace(name.rsplit(".", 1)[1])
+            return real_import_module(name, package)
+        importlib.import_module = fake_import_module
+        saved_gi = sys.modules.get("gi")
+        sys.modules["gi"] = gi
+        try:
+            yield gi
+        finally:
+            importlib.import_module = real_import_module
+            if saved_gi is not None:
+                sys.modules["gi"] = saved_gi
+            else:
+                sys.modules.pop("gi", None)
+
+    def load_cat(seat):
+        raw = json.load(open(os.path.join(CAT_DIR, seat + ".json")))
+        return {k: v for k, v in raw.items() if not k.startswith("_")}
+
+    def drive_catalogue_seat(seat):
+        cat = load_cat(seat)
+        if seat == "webkit60":
+            versions = {"Gtk": ["4.0"], "WebKit": ["6.0"], "WebKit2": [], "GIRepository": ["2.0"]}
+        else:
+            versions = {"Gtk": ["3.0"], "WebKit": [], "WebKit2": ["4.1"], "GIRepository": ["2.0"]}
+        log = CatLog()
+        gi = CatGi(log, cat, versions)
+        out = {"cat": cat, "log": log}
+        with with_cat_gi(gi):
+            be = mod.load_backend(gi=gi, probe=lambda pair: True)
+            shell = mod.ApexShell(be)
+            shell._on_activate(shell.app)
+            shell._open_docs()
+            shell._close_docs()
+            gh_label, gh_url, gh_title = mod.github_window_target("roadmap")
+            shell._open_github(gh_label, gh_url, gh_title)
+            view = shell.main_win._child
+            req = be["WebKit"].PermissionRequest()
+            shell._on_permission(view, req)
+            external = []
+            real_browser = mod.open_in_os_browser
+            mod.open_in_os_browser = lambda u: external.append(u)
+            try:
+                nav = be["WebKit"].NavigationAction()
+                object.__setattr__(nav, "_seed_uri", "https://example.com/elsewhere")
+                out["r_ext"] = shell._on_create(view, nav)
+                nav2 = be["WebKit"].NavigationAction()
+                object.__setattr__(nav2, "_seed_uri", "file:///etc/passwd")
+                out["r_file"] = shell._on_create(view, nav2)
+            finally:
+                mod.open_in_os_browser = real_browser
+            dl = be["WebKit"].Download()
+            owner, started_cb = next((o, c) for (o, s, c) in log.connects if s == "download-started")
+            started_cb(owner, dl)
+            decide_cb = next(c for (o, s, c) in log.connects if o is dl and s == "decide-destination")
+            decide_cb(dl, "apex-report.pdf")
+            shell._run_js(view, "void 0")
+            out.update({"be": be, "shell": shell, "external": external,
+                        "dl_owner": owner, "gh_url": gh_url})
+        return out
+
+    for seat, tag, want_gtk4, want_owner in (
+            ("webkit60", "C1", True, "NetworkSession"),
+            ("webkit41", "C2", False, "WebContext")):
+        wk = "WebKit" if seat == "webkit60" else "WebKit2"
+        try:
+            out = drive_catalogue_seat(seat)
+            drive_err = ""
+        except Exception as e:
+            out, drive_err = None, "%s: %s" % (type(e).__name__, e)
+        check("%s: the whole view-construction path runs on the real %s catalogue — activate, docs, github, create, download (the #527 parity gate)"
+              % (tag, seat), out is not None, drive_err)
+        if out is None:
+            continue
+        log, cat, be = out["log"], out["cat"], out["be"]
+        frames_name = "UserContentInjectedFrames" if "UserContentInjectedFrames" in cat[wk]["enums"] \
+            else "UserScriptInjectedFrames"
+        scripts = [c for c in log.constructed if c[1] == "UserScript"]
+        check("%s: the backend choice matches the catalogue seat" % tag,
+              be["gtk4"] is want_gtk4)
+        check("%s: every UserScript is built with the catalogue's own frames enum (%s.TOP_FRAME) and START, 5 args as the GIR's new() allows"
+              % (tag, frames_name),
+              len(scripts) == 3 and all(
+                  len(c[2]) == 5 and isinstance(c[2][1], CatEnumValue)
+                  and c[2][1].enum_name == frames_name and c[2][1].member == "TOP_FRAME"
+                  and isinstance(c[2][2], CatEnumValue) and c[2][2].member == "START"
+                  for c in scripts),
+              "%d UserScripts" % len(scripts))
+        check("%s: the shim is added and the apexShell handler registered on every view" % tag,
+              len([c for c in log.calls if c[1] == "add_script"]) == 3
+              and len([c for c in log.calls if c[1] == "register_script_message_handler"
+                       and c[2] == ("apexShell",)]) == 3)
+        check("%s: download-started is connected on the object that carries it on this backend (%s)" % (tag, want_owner),
+              out["dl_owner"]._cls == want_owner, out["dl_owner"]._cls)
+        check("%s: both Settings media properties are set — and exist in this catalogue" % tag,
+              {p for (cls, p, v) in log.set_props if cls == "Settings"}
+              == {"enable-media-stream", "enable-webrtc"})
+        check("%s: the dashboard, docs and roadmap views all load their URIs" % tag,
+              {mod.DASHBOARD_URL, mod.DOCS_URL, out["gh_url"]}
+              <= {c[2][0] for c in log.calls if c[1] == "load_uri"})
+        check("%s: permission-request is allowed; the new-window floor sends http(s) to the OS browser, denies the in-shell window, and never hands a file: URI out" % tag,
+              ("PermissionRequest", "allow", ()) in [(c[0], c[1], c[2]) for c in log.calls]
+              and out["external"] == ["https://example.com/elsewhere"]
+              and out["r_ext"] is None and out["r_file"] is None)
+        check("%s: a download lands in Downloads under its suggested name" % tag,
+              any(c[0] == "Download" and c[1] == "set_destination"
+                  and c[2][0].startswith("file://") and c[2][0].endswith("apex-report.pdf")
+                  for c in log.calls))
+        check("%s: JS rides the backend's own eval road (%s)" % (tag, "evaluate_javascript" if want_gtk4 else "run_javascript"),
+              ("WebView", "evaluate_javascript" if want_gtk4 else "run_javascript")
+              in [(c[0], c[1]) for c in log.calls])
+
+    print("C3: the frames-enum resolver — capability, both names, refusal by name")
+    resolver = getattr(mod, "injected_frames_enum", None)
+    def resolve_with(**attrs):
+        if resolver is None:
+            return "missing"
+        return resolver(_ctypes.SimpleNamespace(**attrs))
+    check("C3: the current name resolves where the typelib carries it",
+          resolve_with(UserContentInjectedFrames="NEW") == "NEW")
+    check("C3: the legacy name resolves on an old 4.1 typelib that carries only it",
+          resolve_with(UserScriptInjectedFrames="OLD") == "OLD")
+    check("C3: both present → the current name wins",
+          resolve_with(UserContentInjectedFrames="NEW", UserScriptInjectedFrames="OLD") == "NEW")
+    try:
+        resolve_with()
+        resolver_msg = ""
+    except AttributeError as e:
+        resolver_msg = str(e)
+    check("C3: neither name → refused BY NAME, both candidates named",
+          "UserContentInjectedFrames" in resolver_msg and "UserScriptInjectedFrames" in resolver_msg,
+          resolver_msg)
+
+    print("C4: the audit, pinned as standing catalogue facts")
+    cats = {seat: load_cat(seat) for seat in ("webkit60", "webkit41")}
+    c60, c41 = cats["webkit60"], cats["webkit41"]
+    check("C4: both real catalogues carry UserContentInjectedFrames (TOP_FRAME among its members) and NOT the name v0.10.2e read",
+          all("UserContentInjectedFrames" in cats[s][w]["enums"]
+              and "TOP_FRAME" in cats[s][w]["enums"]["UserContentInjectedFrames"]
+              and "UserScriptInjectedFrames" not in cats[s][w]["enums"]
+              for s, w in (("webkit60", "WebKit"), ("webkit41", "WebKit2"))))
+    check("C4: the download-started move is real — 6.0 carries it on NetworkSession (not WebContext, and the view offers get_network_session); 4.1 carries it on the context",
+          "download-started" in c60["WebKit"]["classes"]["NetworkSession"]["all_signals"]
+          and "download-started" not in c60["WebKit"]["classes"]["WebContext"]["all_signals"]
+          and "get_network_session" in c60["WebKit"]["classes"]["WebView"]["all_methods"]
+          and "download-started" in c41["WebKit2"]["classes"]["WebContext"]["all_signals"]
+          and "get_network_session" not in c41["WebKit2"]["classes"]["WebView"]["all_methods"])
+    check("C4: UserScript.new takes the shell's call on both catalogues (5 params, the last two nullable)",
+          all(len(cats[s][w]["classes"]["UserScript"]["constructors"]["new"]) == 5
+              and [p["nullable"] for p in cats[s][w]["classes"]["UserScript"]["constructors"]["new"]]
+              == [False, False, False, True, True]
+              for s, w in (("webkit60", "WebKit"), ("webkit41", "WebKit2"))))
+    check("C4: the Gtk branch facts the shell's guards assume — set_child is GTK 4 only; add, show_all and set_icon_from_file are GTK 3 only",
+          "set_child" in c60["Gtk"]["classes"]["Window"]["all_methods"]
+          and "add" not in c60["Gtk"]["classes"]["Window"]["all_methods"]
+          and "show_all" not in c60["Gtk"]["classes"]["Window"]["all_methods"]
+          and "set_icon_from_file" not in c60["Gtk"]["classes"]["Window"]["all_methods"]
+          and "add" in c41["Gtk"]["classes"]["Window"]["all_methods"]
+          and "show_all" in c41["Gtk"]["classes"]["Window"]["all_methods"]
+          and "set_icon_from_file" in c41["Gtk"]["classes"]["Window"]["all_methods"])
+    check("C4: the Settings media properties exist on both catalogues",
+          all({"enable-media-stream", "enable-webrtc"}
+              <= set(cats[s][w]["classes"]["Settings"]["all_properties"])
+              for s, w in (("webkit60", "WebKit"), ("webkit41", "WebKit2"))))
+
     print("D: the invoke door — _dispatch over recorder windows")
     shell = object.__new__(mod.ApexShell)
     shell.be = {"gtk4": False}
@@ -526,7 +906,7 @@ Promise.all([out.resolved, out.rejected]).then(([a, b]) => {
         j = json.loads(p.stdout.strip().splitlines()[-1])
     except Exception:
         j = {}
-    check("J1: the shim advertises the Python shell and its mic", j.get("flags") == {"python": True, "ptt": True, "shell": "0.10.2"}, json.dumps(j.get("flags")))
+    check("J1: the shim advertises the Python shell and its mic", j.get("flags") == {"python": True, "ptt": True, "shell": "0.10.3"}, json.dumps(j.get("flags")))
     check("J2: an invoke posts {id, cmd, args} to the shell's handler", (j.get("msg") or {}).get("cmd") == "open_docs_window" and isinstance((j.get("msg") or {}).get("id"), int), json.dumps(j.get("msg")))
     check("J3: a resolve lands the value on the promise", (j.get("resolved") or {}).get("ok") is True, json.dumps(j.get("resolved")))
     check("J4: a reject carries the shell's STRING verbatim (the page names strings)", (j.get("rejected") or {}).get("ok") is False and (j.get("rejected") or {}).get("e") == "the shell could not open a microphone: bench words", json.dumps(j.get("rejected")))
