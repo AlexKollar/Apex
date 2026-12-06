@@ -384,6 +384,7 @@ import calendar
 import json
 import math
 import os
+import queue
 import re
 import secrets
 import select
@@ -447,16 +448,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.10.5"
+SHIPPED_VERSION = "0.10.6"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-06.105"
+BRIDGE_BUILD = "2026-12-06.106"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 105
+SHIPPED_BUILD_SEQ = 106
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -19638,11 +19639,78 @@ def github_search_repositories(query):
 # helper takes every path from the job), and stage lookup
 # reads both homes for one chapter — the dual-read retires at
 # this chapter's graduation.
-APPLY_STAGE_HOME = os.path.join(
-    os.path.dirname(os.path.abspath(ROOT)), ".apex-apply-stage")
+# v0.10.6e (#543): the sibling home is only home when this
+# process can actually WRITE there. On a .deb seat the tree
+# is /opt/navi-apex — its parent is root-owned, the bridge
+# runs as the operator, and the apply died at staging with
+# Permission denied on /opt/.apex-apply-stage. The resolver
+# PROVES the sibling ground (create + write + remove, the
+# execution-probe pattern) and falls back to the operator's
+# state home (XDG_STATE_HOME, else ~/.local/state) under
+# navi-apex/apply-stage — ground a user process always owns.
+def _resolve_apply_stage_home():
+    sibling = os.path.join(
+        os.path.dirname(os.path.abspath(ROOT)), ".apex-apply-stage")
+    try:
+        os.makedirs(sibling, exist_ok=True)
+        probe = os.path.join(sibling, ".write-probe")
+        with open(probe, "w") as f:
+            f.write("")
+        os.unlink(probe)
+        return sibling
+    except Exception:
+        pass
+    xdg = os.environ.get("XDG_STATE_HOME") or os.path.join(
+        os.path.expanduser("~"), ".local", "state")
+    home = os.path.join(xdg, "navi-apex", "apply-stage")
+    try:
+        os.makedirs(home, exist_ok=True)
+    except Exception:
+        pass
+    return home
+
+
+APPLY_STAGE_HOME = _resolve_apply_stage_home()
 UPDATES_DIR = APPLY_STAGE_HOME
 LEGACY_UPDATES_DIR = os.path.join(ROOT, "updates")
 UPDATE_RESULT_PATH = os.path.join(ROOT, "config", "update-result.json")
+
+
+def package_managed_tree():
+    # Is this install tree owned by the system package
+    # manager? A .deb seat's tree (/opt/navi-apex) belongs
+    # to dpkg: the zip updater must never swap it — the
+    # package manager is that seat's updater, and the
+    # in-app apply hands off to it instead (#543). The
+    # verdict's witnesses: the tree IS the .deb's known
+    # home, or dpkg claims a file in it. The env seam is
+    # the updater-test seam's sibling (NAVI_UPDATE_FEED_URL
+    # is the other): the project's own benches set it to
+    # stand a fixture seat in the .deb's shape.
+    forced = os.environ.get("NAVI_APEX_PACKAGE_MANAGED")
+    if forced == "1":
+        return True
+    if forced == "0":
+        return False
+    if os.path.abspath(ROOT) == "/opt/navi-apex":
+        return True
+    try:
+        p = subprocess.run(
+            ["dpkg", "-S", os.path.join(ROOT, "bridge.py")],
+            capture_output=True, text=True, timeout=10)
+        return p.returncode == 0 and "navi-apex" in (p.stdout or "")
+    except Exception:
+        return False
+
+
+PACKAGE_MANAGED = package_managed_tree()
+APT_HANDOFF_COMMAND = "sudo apt update && sudo apt install navi-apex"
+APT_HANDOFF_NOTE = (
+    "This seat is installed from the house .deb, so the "
+    "package manager is its updater — the in-app updater "
+    "staged and verified the new package, but it does not "
+    "swap a tree dpkg owns. Run: " + APT_HANDOFF_COMMAND +
+    " — then relaunch Apex.")
 
 
 def _version_tuple(raw):
@@ -20053,6 +20121,14 @@ def update_check_payload(cfg=None, channel=None):
         "channel": channel,
         "channelExplicit": updater_channel_explicit(cfg),
         "checkedAt": _now_iso(),
+        # v0.10.6e (#543): a package-managed seat hears it
+        # on the check itself, before any Apply is pressed —
+        # the Updater card names the apt road as this seat's
+        # update act instead of offering a swap it cannot
+        # honestly perform.
+        "managedBy": "deb" if PACKAGE_MANAGED else "",
+        "handoffCommand": APT_HANDOFF_COMMAND if PACKAGE_MANAGED else "",
+        "handoffNote": APT_HANDOFF_NOTE if PACKAGE_MANAGED else "",
     }
     try:
         rel = latest_release(channel)
@@ -23168,8 +23244,7 @@ def _run_update_apply(cfg):
             else "launch")
         fb_voice = (
             "yes"
-            if os.path.isfile(os.path.join(
-                ROOT, "voice", "venv", "bin", "python"))
+            if VOICE_INSTALL["chosen"] is not None
             else "no")
         fb_headless = _fallback_headless(fb_cfg)
         command = (
@@ -23394,6 +23469,23 @@ def _run_update_apply(cfg):
         record["command"] = command
         record["step"] = "installing"
         _write_update_result(record)
+        if PACKAGE_MANAGED:
+            # v0.10.6e (#543): the handoff. The package is
+            # downloaded, verified, and staged on ground this
+            # process owns — and there the zip road honestly
+            # ends on a package-managed seat: the tree belongs
+            # to dpkg, and the package manager is this seat's
+            # updater. The record closes as a HANDOFF — not a
+            # failure, not a fake success — and the panel
+            # renders the apt act as the action.
+            record["state"] = "handoff"
+            record["step"] = "handoff"
+            record["managedBy"] = "deb"
+            record["handoffNote"] = APT_HANDOFF_NOTE
+            record["handoffCommand"] = APT_HANDOFF_COMMAND
+            record["finishedAt"] = _now_iso()
+            _write_update_result(record)
+            return
         # Installing + restarting belong to the detached helper:
         # the installer stops this bridge, so the bridge cannot
         # run it and live to tell the panel. The helper outlives
@@ -30659,20 +30751,7 @@ VOICE_STATE_PATH = os.path.join(VOICE_DIR, "state.json")
 VOICE_CALLS_PATH = os.path.join(VOICE_DIR, "calls.json")
 
 
-def _adopt_voice_venv():
-    # The installer lays the speech engines down in an isolated
-    # venv at voice/venv, and the launchers run this bridge with
-    # that venv's Python — but a bridge started any other way (by
-    # hand, by an older launcher, or one already running from
-    # before the voice step) runs under the system Python and
-    # would report her voice missing while the engines sit right
-    # beside it. Adopt the venv's site-packages into this
-    # interpreter's module path, so the engines the installer laid
-    # down are the engines this bridge finds, whichever Python
-    # started it. The installer builds the venv from the system
-    # python3, so the packages are built for this Python family
-    # and import identically. Returns the adopted path, or None.
-    venv = os.path.join(VOICE_DIR, "venv")
+def _venv_site_packages(venv):
     candidates = []
     lib = os.path.join(venv, "lib")
     if os.path.isdir(lib):
@@ -30684,17 +30763,212 @@ def _adopt_voice_venv():
     candidates.append(os.path.join(venv, "Lib", "site-packages"))
     for path in candidates:
         if os.path.isdir(path):
-            if path not in sys.path:
-                sys.path.insert(0, path)
             return path
+    return None
+
+
+_VOICE_PROBE_SRC = (
+    "import sys\n"
+    "print('PY %d.%d' % sys.version_info[:2], flush=True)\n"
+    "try:\n"
+    "    import faster_whisper, kokoro\n"
+    "except Exception as e:\n"
+    "    print('ERR %s: %s' % (type(e).__name__, e), flush=True)\n"
+    "    sys.exit(3)\n"
+    "print('OK', flush=True)\n"
+)
+
+
+def _voice_install_in(tree):
+    # One tree's voice install, classified by EXECUTION —
+    # the #512 pattern, generalized by #547: the venv's own
+    # Python is asked to import the engines, and its answer,
+    # not the folder's shape, is the verdict. States:
+    #   absent  — no voice folder in this tree at all
+    #   empty   — the skeleton: a voice folder (the .deb
+    #             ships one: a README and nothing else)
+    #             with no venv in it
+    #   broken  — a venv stands, but its Python cannot
+    #             import the engines (detail carries why:
+    #             the field shape was an EMPTY venv a
+    #             Python-3.13 build left behind when pip
+    #             found no kokoro it could install, #552)
+    #   working — the venv's Python imports both engines
+    rec = {"tree": tree, "dir": os.path.join(tree, "voice"),
+           "venv": os.path.join(tree, "voice", "venv"),
+           "python": os.path.join(tree, "voice", "venv", "bin", "python"),
+           "state": "absent", "detail": "", "site": None, "pyver": ""}
+    if not os.path.isdir(rec["dir"]):
+        return rec
+    rec["state"] = "empty"
+    if not os.path.isfile(rec["python"]):
+        return rec
+    rec["state"] = "broken"
+    try:
+        p = subprocess.run([rec["python"], "-c", _VOICE_PROBE_SRC],
+                           capture_output=True, text=True, timeout=60)
+        lines = (p.stdout or "").splitlines()
+        for line in lines:
+            if line.startswith("PY "):
+                rec["pyver"] = line[3:].strip()
+            elif line.startswith("ERR "):
+                rec["detail"] = line[4:].strip()
+        if p.returncode == 0 and any(l == "OK" for l in lines):
+            rec["state"] = "working"
+            rec["site"] = _venv_site_packages(rec["venv"])
+        elif not rec["detail"]:
+            tail = ((p.stderr or "").strip().splitlines() or [""])
+            rec["detail"] = tail[-1]
+    except Exception as e:
+        rec["detail"] = type(e).__name__ + ": " + str(e)
+    return rec
+
+
+def _voice_trees():
+    # The install trees a seat can hold, this bridge's own
+    # first: the per-user zip tree (~/.local/share/navi-apex)
+    # and the system .deb tree (/opt/navi-apex). Two trees
+    # standing on one seat is the normal shape after a move
+    # from one install road to the other (#537) — her voice
+    # may live in either, and every voice surface must look
+    # in both before it says she has none.
+    trees = [ROOT]
+    for home in (os.path.join(os.path.expanduser("~"),
+                              ".local", "share", "navi-apex"),
+                 "/opt/navi-apex"):
+        home = os.path.abspath(home)
+        if home != os.path.abspath(ROOT) \
+                and os.path.isfile(os.path.join(home, "bridge.py")):
+            trees.append(home)
+    return trees
+
+
+def _voice_install_state(tree):
+    # The installer's own record of its voice step
+    # (voice/voice-install-state.json, written by install.sh
+    # since v0.10.6e, #552): {status, step, reason, python,
+    # at}. A failed install is a fact about the seat that
+    # outlives the install run — the banner reads it here
+    # instead of re-deriving a vaguer story from the
+    # wreckage. Returns {} when no record stands.
+    try:
+        with open(os.path.join(tree, "voice",
+                               "voice-install-state.json")) as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return {}
+
+
+def _resolve_voice_install():
+    # THE voice resolution — one truth for the status
+    # surface, the banner, the recorder's refusals, and the
+    # synthesis path (v0.10.6e, #547). Every tree is probed;
+    # the first WORKING install (this tree preferred) is
+    # the seat's voice, adopted by reference: its
+    # site-packages join this interpreter's module path,
+    # exactly as the single-tree adoption always did — the
+    # difference is that the search now crosses the tree
+    # line, so an install the .deb's skeleton was hiding is
+    # found, and the surfaces below can name the condition
+    # they actually found when none is working.
+    recs = [_voice_install_in(t) for t in _voice_trees()]
+    chosen = None
+    for rec in recs:
+        if rec["state"] == "working":
+            chosen = rec
+            break
+    state_rec = {}
+    for rec in recs:
+        st = _voice_install_state(rec["tree"])
+        if st:
+            state_rec = st
+            if st.get("status") == "failed":
+                break
+    return {"trees": recs, "chosen": chosen, "record": state_rec}
+
+
+VOICE_INSTALL = _resolve_voice_install()
+
+
+def _adopt_voice_venv():
+    # The installer lays the speech engines down in an isolated
+    # venv at voice/venv, and the launchers run this bridge with
+    # that venv's Python — but a bridge started any other way (by
+    # hand, by an older launcher, or one already running from
+    # before the voice step) runs under the system Python and
+    # would report her voice missing while the engines sit right
+    # beside it. Adopt the resolved install's site-packages into
+    # this interpreter's module path, so the engines the installer
+    # laid down are the engines this bridge finds, whichever Python
+    # started it — and whichever tree they stand in (#547).
+    # Returns the adopted path, or None.
+    chosen = VOICE_INSTALL["chosen"]
+    if chosen and chosen["site"]:
+        if chosen["site"] not in sys.path:
+            sys.path.insert(0, chosen["site"])
+        return chosen["site"]
     return None
 
 
 VOICE_VENV_SITE_PACKAGES = _adopt_voice_venv()
 VOICE_INSTALL_HINT = (
-    "Install her voice: re-run the installer and say yes at the voice "
-    "step, or run: python3 -m pip install -r requirements-voice.txt"
+    "Install her voice: re-run the installer and say yes at the "
+    "voice step — it builds an isolated venv on a supported "
+    "Python (3.12) and verifies it by speaking. Her voice is "
+    "never installed into the system Python."
 )
+
+
+def _voice_install_sentence():
+    # The banner's truth, composed from the resolution —
+    # never a guess (v0.10.6e, #547/#552). Names, in order:
+    # a recorded install failure (the installer's own
+    # words), a broken install (the probe's), an install
+    # standing in the other tree that this interpreter
+    # cannot load, or a plain absence. The remedy each
+    # sentence prescribes is the one that matches it.
+    chosen = VOICE_INSTALL["chosen"]
+    if chosen is not None:
+        # A working install outranks any recorded history: a
+        # seat hand-repaired after a failed install (or one
+        # whose voice stands in the sibling tree) must not
+        # keep wearing the failure as its banner.
+        return ("Her voice is installed and working in " +
+                ("this install tree" if chosen["tree"] == ROOT
+                 else "the other install tree (" + chosen["tree"] + ")") +
+                " — its venv (Python " + (chosen["pyver"] or "?") +
+                ") imports both speech engines, but this bridge "
+                "runs under " + sys.executable + ", which cannot "
+                "load them. Relaunch Apex through start.sh — it "
+                "runs the bridge on her venv's Python — and her "
+                "voice will be there.")
+    rec = VOICE_INSTALL["record"]
+    if rec.get("status") == "failed":
+        return ("Her voice install failed at the " +
+                str(rec.get("step") or "voice") + " step: " +
+                str(rec.get("reason") or "the install log names "
+                    "the cause") +
+                " (the full log is voice/voice-install.log). "
+                "Re-run the installer and say yes at the voice "
+                "step — it rebuilds the venv on a supported "
+                "Python and verifies it by speaking before it "
+                "calls itself done.")
+    for cand in VOICE_INSTALL["trees"]:
+        if cand["state"] == "broken":
+            return ("Her voice install at " + cand["venv"] +
+                    " is broken: its Python " +
+                    (cand["pyver"] or "") + " cannot import the "
+                    "speech engines (" + (cand["detail"] or
+                    "the probe named no cause") + "). Re-run "
+                    "the installer and say yes at the voice "
+                    "step — it rebuilds the venv on a supported "
+                    "Python (3.12) and verifies it by speaking.")
+    return ("Her voice isn't installed on this seat yet — no "
+            "working speech engines stand in either install "
+            "tree. " + VOICE_INSTALL_HINT)
 
 VOICE_DEFAULTS = {
     "enabled": True,
@@ -30723,6 +30997,24 @@ VOICE_DEFAULTS = {
 # voice_chosen, so an operator who deliberately picks
 # even the old default keeps her.
 LEGACY_DEFAULT_VOICE = "bf_isabella"
+
+# v0.10.6e (#546): the same doctrine for her speed and
+# pitch. The factory defaults through v0.10.4e were
+# 1.00 / 1.00; v0.10.5e shipped 1.15 / 1.05 as the new
+# factory defaults — but only as RESOLUTION defaults,
+# so a seat whose stored section already carried the
+# old defaults (written by an older build's save, in
+# any shape) kept reading 1.00 / 1.00 on its sliders
+# forever: the shipped change never reached the seats
+# it was ruled for. A stored rate/pitch EQUAL to the
+# legacy default with no choice marked is no active
+# choice: it migrates, in voice_config() and persisted
+# at first start, exactly like the voice itself. A
+# deliberate pick — marked rate_chosen / pitch_chosen
+# by save_voice_config() whenever a save carries the
+# field — never moves, even a deliberate 1.00.
+LEGACY_DEFAULT_RATE = 1.0
+LEGACY_DEFAULT_PITCH = 1.0
 
 
 class VoiceUnavailable(Exception):
@@ -30778,6 +31070,12 @@ def _voice_stored(cfg):
         "voice_chosen": bool(tts.get("voice_chosen")
                              or raw.get("voice_chosen")
                              or raw.get("tts_voice_chosen")),
+        "rate_chosen": bool(tts.get("rate_chosen")
+                            or raw.get("rate_chosen")
+                            or raw.get("tts_rate_chosen")),
+        "pitch_chosen": bool(tts.get("pitch_chosen")
+                             or raw.get("pitch_chosen")
+                             or raw.get("tts_pitch_chosen")),
     }
 
 
@@ -30799,14 +31097,48 @@ def voice_config(cfg):
             # default applies (the migration).
             v = VOICE_DEFAULTS["tts_voice"]
         out["tts_voice"] = v
-    for key in ("rate", "pitch"):
+    for key, legacy, mark in (
+            ("rate", LEGACY_DEFAULT_RATE, "rate_chosen"),
+            ("pitch", LEGACY_DEFAULT_PITCH, "pitch_chosen")):
         try:
             val = float(stored[key])
-            if 0.5 <= val <= 2.0:
-                out[key] = val
         except (TypeError, ValueError):
-            pass
+            continue
+        if not (0.5 <= val <= 2.0):
+            continue
+        if val == legacy and not stored[mark]:
+            # Still carrying the old factory default —
+            # in ANY shape it was written in: no active
+            # choice was ever made, so the current
+            # shipped default applies (the #546
+            # migration, the #537 doctrine for prosody).
+            val = VOICE_DEFAULTS[key]
+        out[key] = val
     return out
+
+
+def _voice_section_current_shape(resolved, stored):
+    # The one written shape (v0.10.5e, kept by every
+    # writer since): nested, with every choice mark the
+    # stored section carried preserved — a rewrite that
+    # dropped a mark would un-choose a deliberate pick
+    # the migration itself refused to touch.
+    tts = {"engine": resolved["tts_engine"],
+           "voice": resolved["tts_voice"],
+           "rate": resolved["rate"],
+           "pitch": resolved["pitch"]}
+    if stored["voice_chosen"]:
+        tts["voice_chosen"] = True
+    if stored["rate_chosen"]:
+        tts["rate_chosen"] = True
+    if stored["pitch_chosen"]:
+        tts["pitch_chosen"] = True
+    return {
+        "enabled": resolved["enabled"],
+        "stt": {"engine": "faster-whisper",
+                "model": resolved["stt_model"]},
+        "tts": tts,
+    }
 
 
 def voice_migrate_on_startup(cfg):
@@ -30822,27 +31154,40 @@ def voice_migrate_on_startup(cfg):
     # every other resolved field preserved. A chosen voice
     # and every non-default voice are left exactly as they
     # stand. Returns True when it rewrote the section.
+    # v0.10.6e (#546): the same persistence for her speed
+    # and pitch — an unmarked stored 1.00 / 1.00 is the
+    # old factory default standing in the file, and the
+    # rewrite lands the shipped 1.15 / 1.05 there too.
     stored = _voice_stored(cfg)
-    if not stored["tts_voice"] \
-            or str(stored["tts_voice"]) != LEGACY_DEFAULT_VOICE \
-            or stored["voice_chosen"]:
+    voice_stale = bool(stored["tts_voice"]) \
+        and str(stored["tts_voice"]) == LEGACY_DEFAULT_VOICE \
+        and not stored["voice_chosen"]
+    prosody_stale = False
+    for key, legacy, mark in (
+            ("rate", LEGACY_DEFAULT_RATE, "rate_chosen"),
+            ("pitch", LEGACY_DEFAULT_PITCH, "pitch_chosen")):
+        try:
+            if float(stored[key]) == legacy and not stored[mark]:
+                prosody_stale = True
+        except (TypeError, ValueError):
+            pass
+    if not voice_stale and not prosody_stale:
         return False
     resolved = voice_config(cfg)
-    cfg["voice"] = {
-        "enabled": resolved["enabled"],
-        "stt": {"engine": "faster-whisper",
-                "model": resolved["stt_model"]},
-        "tts": {"engine": resolved["tts_engine"],
-                "voice": resolved["tts_voice"],
-                "rate": resolved["rate"],
-                "pitch": resolved["pitch"]},
-    }
+    cfg["voice"] = _voice_section_current_shape(resolved, stored)
     save_config(cfg)
-    print("Navi voice: this seat's stored voice was the old "
-          "factory default (" + LEGACY_DEFAULT_VOICE + ") with "
-          "no choice ever marked — migrated to the shipped "
-          "default (" + resolved["tts_voice"] + ") and the "
-          "config rewritten in the current shape.", flush=True)
+    moved = []
+    if voice_stale:
+        moved.append("voice " + LEGACY_DEFAULT_VOICE + " -> "
+                     + resolved["tts_voice"])
+    if prosody_stale:
+        moved.append("speed/pitch -> %s/%s"
+                     % (resolved["rate"], resolved["pitch"]))
+    print("Navi voice: this seat's stored " + " and ".join(moved)
+          + " still carried the old factory default(s) with no "
+          "choice ever marked — migrated to the shipped "
+          "default(s) and the config rewritten in the current "
+          "shape.", flush=True)
     return True
 
 
@@ -30861,8 +31206,12 @@ def save_voice_config(patch):
     # An active voice pick is a choice, marked as one:
     # without the mark, a stored bf_isabella reads as
     # the old factory default and migrates (above).
-    chosen = _voice_stored(cfg)["voice_chosen"] \
-        or "tts_voice" in patch
+    # v0.10.6e (#546): the same marking for speed and
+    # pitch — a save that carries the field IS the
+    # operator choosing it, and the mark is what keeps
+    # a deliberate 1.00 from ever migrating.
+    prev = _voice_stored(cfg)
+    chosen = prev["voice_chosen"] or "tts_voice" in patch
     cfg["voice"] = {
         "enabled": bool(cur["enabled"]),
         "stt": {"engine": "faster-whisper", "model": cur["stt_model"]},
@@ -30871,7 +31220,9 @@ def save_voice_config(patch):
             "voice": cur["tts_voice"],
             "voice_chosen": chosen,
             "rate": cur["rate"],
+            "rate_chosen": prev["rate_chosen"] or "rate" in patch,
             "pitch": cur["pitch"],
+            "pitch_chosen": prev["pitch_chosen"] or "pitch" in patch,
         },
     }
     os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
@@ -30921,11 +31272,19 @@ def _engine_detail(pkg, exc):
     # piece: a genuinely absent package gets the install step; a
     # package that is present but fails to load says so and carries
     # the real import error instead of hiding behind "not installed".
+    # v0.10.6e (#547): "absent" is no longer judged from this
+    # interpreter alone — the resolution has already probed every
+    # install tree by execution, and its composed sentence (a
+    # failed install, a broken venv, a working install in the
+    # other tree this Python cannot load, a plain absence) is
+    # the detail. The old sentence blamed "the Python running
+    # this bridge" and prescribed a system-pip install the
+    # doctrine forbids, on seats where her voice stood working
+    # one tree over.
     if exc is None:
         return None
     if not _module_available(pkg):
-        return ("The " + pkg + " package is not installed for the Python "
-                "running this bridge. " + VOICE_INSTALL_HINT)
+        return _voice_install_sentence()
     return ("The " + pkg + " package is installed, but the Python running "
             "this bridge cannot load it: " + type(exc).__name__ + ": "
             + str(exc) + ". " + VOICE_INSTALL_HINT)
@@ -31131,9 +31490,11 @@ def _voice_cuda_mark_failed(exc):
 def _unavailable_message(label, pkg, exc):
     # What the loaders raise on failure — the same distinction the
     # availability probe reports, so a speak failure and the status
-    # check tell one story.
+    # check tell one story. v0.10.6e (#547): the absent case
+    # speaks the resolution's composed sentence, like the
+    # status detail — one truth, every surface.
     if not _module_available(pkg):
-        return label + " is not installed. " + VOICE_INSTALL_HINT
+        return label + " is not available. " + _voice_install_sentence()
     return (label + " is installed but failed to load: "
             + type(exc).__name__ + ": " + str(exc))
 
@@ -31308,6 +31669,25 @@ def voice_status(cfg):
         "config": vc,
         "python": sys.executable,
         "venv": VOICE_VENV_SITE_PACKAGES,
+        # v0.10.6e (#547/#552): the resolution itself rides
+        # the status — which tree holds her voice, its
+        # probed state, and the installer's own record of
+        # its voice step — so the banner, the pipeline
+        # dots, and the Call panel all read the same truth
+        # this payload's probes judged by.
+        "install": {
+            "state": (VOICE_INSTALL["chosen"] or {}).get(
+                "state", "absent"),
+            "tree": (VOICE_INSTALL["chosen"] or {}).get("tree", ""),
+            "venv": (VOICE_INSTALL["chosen"] or {}).get("venv", ""),
+            "pyver": (VOICE_INSTALL["chosen"] or {}).get("pyver", ""),
+            "trees": [{"tree": t["tree"], "state": t["state"],
+                       "detail": t["detail"]}
+                      for t in VOICE_INSTALL["trees"]],
+            "record": VOICE_INSTALL["record"],
+            "note": ("" if (stt_ok and tts_ok)
+                     else _voice_install_sentence()),
+        },
         "stt": {
             "engine": "faster-whisper",
             "model": vc["stt_model"],
@@ -31871,11 +32251,42 @@ def synthesize_wav(text, vc):
     return _pitch_shift_wav(_samples_to_wav(samples, 24000), vc)
 
 
-def speak_reply(text, cfg):
-    # /api/chat with speak:true — her reply out loud on this machine
-    # as well as in the thread. Best-effort by design: the reply is
-    # already on its way back to the dashboard either way, so a
-    # speech failure reports itself instead of failing the chat.
+# -- Managed speech playback (v0.10.6e, #553) ------------------
+# The defect, named: spoken replies were FIRE-AND-FORGET.
+# speak_reply synthesized a line, handed it to sounddevice's
+# shared default-stream play() — a module-global stream this
+# process neither owned nor serialized, shared in principle
+# with every other PortAudio act in the process — and
+# returned {"ok": True} the instant the hand-off happened,
+# without one frame being confirmed played. The verdict then
+# rode the chat payload in a field NO surface rendered, and
+# the fallback chain swallowed its own errors the same way
+# (except: pass, then a Popen nobody waited on). So when the
+# seat's audio stack took the first line and dropped every
+# later one — the field shape, found the first night a seat
+# ever ran several spoken replies back to back, her voice
+# having been install-broken until that night (#552/#547) —
+# the system had nothing to say about it anywhere: no log,
+# no banner, no thread note. Synthesis itself is NOT the
+# latch: the bake's repro drove this build's synthesize_wav
+# three times in one process on the real stack and got three
+# full lines, and the cached pipeline iterated in full twice
+# (build-v0.10.6e evidence). The fix is a lifecycle, not a
+# tweak: one bridge-owned speech worker; every line is
+# synthesized and played on a stream the worker OPENS,
+# WRITES TO COMPLETION (a blocking write — the call returns
+# when the device has taken every frame), and CLOSES, in
+# order, one line at a time; a failure at any step is named
+# in the bridge's log, the record of record, instead of
+# vanishing into a field nobody reads.
+_SPEECH_Q = queue.Queue()
+_SPEECH_WORKER = {"thread": None}
+_SPEECH_LOCK = threading.Lock()
+
+
+def _play_reply_now(text, cfg):
+    # One line, played whole, on the speech worker. Returns
+    # the verdict dict; the worker logs failures by name.
     vc = voice_config(cfg)
     if not vc["enabled"]:
         return {"ok": False, "error": "Voice is turned off."}
@@ -31889,10 +32300,28 @@ def speak_reply(text, cfg):
         import sounddevice as sd
         import soundfile as sf
         data, rate = sf.read(io.BytesIO(wav), dtype="float32")
-        sd.play(data, rate)
+        if getattr(data, "ndim", 1) == 1:
+            data = data.reshape(-1, 1)
+        stream = sd.OutputStream(samplerate=rate,
+                                 channels=data.shape[1],
+                                 dtype="float32")
+        try:
+            stream.start()
+            stream.write(data)
+        finally:
+            try:
+                stream.stop()
+            except Exception:
+                pass
+            try:
+                stream.close()
+            except Exception:
+                pass
         return {"ok": True, "via": "sounddevice"}
-    except Exception:
-        pass
+    except Exception as e:
+        print("[voice] sounddevice playback failed ("
+              + type(e).__name__ + ": " + str(e) + ") — "
+              "falling back to an external player", flush=True)
     fd, path = tempfile.mkstemp(suffix=".wav", prefix="navi-say-")
     try:
         with os.fdopen(fd, "wb") as f:
@@ -31900,11 +32329,187 @@ def speak_reply(text, cfg):
         for player in ("aplay", "paplay", "afplay"):
             exe = shutil.which(player)
             if exe:
-                subprocess.Popen([exe, path], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                return {"ok": True, "via": player}
+                # The worker waits for the player: a spawned
+                # player nobody waits on is the old shape —
+                # its failure (or early death) was invisible.
+                p = subprocess.run([exe, path],
+                                   stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.DEVNULL,
+                                   timeout=300)
+                if p.returncode == 0:
+                    return {"ok": True, "via": player}
+                return {"ok": False, "error": "Playback failed: "
+                        + player + " exited " + str(p.returncode)
+                        + "."}
         return {"ok": False, "error": "No audio player found (sounddevice, aplay, paplay, or afplay)."}
     except Exception as e:
         return {"ok": False, "error": "Playback failed: " + str(e)}
+    finally:
+        try:
+            os.unlink(path)
+        except Exception:
+            pass
+
+
+def _speech_worker_main():
+    while True:
+        item = _SPEECH_Q.get()
+        try:
+            if item is not None:
+                text, cfg = item
+                verdict = _play_reply_now(text, cfg)
+                if not verdict.get("ok"):
+                    print("[voice] a spoken reply did not play: "
+                          + str(verdict.get("error") or "unnamed"),
+                          flush=True)
+        except Exception:
+            traceback.print_exc()
+        finally:
+            _SPEECH_Q.task_done()
+
+
+def _ensure_speech_worker():
+    with _SPEECH_LOCK:
+        t = _SPEECH_WORKER["thread"]
+        if t is None or not t.is_alive():
+            t = threading.Thread(target=_speech_worker_main,
+                                 daemon=True, name="navi-speech")
+            t.start()
+            _SPEECH_WORKER["thread"] = t
+
+
+CALL_GREETING_INSTRUCTION = (
+    "You are answering a voice call from your operator — this "
+    "is the first thing you say. Greet them out loud, in your "
+    "own voice and persona: one to three short sentences, "
+    "spoken-style, no markdown, no lists, no stage directions. "
+    "Weave in the moment — the time of day, and anything in "
+    "the standing thread below worth naming — and make it "
+    "yours: never a stock hello, and different from any "
+    "greeting you have given before. End by opening the "
+    "conversation: ask what they need, or name what you were "
+    "in the middle of."
+)
+
+
+def call_greeting(cfg, operator_name="", recent=""):
+    # v0.10.6e (#554): the greeting a call opens with is a
+    # real model turn, composed fresh on every Call — in
+    # persona, aware of the hour, the operator, and the
+    # standing thread the page hands over. Nothing about it
+    # is canned and nothing is cached: two calls compose
+    # two greetings. The turn rides the same roads a chat
+    # turn rides — the Mesh borrow first when this seat's
+    # engine lives there (the hygienic copy, as always),
+    # then the local engine — and when NO road can compose
+    # (engine dark, source unchosen, lender silent), the
+    # verdict says so in plain words and the call surface
+    # shows it instead of sitting silent or faking a hello.
+    now = datetime.datetime.now()
+    hour = now.hour
+    part = ("the small hours" if hour < 5 else
+            "the morning" if hour < 12 else
+            "the afternoon" if hour < 18 else
+            "the evening" if hour < 23 else "late night")
+    scene = ("It is " + now.strftime("%A, %B %d") + ", " +
+             now.strftime("%I:%M %p").lstrip("0") + " — " +
+             part + " where your operator is. They just "
+             "pressed Call and you are picking up.")
+    if operator_name:
+        scene += " Your operator is " + operator_name + "."
+    if recent:
+        scene += ("\nThe standing thread, in brief: "
+                  + str(recent)[:600])
+    try:
+        system = persona_prompt(cfg, operator_name)
+    except Exception:
+        system = ""
+    msgs = [{"role": "system",
+             "content": (system + "\n\n" + CALL_GREETING_INSTRUCTION)
+             if system else CALL_GREETING_INSTRUCTION},
+            {"role": "user", "content": scene}]
+    eng = engine_resolve(cfg)
+    reply = None
+    if eng["route"] != "local":
+        ms = mesh_settings(cfg)
+        if ms["enabled"] and ms["borrow"]["enabled"] \
+                and ms["borrow"]["peers"]:
+            try:
+                shared = borrow_hygiene_messages(
+                    msgs, msgs[0]["content"],
+                    persona_prompt(cfg, operator_name, "trigger"),
+                    "", "", "")
+                reply, _payload = mesh_try_borrow(shared, cfg, ms)
+            except Exception:
+                reply = None
+    if reply:
+        text = " ".join(str(reply).split()).strip()
+        if text:
+            return {"ok": True, "text": text}
+    if eng["route"] == "none":
+        return {"ok": False, "error":
+                "Navi can't greet you — no engine source is "
+                "chosen on this seat, so no model can compose "
+                "a greeting. The call is open; type below, or "
+                "choose an engine in Settings → Engine."}
+    if eng["route"] == "mesh":
+        return {"ok": False, "error":
+                "Navi can't greet you — her Mesh engine source "
+                "didn't answer, and a greeting is never faked "
+                "or silently composed elsewhere. The call is "
+                "open; type below."}
+    if eng["route"] == "unavailable":
+        return {"ok": False, "error":
+                "Navi can't greet you — " +
+                (eng["error"] or "her engine isn't available "
+                 "on this seat.") + " The call is open; type "
+                "below."}
+    endpoint = cfg.get("live", {}).get(
+        "llamafile_endpoint", "http://localhost:8080/v1")
+    mstate = model_readiness(endpoint)
+    if mstate != "ready":
+        return {"ok": False, "error":
+                "Navi can't greet you — " +
+                model_state_payload(mstate)["modelStateNote"] +
+                " The call is open; type below."}
+    model = cfg.get("live", {}).get("model_name") or "navi"
+    try:
+        raw = llamafile_chat(msgs, endpoint, model,
+                             vitals_kind="aux")
+    except Exception as e:
+        return {"ok": False, "error":
+                "Navi can't greet you — her engine call failed ("
+                + str(e)[:120] + "). The call is open; type "
+                "below."}
+    text = " ".join(str(raw or "").split()).strip()
+    if not text:
+        return {"ok": False, "error":
+                "Navi can't greet you — her engine answered "
+                "with nothing. The call is open; type below."}
+    return {"ok": True, "text": text}
+
+
+def speak_reply(text, cfg):
+    # /api/chat with speak:true — her reply out loud on this machine
+    # as well as in the thread. The line is handed to the managed
+    # speech worker (above), which plays every line whole and in
+    # order; the verdict returned here is honest about what it
+    # can know at hand-off: voice off, or the speaking engine
+    # unavailable, refuse BY NAME in the payload (and the page
+    # now renders that refusal under the reply); an accepted
+    # line's playback verdict lands in the bridge's log.
+    vc = voice_config(cfg)
+    if not vc["enabled"]:
+        return {"ok": False, "error": "Voice is turned off."}
+    if vc["tts_engine"] == "kokoro":
+        _ok, _exc = _probe_engine("kokoro", "KPipeline")
+        if not _ok:
+            return {"ok": False,
+                    "error": _unavailable_message(
+                        "Kokoro (her speaking voice)", "kokoro", _exc)}
+    _ensure_speech_worker()
+    _SPEECH_Q.put((text, cfg))
+    return {"ok": True, "via": "speech-worker"}
 
 
 # -- Engine decoupling (Chapter 0.9, Build A) --------------------
@@ -61887,6 +62492,21 @@ class Handler(BaseHTTPRequestHandler):
                     }
                     save_voice_state(state)
                 self._send(200, {"ok": True, "call": state["call"]})
+        elif self.path == "/api/voice/call/greeting":
+            # v0.10.6e (#554): the call's opening line is
+            # composed by Navi herself, fresh, on every call —
+            # call_greeting() runs the model turn; this door
+            # only carries it. A dark engine answers ok:false
+            # with the plain sentence the call surface shows.
+            data = self._body()
+            vc = voice_config(cfg)
+            if not vc["enabled"]:
+                self._send(200, {"ok": False, "error": "Voice is turned off — enable it in the Voice tab."})
+            else:
+                self._send(200, call_greeting(
+                    cfg,
+                    str(data.get("operator_name") or ""),
+                    str(data.get("recent") or "")))
         elif self.path == "/api/voice/call/turn":
             data = self._body()
             state = load_voice_state()

@@ -173,8 +173,31 @@ fi
 # installed, so her voice works; without the venv, the system
 # python3 runs the same bridge, stdlib-only, voice unavailable
 # until the engines are installed for it.
+# v0.10.6e (#547): the search crosses the tree line, and the
+# verdict is by EXECUTION — a candidate Python must import
+# the engines before it is chosen, so an empty or broken
+# venv (the #552 shape) never wins the launch over a working
+# one. Her voice may stand in the sibling install tree (the
+# per-user zip tree beside a system .deb tree, or the other
+# way round); the bridge it launches runs on that Python
+# either way, so no hand-made symlink is needed to join them.
 PYTHON="python3"
-if [ -x "voice/venv/bin/python" ]; then
+voice_py_works() {
+  [ -x "$1" ] && "$1" -c "import faster_whisper, kokoro" >/dev/null 2>&1
+}
+for cand in "voice/venv/bin/python" \
+            "$HOME/.local/share/navi-apex/voice/venv/bin/python" \
+            "/opt/navi-apex/voice/venv/bin/python"; do
+  if voice_py_works "$cand"; then
+    PYTHON="$cand"
+    break
+  fi
+done
+if [ "$PYTHON" = "python3" ] && [ -x "voice/venv/bin/python" ]; then
+  # No candidate proved the engines, but this tree's venv
+  # stands: run on it anyway (its Python is the one the
+  # installer built for her voice; the bridge's own probes
+  # will name whatever is wrong with it).
   PYTHON="voice/venv/bin/python"
 fi
 

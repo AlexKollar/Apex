@@ -54,6 +54,13 @@ the bridge's own code.
      actual selection — is untouched; and a deliberate
      pick of even the old default (voice_chosen, the
      mark save_voice_config writes) stands.
+  W  (v0.10.6e, #546) the same doctrine for her speed
+     and pitch, through the same serving path: an
+     UNMARKED stored 1.00/1.00 (the old factory
+     defaults, any shape) resolves and persists as the
+     shipped 1.15/1.05 (W1b/W1d/W11); a MARKED pair —
+     rate_chosen/pitch_chosen, the marks save_voice_
+     config now writes — stands even at 1.00 (W1c/W12).
 
 Usage: python3 tests/ptt_bridge_bench.py [bridge.py path]
 Exit 0 = all pass; 1 = a failure (named).
@@ -263,8 +270,17 @@ def main():
                                  "rate": 1.0, "pitch": 1.0}}})
     check("W1: the textbook nested shape (every build's own writer) migrates through the serving path",
           c["tts_voice"] == "ff_siwis", c["tts_voice"])
-    check("W1b: its stored rate/pitch stand (defaults fill gaps, they do not migrate values)",
+    check("W1b: its UNMARKED stored 1.00/1.00 migrate to the shipped 1.15/1.05 (v0.10.6e, #546 — the leg's old form asserted they stand; that was the defect)",
+          c["rate"] == 1.15 and c["pitch"] == 1.05, "rate=%s pitch=%s" % (c["rate"], c["pitch"]))
+    c = serve({"voice": {"enabled": True,
+                         "tts": {"engine": "kokoro", "voice": "ff_siwis",
+                                 "rate": 1.0, "rate_chosen": True,
+                                 "pitch": 1.0, "pitch_chosen": True}}})
+    check("W1c: a MARKED 1.00/1.00 stands — a deliberate pick of even the old defaults never migrates (#546)",
           c["rate"] == 1.0 and c["pitch"] == 1.0, "rate=%s pitch=%s" % (c["rate"], c["pitch"]))
+    c = serve({"voice": {"rate": 1.0, "pitch": 1.0}})
+    check("W1d: the flat shape's unmarked 1.00/1.00 migrate too — the migration reads every shape (#546)",
+          c["rate"] == 1.15 and c["pitch"] == 1.05, "rate=%s pitch=%s" % (c["rate"], c["pitch"]))
     c = serve({"voice": {"enabled": True, "stt_model": "small.en",
                          "tts_engine": "kokoro", "tts_voice": "bf_isabella",
                          "rate": 1.2, "pitch": 0.9}})
@@ -309,6 +325,27 @@ def main():
         with open(mod.CONFIG_PATH, "rb") as f:
             bytes_after = f.read()
         check("W10: the startup migration stands down for a chosen voice — the file is byte-alone",
+              moved is False and bytes_after == bytes_before)
+        with open(mod.CONFIG_PATH, "w") as f:
+            json.dump({"voice": {"tts": {"voice": "af_heart",
+                                         "rate": 1.0, "pitch": 1.0}}}, f)
+        moved = migrate(mod.load_config())
+        with open(mod.CONFIG_PATH) as f:
+            on_disk = json.load(f)
+        check("W11: the startup migration persists #546 — unmarked 1.00/1.00 land as 1.15/1.05 in the file, the chosen voice untouched",
+              moved is True and on_disk["voice"]["tts"]["voice"] == "af_heart"
+              and on_disk["voice"]["tts"]["rate"] == 1.15
+              and on_disk["voice"]["tts"]["pitch"] == 1.05,
+              json.dumps(on_disk.get("voice"))[:140])
+        with open(mod.CONFIG_PATH, "w") as f:
+            json.dump({"voice": {"tts": {"voice": "af_heart", "rate": 1.0,
+                                         "rate_chosen": True, "pitch": 1.3}}}, f)
+        with open(mod.CONFIG_PATH, "rb") as f:
+            bytes_before = f.read()
+        moved = migrate(mod.load_config())
+        with open(mod.CONFIG_PATH, "rb") as f:
+            bytes_after = f.read()
+        check("W12: marked prosody stands down the startup migration — the file is byte-alone (#546)",
               moved is False and bytes_after == bytes_before)
 
     print("H: the hanging device (v0.10.5e, #512) — the stop answers anyway")

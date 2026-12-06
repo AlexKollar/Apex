@@ -2891,8 +2891,8 @@ var speakPlaying = false;
 // which is exactly how chat 400s and sudo-auth 404s present. The
 // status column says so, loudly, instead of leaving the operator to
 // decode bare error strings.
-var BRIDGE_BUILD = "2026-12-06.105";
-var SHIPPED_BUILD_SEQ = 105;
+var BRIDGE_BUILD = "2026-12-06.106";
+var SHIPPED_BUILD_SEQ = 106;
 var BRIDGE_PORT = 8675;
 var bridgeStale = false;
 var pageStale = false;   // build .91: the reverse mismatch — this PAGE is older than the bridge answering (an update landed under an open dashboard); the status column offers a reload
@@ -2931,7 +2931,7 @@ var docs = [];
 // was reached). Nothing here is simulated: in Mock backend
 // mode no check runs at all (checks go through the live bridge),
 // and the view says so.
-var updater = { state: "idle", channel: (typeof CONFIG !== "undefined" && CONFIG.updaterChannel) || "stable", latest: "", releaseName: "", releaseUrl: "", publishedAt: "", prerelease: false, buildSeq: null, currentBuildSeq: SHIPPED_BUILD_SEQ, bgTag: "", assetName: "", assetSize: 0, notes: "", notesSource: "", currentRelease: null, error: "", stageError: "", stagedDir: "", command: "", step: "", fromLabel: "", toLabel: "", applyError: "", tailFailure: "", pollTimer: null, diagnoseCommand: "", rollbackPoint: null, rollbackOffer: "" };
+var updater = { state: "idle", channel: (typeof CONFIG !== "undefined" && CONFIG.updaterChannel) || "stable", latest: "", releaseName: "", releaseUrl: "", publishedAt: "", prerelease: false, buildSeq: null, currentBuildSeq: SHIPPED_BUILD_SEQ, bgTag: "", assetName: "", assetSize: 0, notes: "", notesSource: "", currentRelease: null, error: "", stageError: "", stagedDir: "", command: "", step: "", fromLabel: "", toLabel: "", applyError: "", tailFailure: "", pollTimer: null, diagnoseCommand: "", rollbackPoint: null, rollbackOffer: "", managedBy: "", handoffNote: "", handoffCommand: "" };
 // Whether the channel on screen is the operator's own pick
 // (Build 2): the bridge stamps a panel choice as explicit and
 // reports both the effective channel and the stamp on
@@ -8337,7 +8337,7 @@ var DOC_PAGES = [
   "<li>Her model answers with her persona, her CLI access, and her chips intact.</li>" +
   "<li><b>Kokoro</b> — an 82M-parameter voice model, Apache-2.0 — speaks the answer back, sentence by sentence as it arrives, so she starts talking before she's finished thinking.</li></ol>" +
   "<p><b>Piper</b> is the lighter fallback engine. Nothing you say is recorded anywhere but this machine.</p>" +
-  "<p><b>Settings → Voice</b> is her voice's one home — the call itself and her settings together (which Whisper model hears you, which engine and voice she speaks with, her speed and pitch — saved in <span class='mono'>config/navi.config.json</span>): a Call button, push-to-talk through your real microphone, an elapsed timer, and a live transcript; the same call can be started from the Chat tab — the Call button beside its composer opens the live call panel (timer, push-to-talk, End) right in the chat window, with the thread as the transcript and the composer speaking to the call; the composer itself carries no mic (its push-to-talk button retired in v0.6.20e, #364 — the Call button is the voice door), and typed-chat replies can be spoken aloud too. The speech engines are an optional install — the installers offer them in an isolated <span class='mono'>voice/venv</span> — and until they exist the app says voice is unavailable and names the step, rather than faking audio. Models download once into <span class='mono'>voice/models/</span>, which sits on the persistence keep-list with her chips, the llamafile, and her Soul/Memory. Finished calls are recorded in <span class='mono'>voice/calls.json</span> and filed into the conversation — a call is a conversation, not a separate mode. <b>Her voice is picked in Settings → Voice</b>: the list is auto-generated — the bridge enumerates the voices this machine's Kokoro installation actually has (the voice files it holds, or the catalog the installed package pulls from, which download on first use) — and she defaults to <b>Siwis</b>, the French female voice (<span class='mono'>ff_siwis</span>).</p>" +
+  "<p><b>Settings → Voice</b> is her voice's one home — the call itself and her settings together (which Whisper model hears you, which engine and voice she speaks with, her speed and pitch — saved in <span class='mono'>config/navi.config.json</span>): a Call button, push-to-talk through your real microphone, an elapsed timer, and a live transcript; the same call can be started from the Chat tab — the Call button beside its composer opens the live call panel (timer, push-to-talk, End) right in the chat window, with the thread as the transcript and the composer speaking to the call; the composer itself carries no mic (its push-to-talk button retired in v0.6.20e, #364 — the Call button is the voice door), and typed-chat replies can be spoken aloud too. The speech engines are an optional install — the installers offer them in an isolated <span class='mono'>voice/venv</span> — and until they exist the app says voice is unavailable and names the step, rather than faking audio. Models download once into <span class='mono'>voice/models/</span>, which sits on the persistence keep-list with her chips, the llamafile, and her Soul/Memory. Finished calls are recorded in <span class='mono'>voice/calls.json</span> and filed into the conversation — a call is a conversation, not a separate mode. <b>Her voice is picked in Settings → Voice</b>: the list is auto-generated — the bridge enumerates the voices this machine's Kokoro installation actually has (the voice files it holds, or the catalog the installed package pulls from, which download on first use) — and she defaults to <b>Siwis</b>, the French female voice (<span class='mono'>ff_siwis</span>). Every call opens with a greeting she composes for that call — a real turn in persona, for the hour and the standing thread, different every time; if her engine can't compose one, the call says so plainly and opens in text rather than faking a hello.</p>" +
   "<p><b>Proven hearing (v0.3.0e — Build 6, #221).</b> Her hearing is now verified by an actual <b>decode</b>, not by the packages merely importing: the bridge runs a silent test clip through the same decoder transcription uses, and the Voice page reports the verdict — a speech stack whose packages have drifted apart (the field shape was a PyAV too new for faster-whisper: every clip died at decode while every check called her healthy) now reads <b>unavailable, with the drift named</b>, and a push-to-talk attempt names it too instead of failing like a dead microphone. The voice requirements pin the set that decodes together (<span class='mono'>av</span> below 13 beside faster-whisper), and the installer's voice step <b>repairs an existing venv to the pin</b> — shebangs included — rather than only building fresh ones. On a call, a model request that fails is a <b>snag, not a reply</b>: the panel leaves the speaking state, names the reason, and keeps the call open. And every push-to-talk attempt now <b>reports this window's own mic reading to the bridge's log</b>, so the desktop-app microphone question (see Troubleshooting) finally accumulates evidence where a fix can be aimed from it.</p></div>" },
   { id: "dhd", title: "DHD — Apex from anywhere", related: ["settings", "installing", "troubleshooting"], html:
     "<div class='doc-sec'><h4>What DHD is</h4>" +
@@ -9239,6 +9239,13 @@ function caseFilingsHtml(m) {
       + "</div>";
   }).join("");
 }
+function spokenErrorHtml(m) {
+  // v0.10.6e (#553): the named refusal under a reply that was
+  // asked to be spoken and wasn't — the bridge's own words,
+  // rendered where the reply stands.
+  if (!m.spokenError) return "";
+  return "<div style='margin-top:6px;font-size:12px;color:var(--am)'>Not spoken aloud — " + esc(m.spokenError) + "</div>";
+}
 function caseIntakeHtml(m) {
   // v0.4.5e (#241): the receipt for a case started from chat —
   // built from the BRIDGE's record of what it did, never from
@@ -9436,7 +9443,7 @@ function liveChat(text, speak) {
       }
       return r.text().then(function (t) { return handleChatBody(t, r.ok); });
     })
-    .then(function (j) { if (j.modelState) return j; vaultLoadedAt = 0; if (j.exec) lastChatExec = { command: j.exec.command, output: j.exec.output, at: Date.now() }; return { text: stripCite(j.reply), exec: j.exec ? { command: j.exec.command, output: j.exec.output, exit_code: typeof j.exec.exit_code === "number" ? j.exec.exit_code : 0 } : null, sources: (j.rag && j.rag.length) ? j.rag : null, shard: j.shard || null, mode: j.mode || "model", operation: j.operation || null, memorySaves: j.memorySaves || null, memoryRefused: !!j.memoryRefused, mesh: j.mesh || null, caseFilings: j.caseFilings || null, refPulls: j.refPulls || null, caseLog: j.caseLog || null, caseIntake: j.caseIntake || null, chatId: activeChatId }; })
+    .then(function (j) { if (j.modelState) return j; vaultLoadedAt = 0; if (j.exec) lastChatExec = { command: j.exec.command, output: j.exec.output, at: Date.now() }; return { text: stripCite(j.reply), exec: j.exec ? { command: j.exec.command, output: j.exec.output, exit_code: typeof j.exec.exit_code === "number" ? j.exec.exit_code : 0 } : null, sources: (j.rag && j.rag.length) ? j.rag : null, shard: j.shard || null, mode: j.mode || "model", operation: j.operation || null, memorySaves: j.memorySaves || null, memoryRefused: !!j.memoryRefused, mesh: j.mesh || null, caseFilings: j.caseFilings || null, refPulls: j.refPulls || null, caseLog: j.caseLog || null, caseIntake: j.caseIntake || null, spoken: j.spoken || null, chatId: activeChatId }; })
     .catch(function (e) {
       if (e && e.bridgeError) throw e;
       // The fetch itself failed — nothing answered at all. The
@@ -14254,13 +14261,29 @@ function renderVoiceStatus() {
 }
 function playWavB64(b64) {
   return new Promise(function (resolve) {
+    // v0.10.6e (#553): the promise ALWAYS settles. The old
+    // shape resolved only on the element's ended/error or a
+    // rejected play() — an element that played its line but
+    // never raised 'ended' (a WebKit data-URL quirk) stranded
+    // every sentence chained behind it: the reply went
+    // text-only after its first sentence with nothing named
+    // anywhere. A watchdog sized from the clip's own
+    // duration (plus slack) settles the promise either way,
+    // so the chain moves on and the next line is spoken.
+    var settled = false, watchdog = null;
+    function settle() { if (settled) return; settled = true; if (watchdog) clearTimeout(watchdog); resolve(); }
     try {
       var audio = new Audio("data:audio/wav;base64," + b64);
-      audio.onended = function () { resolve(); };
-      audio.onerror = function () { resolve(); };
+      audio.onended = settle;
+      audio.onerror = settle;
+      audio.onloadedmetadata = function () {
+        var d = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+        watchdog = setTimeout(settle, (d * 1000) + 5000);
+      };
+      watchdog = setTimeout(settle, 30000);
       var p = audio.play();
-      if (p && p.catch) p.catch(function () { resolve(); });
-    } catch (e) { resolve(); }
+      if (p && p.catch) p.catch(settle);
+    } catch (e) { settle(); }
   });
 }
 function mockSpeak(text) {
@@ -14334,15 +14357,50 @@ function startCall() {
     callSeconds = 0; callState = "listening";
     if (callTimer) clearInterval(callTimer);
     callTimer = setInterval(function () { callSeconds++; var el = document.getElementById("call-clock"); if (el) el.textContent = fmtCallTime(callSeconds); }, 1000);
-    // She picks up: a greeting in her voice, recorded as the call's
-    // first turn and filed into the conversation like the rest.
-    var greeting = "Hey " + opName() + " — it's me, Navi. Good to hear you. What's on your mind?";
-    call.turns.push({ who: "NAVI", text: greeting, exec: null, ts: Date.now() });
-    messages.push({ who: "NAVI", text: greeting, exec: null, ts: Date.now() });
-    recordCallTurn("navi", greeting, null);
-    persist(); render();
-    callState = "speaking"; render();
-    speakText(greeting).then(function () { if (call) { callState = "listening"; render(); } }, function () { if (call) { callState = "listening"; render(); } });
+    if (CONFIG.backend !== "live") {
+      // Mock mode is a simulation and says so — its greeting is
+      // the simulation's stand-in. Live mode never reaches this
+      // line: its greeting is composed by Navi herself, below.
+      var mockGreeting = "Hey " + opName() + " — it's me, Navi. Good to hear you. What's on your mind?";
+      call.turns.push({ who: "NAVI", text: mockGreeting, exec: null, ts: Date.now() });
+      messages.push({ who: "NAVI", text: mockGreeting, exec: null, ts: Date.now() });
+      persist(); render();
+      callState = "speaking"; render();
+      speakText(mockGreeting).then(function () { if (call) { callState = "listening"; render(); } }, function () { if (call) { callState = "listening"; render(); } });
+      return;
+    }
+    // v0.10.6e (#554): she picks up with a greeting she
+    // GENERATES — a real model turn in persona, composed for
+    // this call (the hour, the operator, the standing thread),
+    // never a canned string and never a replay. While it
+    // composes the panel says she is picking up; the greeting
+    // is filed as the call's first turn and spoken whole when
+    // it lands. If her engine can't compose — dark, unchosen,
+    // a silent lender — the bridge says so in plain words and
+    // the panel shows them: the call opens in text, and no
+    // fake hello is ever filed in her name.
+    callState = "thinking"; render();
+    var recent = messages.slice(-4).map(function (m) { return (m.who === "YOU" ? opName() : "Navi") + ": " + String(m.text || "").slice(0, 140); }).join(" · ");
+    fetch("/api/voice/call/greeting", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ operator_name: opName(), recent: recent }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (!call) return;
+        if (!j.ok || !j.text) {
+          voiceMsg = j.error || "Navi can't greet you just now — her engine didn't compose a greeting. The call is open; type below.";
+          callState = "listening"; render();
+          return;
+        }
+        call.turns.push({ who: "NAVI", text: j.text, exec: null, ts: Date.now() });
+        messages.push({ who: "NAVI", text: j.text, exec: null, ts: Date.now() });
+        recordCallTurn("navi", j.text, null);
+        persist();
+        callState = "speaking"; render();
+        speakText(j.text).then(function () { if (call) { callState = "listening"; render(); } }, function () { if (call) { callState = "listening"; render(); } });
+      }, function () {
+        if (!call) return;
+        voiceMsg = "Navi can't greet you — the greeting request didn't reach the bridge. The call is open; type below.";
+        callState = "listening"; render();
+      });
   };
   if (CONFIG.backend === "live") {
     callStarting = true;
@@ -14650,6 +14708,12 @@ function checkForUpdates() {
       // second fetch happens at Apply time.
       updater.notes = j.notes || "";
       updater.notesSource = j.notesSource || "";
+      // v0.10.6e (#543): the package-managed verdict rides
+      // the check — a .deb seat's card names the apt road
+      // instead of offering a swap the updater won't do.
+      updater.managedBy = j.managedBy || "";
+      updater.handoffNote = j.handoffNote || "";
+      updater.handoffCommand = j.handoffCommand || "";
       if (j.channel) updater.channel = j.channel;
       if (typeof j.channelExplicit === "boolean") updaterChannelExplicit = j.channelExplicit;
       updater.prerelease = !!j.prerelease;
@@ -14743,6 +14807,16 @@ function applyUpdateRecord(j) {
     updater.step = "";
     if (j.afterLabel) updater.toLabel = j.afterLabel;
     if (updater.pollTimer) { clearTimeout(updater.pollTimer); updater.pollTimer = null; }
+  } else if (j.state === "handoff") {
+    // v0.10.6e (#543): the apply staged and verified the
+    // package, then handed the seat to its package manager —
+    // a terminal, honest state: not a failure, not a fake
+    // success. The card renders the apt act as the action.
+    updater.state = "handoff";
+    updater.step = "";
+    if (j.handoffNote) updater.handoffNote = j.handoffNote;
+    if (j.handoffCommand) updater.handoffCommand = j.handoffCommand;
+    if (updater.pollTimer) { clearTimeout(updater.pollTimer); updater.pollTimer = null; }
   } else if (j.state === "failed") {
     // A failure from an apply this page started — or, on the
     // relaunched app's first paint, the failure that the restart
@@ -14788,6 +14862,17 @@ function updaterProgressHtml() {
     "<b>Updating Apex…</b><br>" +
     "<span style='font-size:13px'>" + parts.join(" <span style='color:var(--dim)'>→</span> ") + "</span><br>" +
     "<span style='color:var(--dim)'>Apex will restart itself when the install finishes — this page will go quiet while it does, then come back on the new version with the confirmation.</span>" + slowNote + "</div>";
+}
+function updaterHandoffHtml() {
+  // v0.10.6e (#543): the package-managed seat's update act.
+  // The tree belongs to dpkg, so the card says so plainly
+  // and offers the apt command as the action — never a
+  // Download & install button whose apply would die on a
+  // root-owned path or, worse, swap a tree the package
+  // manager owns.
+  return "<div class='card' style='margin-top:10px'><b>This seat updates through apt.</b><br>" +
+    "<span style='color:var(--dim)'>" + esc(updater.handoffNote || "This seat is installed from the house .deb, so the package manager is its updater — the in-app updater does not swap a tree dpkg owns.") + "</span>" +
+    commandBlockHtml([updater.handoffCommand || "sudo apt update && sudo apt install navi-apex"], "The update act for this seat — paste into a terminal") + "</div>";
 }
 function updaterRollbackHtml(failed) {
   // #307: the rollback act. On a failure card it is the FIRST
@@ -15869,8 +15954,9 @@ function settingsUpdaterHtml() {
   h += updaterChannelHtml();
   h += updaterNotesHtml();
   h += "<div style='margin-top:10px'><button class='act' id='up-check'" + (CONFIG.backend !== "live" || updater.state === "checking" || updater.state === "applying" ? " disabled" : "") + " style='min-height:44px'>" + (updater.state === "checking" ? "Checking…" : "Check for updates") + "</button> ";
-  if (updater.state === "available") h += "<button class='ghost' id='up-apply' style='min-height:44px'>Download &amp; install v" + esc(updater.latest.replace(/^v/i, "")) + "</button>";
+  if (updater.state === "available" && updater.managedBy !== "deb") h += "<button class='ghost' id='up-apply' style='min-height:44px'>Download &amp; install v" + esc(updater.latest.replace(/^v/i, "")) + "</button>";
   h += "</div>";
+  if ((updater.managedBy === "deb" && updater.state === "available") || updater.state === "handoff") h += updaterHandoffHtml();
   if (updater.state === "applying") h += updaterProgressHtml();
   if (updater.state === "updated") h += updaterUpdatedHtml();
   if (updater.state === "updated") h += updaterRollbackHtml(false);
@@ -17587,8 +17673,8 @@ function voiceHomeHtml() {
     }
   h += voiceSettingsHtml();
     if (CONFIG.backend === "live" && voiceState && (!sttOk || !ttsOk)) {
-      h += "<div class='card' style='border-color:var(--am)'><b>Her voice isn't installed yet.</b><br><span style='color:var(--dim)'>" + esc((!sttOk && voiceState.stt.detail) || "") + ((!sttOk && !ttsOk) ? "<br>" : "") + esc((!ttsOk && voiceState.tts.detail) || "") + "</span><br><span style='color:var(--dim)'>The speech engines are optional on purpose — the bridge stays dependency-free until you want her voice. The installer offers them at the voice step (an isolated venv), or: <span class='mono'>python3 -m pip install -r requirements-voice.txt</span>. Models download once, on first use, into voice/models/ — and that folder survives updates and reinstalls like her chips and her Soul/Memory.</span></div>";
-      if (voiceState.python) h += "<p style='color:var(--dim);font-size:12px'>Diagnostics — bridge Python: <span class='mono'>" + esc(voiceState.python) + "</span> · installer's voice venv: " + (voiceState.venv ? "<span class='mono'>" + esc(voiceState.venv) + "</span> (adopted — its engines are on this bridge's module path)" : "not found beside the app") + " · if you picked voice at install, its log is <span class='mono'>voice/voice-install.log</span> and names any step that failed.</p>";
+      h += "<div class='card' style='border-color:var(--am)'><b>" + (voiceState.install && voiceState.install.record && voiceState.install.record.status === "failed" ? "Her voice install didn't finish." : "Her voice isn't installed yet.") + "</b><br><span style='color:var(--dim)'>" + esc((!sttOk && voiceState.stt.detail) || "") + ((!sttOk && !ttsOk) ? "<br>" : "") + esc((!ttsOk && voiceState.tts.detail) || "") + "</span><br><span style='color:var(--dim)'>The speech engines are optional on purpose — the bridge stays dependency-free until you want her voice. The installer offers them at the voice step — an isolated venv, built on a supported Python (3.12) and verified by speaking before it calls itself done; her voice is never installed into the system Python. Models download once, on first use, into voice/models/ — and that folder survives updates and reinstalls like her chips and her Soul/Memory.</span></div>";
+      if (voiceState.python) h += "<p style='color:var(--dim);font-size:12px'>Diagnostics — bridge Python: <span class='mono'>" + esc(voiceState.python) + "</span> · installer's voice venv: " + (voiceState.venv ? "<span class='mono'>" + esc(voiceState.venv) + "</span> (adopted — its engines are on this bridge's module path)" : "not found in either install tree") + " · if you picked voice at install, its log is <span class='mono'>voice/voice-install.log</span> and names any step that failed.</p>";
     }
     // Known issue (field report, 2026-11-07): the microphone in the
     // desktop window. Noted here at the operator's request — the
@@ -18307,6 +18393,7 @@ function render() {
       if (m.who === "NAVI") h += refPullsHtml(m);
       if (m.who === "NAVI") h += caseLogHtml(m);
       if (m.who === "NAVI") h += caseIntakeHtml(m);
+      if (m.who === "NAVI") h += spokenErrorHtml(m);
       if (m.who === "NAVI") h += caseFiledReplyHtml(m);
       if (m.who === "NAVI") h += caseFileReplyBtnHtml(m, idx);
       if (m.who === "NAVI") h += caseStartedHtml(m);
@@ -19120,6 +19207,12 @@ function sendChat(text) {
       // she logged into the bound case's registers hangs on
       // this message the same way.
       if (r.caseLog) nm.caseLog = r.caseLog;
+      // v0.10.6e (#553): a spoken reply that was asked for
+      // and refused is NAMED under the reply — until this
+      // build the bridge's spoken verdict rode the payload
+      // into a field no surface read, so a seat could go
+      // text-only with nothing anywhere saying why.
+      if (r.spoken && r.spoken.ok === false && r.spoken.error) nm.spokenError = r.spoken.error;
       // Starting a case from chat (v0.4.5e, #241): the
       // intake receipt — the case she opened, what the bridge
       // filed, and the door into the case's own chat — hangs

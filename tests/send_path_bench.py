@@ -224,6 +224,23 @@ def main():
           page.count('tts_voice: "ff_siwis", rate: 1.15, pitch: 1.05') == 3,
           "count=%d" % page.count('tts_voice: "ff_siwis", rate: 1.15, pitch: 1.05'))
 
+    print("G: the voice lifecycle chapter's page contracts (v0.10.6e — #547/#543/#553/#554)")
+    check("G1: no surface prescribes a system-pip voice install — the doctrine's forbidden road is gone from the page (#547)",
+          "python3 -m pip install" not in page)
+    check("G2: the live call greeting is FETCHED from the bridge's composer, never canned (#554)",
+          "/api/voice/call/greeting" in page
+          and page.count("Good to hear you. What's on your mind?") == 1,
+          "canned count=%d (the one survivor is mock mode's labeled stand-in)"
+          % page.count("Good to hear you. What's on your mind?"))
+    check("G3: the package-managed seat's card offers the apt act (#543)",
+          "function updaterHandoffHtml()" in page
+          and "This seat updates through apt." in page
+          and 'j.state === "handoff"' in page)
+    check("G4: a spoken refusal is rendered under the reply (#553)",
+          "function spokenErrorHtml(m)" in page and "Not spoken aloud" in page)
+    check("G5: the per-sentence playback promise always settles — the duration watchdog rides playWavB64 (#553)",
+          "audio.onloadedmetadata" in page and "watchdog = setTimeout(settle" in page)
+
     print("E: page harness — the real page, the diagnosis's cases")
     harness = os.path.join(repo, "tests", "page_send_harness.js")
     scenarios = ["mesh-send", "local-stopped", "local-running", "shell-session-fail",

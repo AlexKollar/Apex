@@ -2,6 +2,206 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.10.6
+
+Release tag: v0.10.6e — the last
+Edge before Stable. Six items,
+every one of them found live on
+the operator's seat during the
+v0.10.5e field test the same
+night: the voice install, the
+voice resolution, the defaults
+migration, the updater, the
+spoken-reply latch, and the
+call greeting. Nothing else
+enters this build. Stable stays
+v0.8.0 until the operator's
+field verdict on this build;
+this is an Edge prerelease.
+
+- Her voice builds on a
+  supported Python (#552).
+  kokoro publishes nothing pip
+  can install on Python 3.13+
+  (Requires-Python <3.13); a
+  seat whose system Python is
+  past that horizon got an
+  empty venv and no word about
+  it anywhere. The installer's
+  voice step now judges the
+  Python first: past the
+  horizon, it fetches a
+  per-user CPython 3.12 with uv
+  and builds the venv on it —
+  the road walked by hand on
+  the operator's seat the night
+  this was filed. A venv already
+  standing past the horizon is
+  rebuilt, never pip-repaired.
+  Verification is the
+  complete-install guarantee:
+  the engines import, a test
+  clip decodes, a real line
+  SYNTHESIZES, the venv's pip
+  executes, and the output
+  device is opened — its
+  verdict recorded by name.
+  And every outcome of the
+  voice step writes its record
+  (voice/voice-install-state
+  .json): a failed install is a
+  named, standing fact the
+  settings banner reads, not
+  an empty venv discovered
+  weeks later.
+
+- One voice-resolution truth
+  across trees (#547). A seat
+  can hold two install trees
+  (the per-user zip tree, the
+  system .deb tree); her voice
+  may stand in either, and the
+  .deb tree's empty voice
+  skeleton hid a working
+  install one tree over while
+  the banner blamed "the
+  Python running this bridge"
+  and prescribed a system-pip
+  install. Now one resolver
+  probes every tree by
+  EXECUTION — the venv's own
+  Python imports the engines,
+  or it doesn't — and the
+  status surface, the banner,
+  the recorder's refusals, the
+  synthesis path, and start.sh
+  (which launches the bridge on
+  the winning venv's Python)
+  all read that one truth. The
+  banner names the condition
+  actually found — no install
+  anywhere, an install in the
+  other tree, an install
+  present but broken, an
+  install that failed at a
+  named step — and prescribes
+  the remedy that matches. The
+  installer adopts a working
+  sibling install instead of
+  building a second one. A
+  hand-made symlink between
+  the trees keeps working and
+  is no longer needed.
+
+- Her default speed and pitch
+  reach the seats that carry
+  the old ones (#546). The
+  shipped defaults have been
+  1.15× / 1.05× since v0.10.5e,
+  but a stored 1.00 / 1.00
+  written by an older build
+  stood forever — resolution
+  defaults only reach seats
+  that never stored a value.
+  The unmarked-default doctrine
+  (#537) now covers prosody:
+  a stored rate/pitch equal to
+  the old factory default with
+  no choice marked migrates,
+  in resolution and persisted
+  at first start; a deliberate
+  pick — marked rate_chosen /
+  pitch_chosen by any save
+  that carries the field —
+  never moves, even a
+  deliberate 1.00.
+
+- The in-app updater on .deb
+  seats (#543). Pulling an
+  update from inside the app
+  died at staging:
+  Permission denied on
+  /opt/.apex-apply-stage —
+  the stage home stood beside
+  a root-owned tree while the
+  bridge runs as the operator.
+  The stage home is now
+  resolved by execution probe:
+  the sibling ground when this
+  process can actually write
+  there, else the operator's
+  state home (XDG_STATE_HOME,
+  else ~/.local/state) under
+  navi-apex/apply-stage. And
+  on a package-managed tree
+  the updater hands off
+  honestly: the package is
+  downloaded, verified, and
+  staged, then the record
+  closes as a HANDOFF — the
+  Updater card names the apt
+  road (sudo apt update &&
+  sudo apt install navi-apex)
+  as this seat's update act,
+  from the check itself. No
+  process dies on a root-owned
+  path; no tree dpkg owns is
+  swapped behind its back.
+
+- She keeps speaking (#553).
+  Spoken replies were
+  fire-and-forget: one shared
+  default-stream play(), a
+  success verdict returned
+  before a frame was confirmed
+  played, and that verdict
+  rendered by no surface — so
+  when a seat's audio stack
+  took the first reply and
+  dropped the rest, nothing
+  anywhere said so. (Synthesis
+  was never the latch: three
+  consecutive full syntheses
+  through the shipped path,
+  proven at the bake.)
+  Playback is now a managed
+  lifecycle: one bridge-owned
+  speech worker plays every
+  line whole and in order on
+  a stream it opens, writes
+  to completion, and closes;
+  failures are named in the
+  bridge's log. The page
+  renders a spoken refusal
+  under the reply, and the
+  call panel's per-sentence
+  playback promise always
+  settles, so one stuck clip
+  can never silence the rest
+  of a reply again.
+
+- The call greeting is hers
+  (#554). Pressing Call used
+  to open with a canned line
+  written into the page. It
+  now opens with a greeting
+  Navi generates — a real
+  model turn in persona,
+  composed for the moment:
+  the hour, the operator, the
+  standing thread — spoken
+  aloud as the call's first
+  utterance and filed as its
+  first turn. Consecutive
+  calls greet differently;
+  every call greets. If her
+  engine can't compose (dark,
+  unchosen, a silent lender),
+  the call surface says so in
+  plain words and opens in
+  text — no fake hello is
+  ever filed in her name.
+
 ## 0.10.4
 
 Release tag: v0.10.4e — the last

@@ -38,6 +38,17 @@ no extraction, no harness crate:
      shell_sources_hash file lists are identical and cover
      the three Python sources; the hash computes over the
      candidate sources, and one flipped byte changes it.
+
+  K. (v0.10.6e, #552/#547) The voice step's supported-
+     Python road: install.sh's helper block, extracted
+     whole between its markers and driven with fixture
+     binaries — the horizon is kokoro's (3.12 within,
+     3.13 beyond); the state record lands parseable with
+     its step and reason; a 3.13 seat's venv is built on
+     uv's fetched 3.12; with uv unreachable the refusal
+     names it; a working sibling install is adopted, a
+     broken one is not; and the verification chain gates
+     on SYNTHESIS, naming the step when it fails.
      T6 (v0.10.2e, #522) pins the three implementations
      of the one hash — install.sh's, start.sh's, and the
      apply helper's — to the same digest over one
@@ -1508,6 +1519,182 @@ Promise.all([out.resolved, out.rejected]).then(([a, b]) => {
             wbridge_proc.wait(timeout=10)
         except Exception:
             wbridge_proc.kill()
+
+    print("K: the voice step's supported-Python road — install.sh's helpers, extracted whole (v0.10.6e, #552/#547)")
+    # The helpers block is sliced out between its markers —
+    # the exact text install.sh ships — and driven with
+    # fixture binaries standing in the living seams (the
+    # system python3, uv, curl, a sibling tree's venv).
+    _isrc = open(os.path.join(tree, "install.sh"), encoding="utf-8").read()
+    _h0 = _isrc.index("# --- voice-step helpers")
+    _h1 = _isrc.index("# --- end voice-step helpers ---")
+    helpers = os.path.join(scratch, "voice-helpers.sh")
+    with open(helpers, "w") as f:
+        f.write(_isrc[_h0:_h1] + "\n")
+
+    def k_run(driver, env_extra=None, path_prepend=None):
+        env = dict(os.environ)
+        if path_prepend:
+            env["PATH"] = path_prepend + os.pathsep + env["PATH"]
+        if env_extra:
+            env.update(env_extra)
+        return subprocess.run(["bash", "-c", driver], capture_output=True,
+                              text=True, timeout=60, env=env)
+
+    def k_fixture_bin(name, files):
+        bdir = os.path.join(scratch, name)
+        os.makedirs(bdir, exist_ok=True)
+        for fname, body in files.items():
+            fp = os.path.join(bdir, fname)
+            with open(fp, "w") as f:
+                f.write(body)
+            os.chmod(fp, 0o755)
+        return bdir
+
+    p = k_run('source "%s"; for v in 3.11 3.12 3.13 3.14 4.0; do '
+              'if voice_py_beyond_horizon "$v"; then echo "$v beyond"; '
+              'else echo "$v within"; fi; done' % helpers)
+    check("K1: the horizon is kokoro's own — 3.12 within, 3.13 beyond (#552)",
+          "3.11 within" in p.stdout and "3.12 within" in p.stdout
+          and "3.13 beyond" in p.stdout and "3.14 beyond" in p.stdout,
+          p.stdout.replace("\n", " ")[:120])
+
+    # K2: the state record — every outcome writes it, and it
+    # parses as the bridge will read it.
+    k2 = os.path.join(scratch, "k2-seat")
+    k2py = os.path.join(k2, "voice", "venv", "bin")
+    os.makedirs(k2py)
+    with open(os.path.join(k2py, "python"), "w") as f:
+        f.write('#!/bin/sh\ncase "$*" in *version_info*) echo "3.12";; esac\nexit 0\n')
+    os.chmod(os.path.join(k2py, "python"), 0o755)
+    p = k_run('INSTALL_DIR="%s"; VOICE_VENV="$INSTALL_DIR/voice/venv"; SUDO=""; '
+              'VOICE_DEVICE_NOTE="output device opened at install time"; '
+              'source "%s"; voice_write_state "failed" "pip" "pip could not install kokoro"'
+              % (k2, helpers))
+    rec = {}
+    try:
+        with open(os.path.join(k2, "voice", "voice-install-state.json")) as f:
+            rec = json.load(f)
+    except Exception as e:
+        rec = {"error": str(e)}
+    check("K2: a failed voice install writes its standing record — status, step, reason, python (#552)",
+          rec.get("status") == "failed" and rec.get("step") == "pip"
+          and rec.get("reason") == "pip could not install kokoro"
+          and rec.get("python") == "3.12",
+          json.dumps(rec)[:140])
+
+    # K3: a 3.13 seat — the venv is built on uv's 3.12, the
+    # road walked by hand on the operator's seat.
+    fakebin = k_fixture_bin("k3-bin", {
+        "python3": '#!/bin/sh\ncase "$*" in *version_info*) echo "3.13";; *) exit 1;; esac\n',
+        "uv": ('#!/bin/sh\necho "uv $*" >> "$UV_LOG"\n'
+               'case "$1" in\n'
+               '  python) exit 0 ;;\n'
+               '  venv) for last; do :; done\n'
+               '    mkdir -p "$last/bin"\n'
+               '    printf "#!/bin/sh\\nexit 0\\n" > "$last/bin/python"\n'
+               '    printf "#!/bin/sh\\nexit 0\\n" > "$last/bin/pip"\n'
+               '    chmod +x "$last/bin/python" "$last/bin/pip"\n'
+               '    exit 0 ;;\n'
+               'esac\nexit 1\n'),
+    })
+    k3 = os.path.join(scratch, "k3-seat")
+    os.makedirs(k3)
+    uv_log = os.path.join(scratch, "k3-uv.log")
+    p = k_run('INSTALL_DIR="%s"; VOICE_VENV="$INSTALL_DIR/voice/venv"; '
+              'VOICE_TMP_LOG="%s"; SUDO=""; source "%s"; '
+              'voice_build_venv; echo "rc=$? FAIL=[$VOICE_FAIL]"; '
+              'test -x "$VOICE_VENV/bin/python" && echo VENV-STANDS'
+              % (k3, os.path.join(scratch, "k3.log"), helpers),
+              env_extra={"UV_LOG": uv_log,
+                         "HOME": os.path.join(scratch, "k3-home")},
+              path_prepend=fakebin)
+    uv_calls = ""
+    if os.path.isfile(uv_log):
+        uv_calls = open(uv_log).read()
+    check("K3: system Python 3.13 — the venv is built on a fetched CPython 3.12 via uv (#552)",
+          "rc=0" in p.stdout and "VENV-STANDS" in p.stdout
+          and "python install 3.12" in uv_calls and "venv" in uv_calls,
+          (p.stdout.strip().replace("\n", " ")[:90] + " || " + uv_calls.replace("\n", "; ")[:80]))
+
+    # K4: no uv and no road to it — the failure is NAMED at
+    # install time, with the horizon in the sentence.
+    fakebin4 = k_fixture_bin("k4-bin", {
+        "python3": '#!/bin/sh\ncase "$*" in *version_info*) echo "3.13";; *) exit 1;; esac\n',
+        "curl": '#!/bin/sh\nexit 1\n',
+    })
+    k4 = os.path.join(scratch, "k4-seat")
+    os.makedirs(k4)
+    p = k_run('INSTALL_DIR="%s"; VOICE_VENV="$INSTALL_DIR/voice/venv"; '
+              'VOICE_TMP_LOG="%s"; SUDO=""; source "%s"; '
+              'voice_build_venv; echo "rc=$? FAIL=[$VOICE_FAIL]"'
+              % (k4, os.path.join(scratch, "k4.log"), helpers),
+              env_extra={"HOME": os.path.join(scratch, "k4-home")},
+              path_prepend=fakebin4)
+    check("K4: 3.13 with uv unreachable — the build refuses BY NAME (uv, the horizon), nothing half-built blessed",
+          "rc=1" in p.stdout and "uv" in p.stdout and "3.13" in p.stdout,
+          p.stdout.strip()[:150])
+
+    # K5: sibling adoption (#547) — a working install in the
+    # other tree is adopted; a broken one is not.
+    k5home = os.path.join(scratch, "k5-home")
+    sib_venv = os.path.join(k5home, ".local", "share", "navi-apex", "voice", "venv", "bin")
+    os.makedirs(sib_venv)
+    with open(os.path.join(sib_venv, "python"), "w") as f:
+        f.write("#!/bin/sh\nexit 0\n")
+    os.chmod(os.path.join(sib_venv, "python"), 0o755)
+    k5 = os.path.join(scratch, "k5-seat")
+    os.makedirs(k5)
+    p = k_run('INSTALL_DIR="%s"; VOICE_VENV="$INSTALL_DIR/voice/venv"; '
+              'VOICE_TMP_LOG="%s"; SUDO=""; source "%s"; '
+              'voice_adopt_sibling; echo "rc=$?"; test -x "$VOICE_VENV/bin/python" && echo ADOPTED'
+              % (k5, os.path.join(scratch, "k5.log"), helpers),
+              env_extra={"HOME": k5home})
+    check("K5: a working sibling install is adopted into this tree instead of rebuilt (#547)",
+          "rc=0" in p.stdout and "ADOPTED" in p.stdout, p.stdout.strip()[:100])
+    with open(os.path.join(sib_venv, "python"), "w") as f:
+        f.write("#!/bin/sh\nexit 1\n")
+    k5b = os.path.join(scratch, "k5b-seat")
+    os.makedirs(k5b)
+    p = k_run('INSTALL_DIR="%s"; VOICE_VENV="$INSTALL_DIR/voice/venv"; '
+              'VOICE_TMP_LOG="%s"; SUDO=""; source "%s"; '
+              'voice_adopt_sibling; echo "rc=$?"'
+              % (k5b, os.path.join(scratch, "k5b.log"), helpers),
+              env_extra={"HOME": k5home})
+    check("K5b: a BROKEN sibling is not adopted — the verdict is by execution",
+          "rc=1" in p.stdout, p.stdout.strip()[:80])
+
+    # K6: the complete-install chain — synthesis is a gate,
+    # and its failure names the step.
+    k6 = os.path.join(scratch, "k6-seat")
+    k6bin = os.path.join(k6, "voice", "venv", "bin")
+    os.makedirs(k6bin)
+    for tool in ("python", "pip"):
+        with open(os.path.join(k6bin, tool), "w") as f:
+            f.write("#!/bin/sh\nexit 0\n")
+        os.chmod(os.path.join(k6bin, tool), 0o755)
+    p = k_run('VOICE_VENV="%s"; VOICE_TMP_LOG="%s"; source "%s"; '
+              'voice_decode_probe() { return 0; }; '
+              'voice_synth_probe() { return 0; }; '
+              'voice_device_probe() { return 0; }; '
+              'voice_verify_chain; echo "rc=$? STEP=$VOICE_STEP NOTE=[$VOICE_DEVICE_NOTE]"'
+              % (os.path.join(k6, "voice", "venv"),
+                 os.path.join(scratch, "k6.log"), helpers))
+    check("K6: the verification chain passes a complete install — import, decode, SYNTHESIS, pip, device",
+          "rc=0" in p.stdout and "STEP=done" in p.stdout
+          and "output device opened" in p.stdout,
+          p.stdout.strip()[:130])
+    p = k_run('VOICE_VENV="%s"; VOICE_TMP_LOG="%s"; source "%s"; '
+              'voice_decode_probe() { return 0; }; '
+              'voice_synth_probe() { return 1; }; '
+              'voice_device_probe() { return 0; }; '
+              'voice_verify_chain; echo "rc=$? STEP=$VOICE_STEP FAIL=[$VOICE_FAIL]"'
+              % (os.path.join(k6, "voice", "venv"),
+                 os.path.join(scratch, "k6.log"), helpers))
+    check("K6b: a synthesis failure fails the install AT THAT STEP, named — imports alone never bless an install (#552)",
+          "rc=1" in p.stdout and "STEP=verify-synthesis" in p.stdout
+          and "synthesize" in p.stdout,
+          p.stdout.strip()[:150])
 
     failed = [l for l, ok in RESULTS if not ok]
     print("\n%d/%d checks passed" % (len(RESULTS) - len(failed), len(RESULTS)))

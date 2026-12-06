@@ -2341,13 +2341,202 @@ voice_py_version() {
 }
 
 voice_py_beyond_horizon() {
-  # $1 = "major.minor". The voice stack's published wheels reach
-  # Python 3.13 (#225); newer than that, pip can find nothing to
-  # install and the honest answer names the distrobox road.
+  # $1 = "major.minor". The horizon is kokoro's: kokoro>=0.9
+  # declares Requires-Python <3.13, so on Python 3.13+ pip has
+  # NO valid distribution to install — the field failure
+  # behind #552 (v0.10.6e): a 3.13 seat's voice step failed
+  # in pip and left an empty venv standing, and no surface
+  # ever said so. (The older note here claimed the wheels
+  # reach 3.13; they reach 3.12.)
   case "$1" in
-    3.14|3.15|3.16|3.17|3.18|3.19|3.2*|4.*) return 0 ;;
+    3.13|3.14|3.15|3.16|3.17|3.18|3.19|3.2*|4.*) return 0 ;;
     *) return 1 ;;
   esac
+}
+
+voice_synth_probe() {
+  # $1 = venv dir. Speaking is proven by SPEAKING (v0.10.6e,
+  # #552): one short line through the shipped default voice's
+  # pipeline, with the model fetched into voice/models —
+  # exactly where the bridge looks for it (HF_HOME mirrors
+  # the bridge's voice environment) — and real samples out.
+  HF_HOME="$(dirname "$1")/models" "$1/bin/python" - <<'PYEOF'
+import sys
+try:
+    from kokoro import KPipeline
+    pipe = KPipeline(lang_code="f")
+    n = 0
+    for _gs, _ps, audio in pipe("Bonjour.", voice="ff_siwis", speed=1.0):
+        if audio is not None:
+            n += len(audio)
+    sys.exit(0 if n > 0 else 1)
+except Exception:
+    sys.exit(1)
+PYEOF
+}
+
+voice_device_probe() {
+  # $1 = venv dir. The output device must OPEN (v0.10.6e,
+  # #552): the default output is queried and a stream opened
+  # and closed — the same act her first spoken line performs,
+  # proven at install time instead of discovered on the call.
+  "$1/bin/python" - <<'PYEOF'
+import sys
+try:
+    import sounddevice as sd
+    if sd.query_devices(kind="output") is None:
+        sys.exit(1)
+    stream = sd.OutputStream(samplerate=24000, channels=1, dtype="float32")
+    stream.start()
+    stream.stop()
+    stream.close()
+    sys.exit(0)
+except Exception:
+    sys.exit(1)
+PYEOF
+}
+
+voice_build_venv() {
+  # Build $VOICE_VENV on a SUPPORTED Python (v0.10.6e, #552).
+  # The system python3 is used when it stands within the
+  # speech stack's horizon; past it (the field shape: a 3.13
+  # seat, where kokoro publishes nothing pip can install), a
+  # per-user CPython 3.12 is fetched with uv — the exact road
+  # walked by hand on the operator's seat the night #552 was
+  # filed — and the venv is built on it. Returns 0 with the
+  # venv standing, or 1 with VOICE_FAIL naming the step.
+  local sysv uvbin
+  sysv="$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])' 2>/dev/null || echo "")"
+  if [ -n "$sysv" ] && ! voice_py_beyond_horizon "$sysv"; then
+    if $SUDO python3 -m venv "$VOICE_VENV" >>"$VOICE_TMP_LOG" 2>&1; then
+      return 0
+    fi
+    VOICE_FAIL="creating the venv (python3 -m venv) — on Debian/Ubuntu this usually means the python3-venv package is missing: sudo apt install python3-venv, then re-run this installer"
+    return 1
+  fi
+  if [ -n "$SUDO" ]; then
+    VOICE_FAIL="creating the venv — this machine's Python is $sysv, past the speech stack's horizon (kokoro needs Python < 3.13), and a sudo'd system install cannot take the per-user uv road. Install Apex per-user (the zip road) and say yes at the voice step — the installer fetches a supported Python 3.12 itself there"
+    return 1
+  fi
+  uvbin="$(command -v uv 2>/dev/null || true)"
+  if [ -z "$uvbin" ] && [ -x "$HOME/.local/bin/uv" ]; then uvbin="$HOME/.local/bin/uv"; fi
+  if [ -z "$uvbin" ]; then
+    echo "    (this machine's Python is $sysv — past the speech stack's horizon; fetching uv to bring a supported Python 3.12, per-user)"
+    if curl -LsSf https://astral.sh/uv/install.sh 2>>"$VOICE_TMP_LOG" | UV_INSTALL_DIR="$HOME/.local/bin" sh >>"$VOICE_TMP_LOG" 2>&1 && [ -x "$HOME/.local/bin/uv" ]; then
+      uvbin="$HOME/.local/bin/uv"
+    fi
+  fi
+  if [ -z "$uvbin" ]; then
+    VOICE_FAIL="fetching a supported Python — this machine's Python is $sysv, past the speech stack's horizon (kokoro needs Python < 3.13), and uv (the per-user Python fetcher) could not be installed: no network route to astral.sh is the usual cause. Connect, then re-run this installer"
+    return 1
+  fi
+  if ! "$uvbin" python install 3.12 >>"$VOICE_TMP_LOG" 2>&1; then
+    VOICE_FAIL="fetching Python 3.12 with uv — the download failed (the log names the cause; a blocked download is the usual one). Re-run this installer when the network can reach it"
+    return 1
+  fi
+  if ! "$uvbin" venv --seed --python 3.12 "$VOICE_VENV" >>"$VOICE_TMP_LOG" 2>&1; then
+    VOICE_FAIL="creating the venv on Python 3.12 (uv venv) — the log names the cause"
+    return 1
+  fi
+  echo "    (voice venv built on uv's CPython 3.12 — this machine's Python $sysv is past the speech stack's horizon)"
+  return 0
+}
+
+voice_verify_chain() {
+  # The complete-install guarantee (v0.10.6e, #552): the
+  # engines must IMPORT, a test clip must DECODE, a real
+  # line must SYNTHESIZE, and the venv's pip script must
+  # EXECUTE — imports alone once blessed an empty venv and
+  # called it installed. Sets VOICE_FAIL (and VOICE_STEP)
+  # at the first failure and returns 1. The device-open
+  # probe runs too, and its verdict is recorded in
+  # VOICE_DEVICE_NOTE: a seat with no output device open at
+  # install time still HAS her voice — the note names the
+  # device state instead of failing a complete install.
+  VOICE_STEP="verify-import"
+  if ! "$VOICE_VENV/bin/python" -c "import faster_whisper, kokoro" >>"$VOICE_TMP_LOG" 2>&1; then
+    VOICE_FAIL="verification — the packages landed, but the venv's Python cannot import faster_whisper and kokoro"
+    return 1
+  fi
+  VOICE_STEP="verify-decode"
+  if ! voice_decode_probe "$VOICE_VENV" >>"$VOICE_TMP_LOG" 2>&1; then
+    VOICE_FAIL="verification — the packages import, but a test clip does not decode in the venv's Python: the speech packages have drifted apart (the known shape is a PyAV too new for faster-whisper — the requirements pin av below 13 for exactly this; the log carries the decoder's state)"
+    return 1
+  fi
+  VOICE_STEP="verify-synthesis"
+  if ! voice_synth_probe "$VOICE_VENV" >>"$VOICE_TMP_LOG" 2>&1; then
+    VOICE_FAIL="verification — the packages import and a clip decodes, but her voice cannot synthesize a line: the speech model could not be fetched or loaded (the log names the cause; a blocked model download is the usual one). Re-run this installer when it can be fetched"
+    return 1
+  fi
+  VOICE_STEP="verify-pip"
+  if ! voice_pip_script_ok "$VOICE_VENV"; then
+    VOICE_FAIL="verification — the venv's pip script cannot execute (the log names it)"
+    return 1
+  fi
+  if voice_device_probe "$VOICE_VENV" >>"$VOICE_TMP_LOG" 2>&1; then
+    VOICE_DEVICE_NOTE="output device opened at install time"
+  else
+    VOICE_DEVICE_NOTE="no output device could be opened at install time (the log names it) — her voice is installed; give the seat an output device to hear her"
+    echo "    (note: $VOICE_DEVICE_NOTE)"
+  fi
+  VOICE_STEP="done"
+  return 0
+}
+
+voice_adopt_sibling() {
+  # v0.10.6e (#547): a WORKING voice install in the sibling
+  # tree is adopted — copied into this tree and put through
+  # the same verification chain — instead of a fresh ~250 MB
+  # build beside a working one. The verdict is by execution
+  # (the sibling venv's Python must import the engines),
+  # never by the folder's shape. Returns 0 when a sibling
+  # venv now stands at $VOICE_VENV.
+  local sib
+  for sib in "$HOME/.local/share/navi-apex" "/opt/navi-apex"; do
+    if [ "$sib" != "$INSTALL_DIR" ] && [ -x "$sib/voice/venv/bin/python" ] \
+       && "$sib/voice/venv/bin/python" -c "import faster_whisper, kokoro" >/dev/null 2>&1; then
+      echo "    (her voice already stands in $sib — adopting that install into this tree rather than building a second one)"
+      $SUDO mkdir -p "$INSTALL_DIR/voice"
+      if $SUDO cp -a "$sib/voice/venv" "$VOICE_VENV" >>"$VOICE_TMP_LOG" 2>&1; then
+        voice_repair_shebangs "$VOICE_VENV" >>"$VOICE_TMP_LOG" 2>&1
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
+voice_write_state() {
+  # $1 = status (ok|failed|skipped), $2 = step, $3 = reason.
+  # The installer's own record of its voice step, written on
+  # EVERY outcome (v0.10.6e, #552): the bridge reads it back
+  # (voice/voice-install-state.json) so a failed voice
+  # install is a named fact standing on the seat — surfaced
+  # by the settings banner — not an empty venv discovered
+  # weeks later.
+  local tmp
+  tmp="$(mktemp)"
+  if ! VOICE_STATE_STATUS="$1" VOICE_STATE_STEP="$2" VOICE_STATE_REASON="$3" \
+       VOICE_STATE_DEVICE="${VOICE_DEVICE_NOTE:-}" \
+       VOICE_STATE_PY="$(voice_py_version "$VOICE_VENV" 2>/dev/null)" \
+       python3 - "$tmp" <<'PYEOF' 2>/dev/null
+import json, os, sys, time
+rec = {"status": os.environ.get("VOICE_STATE_STATUS", ""),
+       "step": os.environ.get("VOICE_STATE_STEP", ""),
+       "reason": os.environ.get("VOICE_STATE_REASON", ""),
+       "device": os.environ.get("VOICE_STATE_DEVICE", ""),
+       "python": os.environ.get("VOICE_STATE_PY", ""),
+       "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+with open(sys.argv[1], "w") as f:
+    json.dump(rec, f, indent=1, sort_keys=True)
+    f.write("\n")
+PYEOF
+  then
+    printf '{"status": "%s", "step": "%s"}\n' "$1" "$2" > "$tmp"
+  fi
+  $SUDO mkdir -p "$INSTALL_DIR/voice"
+  $SUDO cp "$tmp" "$INSTALL_DIR/voice/voice-install-state.json" 2>/dev/null || true
+  rm -f "$tmp"
 }
 # --- end voice-step helpers ---
 
@@ -2426,6 +2615,7 @@ case "$VOICE" in
 esac
 fi
 if [ -n "$VOICE_READY" ]; then
+  voice_write_state "ok" "already-verified" ""
   echo "==> Her voice is already set up — $VOICE_VENV imports faster_whisper and kokoro, and a test clip decodes — skipping the voice install"
   if [ "${VOICE_REPAIRED:-0}" != "0" ]; then
     echo "    (repaired $VOICE_REPAIRED venv script shebang(s) that still pointed at the pre-move Python — #222)"
@@ -2460,7 +2650,7 @@ elif [ "$VOICE" = "yes" ]; then
     pkg="$(voice_pip_fail_package "$VOICE_TMP_LOG")"
     pyv="$(voice_py_version "$VOICE_VENV")"
     if [ -n "$pyv" ] && voice_py_beyond_horizon "$pyv"; then
-      VOICE_FAIL="installing the speech packages — this venv runs Python $pyv, newer than the speech stack's published wheels reach (3.13), so pip has nothing it can install. The road that works: build the venv under an older Python — on an atomic base, a Fedora distrobox (distrobox create, then distrobox enter) shares this home folder, so a venv built there lands in place; then re-run this installer"
+      VOICE_FAIL="installing the speech packages — this venv runs Python $pyv, past the speech stack's horizon (kokoro needs Python < 3.13), so pip has nothing it can install. The installer builds the venv on a supported Python (3.12, fetched per-user with uv) — a venv standing past the horizon is rebuilt, never pip-repaired"
     elif [ -n "$pkg" ]; then
       VOICE_FAIL="installing the speech packages — pip could not install $pkg (the log names the cause: no wheel for this Python, a blocked download, or a failed source build are the usual ones)"
     else
@@ -2468,43 +2658,70 @@ elif [ "$VOICE" = "yes" ]; then
     fi
     return 1
   }
+  VOICE_STEP="venv"
+  VOICE_DEVICE_NOTE=""
+  if [ -d "$VOICE_VENV" ]; then
+    # v0.10.6e (#552): a venv standing on a Python past the
+    # horizon can never be repaired by pip — pip has nothing
+    # it can install there (the field shape: the 3.13 venv
+    # left empty by a failed install). It is rebuilt on a
+    # supported Python instead of blessed or mourned.
+    _pyv="$(voice_py_version "$VOICE_VENV")"
+    if [ -n "$_pyv" ] && voice_py_beyond_horizon "$_pyv"; then
+      echo "    (the existing voice venv runs Python $_pyv — past the speech stack's horizon (kokoro needs Python < 3.13) — rebuilding it on a supported Python)"
+      $SUDO rm -rf "$VOICE_VENV"
+    fi
+  fi
   if [ -d "$VOICE_VENV" ]; then
     # The repair road (#221/#222): an existing venv is repaired
     # to the pinned set, not rebuilt — its models and its place
     # survive; only the drift is corrected. Shebangs first (the
     # health gate already ran the same repair), then the pinned
-    # requirements over the top, via the venv's own Python.
+    # requirements over the top, via the venv's own Python —
+    # and verification by the complete-install chain.
     echo "    (an existing voice venv is here — repairing it to the pinned speech set rather than rebuilding it)"
     voice_repair_shebangs "$VOICE_VENV" >>"$VOICE_TMP_LOG" 2>&1
-    if ! voice_pip_step; then
-      :
-    elif ! "$VOICE_VENV/bin/python" -c "import faster_whisper, kokoro" >>"$VOICE_TMP_LOG" 2>&1; then
-      VOICE_FAIL="verification — the packages landed, but the venv's Python cannot import faster_whisper and kokoro"
-    elif ! voice_decode_probe "$VOICE_VENV" >>"$VOICE_TMP_LOG" 2>&1; then
-      VOICE_FAIL="verification — the packages import, but a test clip does not decode in the venv's Python: the speech packages have drifted apart (the known shape is a PyAV too new for faster-whisper — the requirements pin av below 13 for exactly this; the log carries the decoder's state)"
-    elif ! voice_pip_script_ok "$VOICE_VENV"; then
-      VOICE_FAIL="verification — the venv's pip script still cannot execute after the shebang repair (the log names it)"
+    VOICE_STEP="pip"
+    if voice_pip_step; then
+      voice_verify_chain || true
     fi
-  elif ! $SUDO python3 -m venv "$INSTALL_DIR/voice/venv" >>"$VOICE_TMP_LOG" 2>&1; then
-    VOICE_FAIL="creating the venv (python3 -m venv) — on Debian/Ubuntu this usually means the python3-venv package is missing: sudo apt install python3-venv, then re-run this installer"
-  elif ! $SUDO "$INSTALL_DIR/voice/venv/bin/python" -m pip install --upgrade pip >>"$VOICE_TMP_LOG" 2>&1; then
-    VOICE_FAIL="installing pip into the venv"
-  elif ! voice_pip_step; then
-    :
-  elif ! "$INSTALL_DIR/voice/venv/bin/python" -c "import faster_whisper, kokoro" >>"$VOICE_TMP_LOG" 2>&1; then
-    VOICE_FAIL="verification — the packages landed, but the venv's Python cannot import faster_whisper and kokoro"
-  elif ! voice_decode_probe "$VOICE_VENV" >>"$VOICE_TMP_LOG" 2>&1; then
-    VOICE_FAIL="verification — the packages import, but a test clip does not decode in the venv's Python: the speech packages have drifted apart (the known shape is a PyAV too new for faster-whisper — the requirements pin av below 13 for exactly this; the log carries the decoder's state)"
-  elif ! voice_pip_script_ok "$VOICE_VENV"; then
-    VOICE_FAIL="verification — the venv's pip script cannot execute (the log names it)"
+  else
+    # v0.10.6e (#547): a working install in the sibling tree
+    # is adopted before anything is built.
+    if voice_adopt_sibling; then
+      if ! voice_verify_chain; then
+        echo "    (the adopted voice install did not verify — building fresh instead)"
+        $SUDO rm -rf "$VOICE_VENV"
+        VOICE_FAIL=""
+      fi
+    fi
+    if [ ! -d "$VOICE_VENV" ]; then
+      if ! voice_build_venv; then
+        : # VOICE_FAIL names the step (VOICE_STEP="venv")
+      elif ! $SUDO "$VOICE_VENV/bin/python" -m pip install --upgrade pip >>"$VOICE_TMP_LOG" 2>&1; then
+        VOICE_STEP="pip"
+        VOICE_FAIL="installing pip into the venv"
+      else
+        VOICE_STEP="pip"
+        if voice_pip_step; then
+          voice_verify_chain || true
+        fi
+      fi
+    fi
   fi
   $SUDO mkdir -p "$INSTALL_DIR/voice"
   $SUDO cp "$VOICE_TMP_LOG" "$INSTALL_DIR/voice/voice-install.log" 2>/dev/null || true
   rm -f "$VOICE_TMP_LOG"
   if [ -z "$VOICE_FAIL" ]; then
-    echo "    voice installed and verified: $INSTALL_DIR/voice/venv — faster_whisper and kokoro import cleanly, and a test clip decodes."
+    voice_write_state "ok" "done" ""
+    echo "    voice installed and verified: $INSTALL_DIR/voice/venv — faster_whisper and kokoro import cleanly, a test clip decodes, and a spoken line synthesizes."
     echo "    (install log: $INSTALL_DIR/voice/voice-install.log; her speech models download on first use)"
   else
+    # v0.10.6e (#552): the failure is a standing fact on the
+    # seat, not just lines in this run's output — the state
+    # record carries the step and the reason to the surfaces
+    # (settings banner, updater card) that outlive the run.
+    voice_write_state "failed" "${VOICE_STEP:-voice}" "$VOICE_FAIL"
     echo "" >&2
     echo "  *** HER VOICE DID NOT INSTALL ***" >&2
     echo "  *** Failed step: $VOICE_FAIL" >&2
@@ -2513,9 +2730,8 @@ elif [ "$VOICE" = "yes" ]; then
     echo "  *** Fix the step above, then re-run this installer and say yes at the voice step." >&2
   fi
 else
-  echo "==> Skipping her voice for now. Install it any time with:"
-  echo "    python3 -m pip install -r $INSTALL_DIR/requirements-voice.txt"
-  echo "    (or re-run this installer and say yes at the voice step)"
+  voice_write_state "skipped" "consent" "her voice was not requested at this install"
+  echo "==> Skipping her voice for now. Install it any time by re-running this installer and saying yes at the voice step — it builds an isolated venv on a supported Python (3.12) and verifies it by speaking. Her voice is never installed into the system Python."
 fi
 
 # The standalone window: verify-then-skip. The same law as her
