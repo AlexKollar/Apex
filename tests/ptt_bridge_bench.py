@@ -44,6 +44,16 @@ the bridge's own code.
      at the stop.
   R8 voice off: the start refuses with the stt road's own
      words.
+  V  (v0.10.4e, owner rider, amended on the operator's
+     own seat evidence) the shipped default voice: a
+     fresh config resolves through voice_config to her
+     French voice, ff_siwis; a config still carrying the
+     OLD factory default (bf_isabella, unmarked) has
+     made no active choice and MIGRATES to ff_siwis; a
+     config holding any other voice — an operator's
+     actual selection — is untouched; and a deliberate
+     pick of even the old default (voice_chosen, the
+     mark save_voice_config writes) stands.
 
 Usage: python3 tests/ptt_bridge_bench.py [bridge.py path]
 Exit 0 = all pass; 1 = a failure (named).
@@ -197,6 +207,24 @@ def main():
     print("R8: voice off — the start refuses in the stt road's words")
     r = mod.ptt_rec_start(VC_OFF)
     check("R8: refused", r.get("ok") is False and "Voice is turned off" in (r.get("error") or ""), r.get("error", ""))
+
+    print("V: the shipped default voice (v0.10.4e owner rider, amended)")
+    fresh = mod.voice_config({})
+    check("V1: a fresh config resolves her voice to the French id (ff_siwis)",
+          fresh.get("tts_voice") == "ff_siwis", fresh.get("tts_voice", ""))
+    legacy = mod.voice_config({"voice": {"tts": {"voice": "bf_isabella"}}})
+    check("V2: a config still carrying the OLD factory default migrates to the French default",
+          legacy.get("tts_voice") == "ff_siwis", legacy.get("tts_voice", ""))
+    picked = mod.voice_config({"voice": {"tts": {"voice": "af_heart"}}})
+    check("V3: a config holding a non-default voice — an actual selection — is untouched",
+          picked.get("tts_voice") == "af_heart", picked.get("tts_voice", ""))
+    gapped = mod.voice_config({"voice": {"tts": {"rate": 1.4}}})
+    check("V4: the default fills only the gaps — a stored config with no voice gets ff_siwis, its own rate kept",
+          gapped.get("tts_voice") == "ff_siwis" and abs(gapped.get("rate", 0) - 1.4) < 1e-9,
+          "%s rate=%s" % (gapped.get("tts_voice", ""), gapped.get("rate")))
+    deliberate = mod.voice_config({"voice": {"tts": {"voice": "bf_isabella", "voice_chosen": True}}})
+    check("V5: a deliberate pick of even the old default (voice_chosen) stands",
+          deliberate.get("tts_voice") == "bf_isabella", deliberate.get("tts_voice", ""))
 
     print("R7: transience — the whole round wrote nothing into the tree")
     after = tree_files(tmp)

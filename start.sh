@@ -38,8 +38,37 @@ PY
 # nowhere there, and a window that failed to open used to fail
 # in total silence while the bridge ran fine. The log is how a
 # menu launch explains itself after the fact.
+#
+# The log's home (v0.10.4e, #532): beside the launcher when that
+# file can be opened for append — the zip layout, where the tree
+# is the operator's own. A system-wide tree is not writable by
+# the operator (the .deb's /opt tree is root-owned), and there
+# every log_line used to die on the same Permission denied, one
+# line of spam per decision, with the log itself never written.
+# The launcher now probes the beside-itself log ONCE: when the
+# probe fails, the log moves to the operator's state dir
+# (XDG_STATE_HOME, else ~/.local/state) and the move is said
+# once — on the terminal and as the fallback log's first line —
+# instead of bleeding on every line. If even the state dir
+# cannot be made, the log goes to /dev/null and that is said
+# once too: a launch never fails over its log, and it never
+# spams about it either.
 LOG_FILE="start.log"
+if ! ( >>"$LOG_FILE" ) 2>/dev/null; then
+  _log_home="${XDG_STATE_HOME:-$HOME/.local/state}/navi-apex"
+  if mkdir -p "$_log_home" 2>/dev/null && ( >>"$_log_home/start.log" ) 2>/dev/null; then
+    LOG_FILE="$_log_home/start.log"
+    echo "Apex: start.log beside the launcher is not writable — logging to $LOG_FILE instead." >&2
+  else
+    LOG_FILE="/dev/null"
+    echo "Apex: no writable home for start.log (beside the launcher, or the state dir under $HOME) — this launch keeps no log." >&2
+  fi
+  unset _log_home
+fi
 log_line() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG_FILE" 2>/dev/null || true; }
+if [ "$LOG_FILE" != "start.log" ] && [ "$LOG_FILE" != "/dev/null" ]; then
+  log_line "log: start.log beside the launcher is not writable — the log lives here instead"
+fi
 log_line "launch: Apex starting (llamafile port $PORT, bridge port 8675)"
 
 # Headless server mode (Build 12, issue #142): --headless starts

@@ -106,6 +106,17 @@ no extraction, no harness crate:
      and the browser fallback is attempted, with no
      launch; a verify OK launches the shell.
 
+  W. (v0.10.4e, #532) The log's home: start.sh run whole
+     in a seat whose beside-itself log cannot be opened
+     (a directory named start.log — the probe failure a
+     root-owned /opt tree gives every launch) must move
+     its log to the operator's state dir, say so exactly
+     once, bleed no per-line redirect errors, and still
+     take the window road; a writable seat's log stays
+     beside start.sh, unmoved and unannounced. The
+     v0.10.3e launcher fails this section the field's
+     way: one redirect error per log_line, no log kept.
+
 HONEST LEVEL: this sandbox has no PyGObject (import gi
 fails) and no display, so the GTK window itself is not
 opened here — load_backend's failure is itself asserted
@@ -906,7 +917,7 @@ Promise.all([out.resolved, out.rejected]).then(([a, b]) => {
         j = json.loads(p.stdout.strip().splitlines()[-1])
     except Exception:
         j = {}
-    check("J1: the shim advertises the Python shell and its mic", j.get("flags") == {"python": True, "ptt": True, "shell": "0.10.3"}, json.dumps(j.get("flags")))
+    check("J1: the shim advertises the Python shell and its mic", j.get("flags") == {"python": True, "ptt": True, "shell": "0.10.4"}, json.dumps(j.get("flags")))
     check("J2: an invoke posts {id, cmd, args} to the shell's handler", (j.get("msg") or {}).get("cmd") == "open_docs_window" and isinstance((j.get("msg") or {}).get("id"), int), json.dumps(j.get("msg")))
     check("J3: a resolve lands the value on the promise", (j.get("resolved") or {}).get("ok") is True, json.dumps(j.get("resolved")))
     check("J4: a reject carries the shell's STRING verbatim (the page names strings)", (j.get("rejected") or {}).get("ok") is False and (j.get("rejected") or {}).get("e") == "the shell could not open a microphone: bench words", json.dumps(j.get("rejected")))
@@ -1302,6 +1313,106 @@ Promise.all([out.resolved, out.rejected]).then(([a, b]) => {
             ubproc.wait(timeout=10)
         except Exception:
             ubproc.kill()
+
+    print("W: the log's home — a tree the launcher cannot write moves its log, once, in the open (#532)")
+    # The .deb's shape: start.sh stands in a root-owned tree
+    # (the 0.10.3 .deb installed /opt/navi-apex root:nogroup
+    # 2770/0660, and even a correctly-moded /opt tree is not
+    # operator-writable), and every log_line died on the same
+    # Permission denied — one line of spam per decision, the
+    # log itself never written. The bench's stand-in for
+    # "the beside-itself log cannot be opened" is a DIRECTORY
+    # named start.log in the seat: appends to it fail for any
+    # user, root included, which is exactly the probe's field
+    # failure. The fixed launcher probes once, moves the log
+    # to the operator's state dir, and says so once. The stub
+    # bridge/openers/shell are section R's shapes, rebuilt
+    # here so the section stands alone.
+    wroot = os.path.join(scratch, "loghome")
+    wstate = os.path.join(wroot, "state")
+    whome = os.path.join(wroot, "home")
+    os.makedirs(wstate)
+    os.makedirs(whome)
+
+    def w_seat(name, blocked):
+        seat = os.path.join(wroot, name)
+        sshell = os.path.join(seat, "shell")
+        os.makedirs(sshell)
+        shutil.copy(os.path.join(tree, "start.sh"), os.path.join(seat, "start.sh"))
+        with open(os.path.join(sshell, "apex_shell.py"), "w") as f:
+            f.write(stub_shell)
+        for dummy in ("bridge_shim.js", "ptt_recorder.py", "README.md"):
+            with open(os.path.join(sshell, dummy), "w") as f:
+                f.write("bench stub\n")
+        p = subprocess.run(
+            ["bash", "-c",
+             'files="apex_shell.py bridge_shim.js ptt_recorder.py"; '
+             'if [ -f shell/icons/icon.png ]; then files="$files icons/icon.png"; fi; '
+             'files="$files README.md"; '
+             '(cd shell && sha256sum $files | sha256sum)'],
+            cwd=seat, capture_output=True, text=True, timeout=30)
+        wstamp = p.stdout.split()[0] if p.returncode == 0 and p.stdout.split() else ""
+        with open(os.path.join(seat, "navi-apex-shell.stamp"), "w") as f:
+            f.write(wstamp + "\n")
+        if blocked:
+            os.makedirs(os.path.join(seat, "start.log"))
+        return seat, sshell
+
+    wbridge_proc = subprocess.Popen([sys.executable, bridge_stub],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        wready = False
+        for _ in range(50):
+            try:
+                import urllib.request as _u3
+                with _u3.urlopen("http://localhost:8675/api/status", timeout=2) as r:
+                    if '"app": "Navi: Apex"' in r.read().decode():
+                        wready = True
+                        break
+            except Exception:
+                time.sleep(0.2)
+
+        def w_run(seat):
+            env = dict(os.environ)
+            env["APEX_SHELL_STUB_MODE"] = "ok"
+            env["PATH"] = stubbin + os.pathsep + env.get("PATH", "")
+            env["HOME"] = whome
+            env["XDG_STATE_HOME"] = wstate
+            pr = subprocess.run(["bash", "start.sh"], cwd=seat, env=env,
+                                capture_output=True, text=True, timeout=120)
+            return pr.stdout + pr.stderr
+
+        if wready:
+            bseat, bshell = w_seat("blocked-seat", True)
+            out = w_run(bseat)
+            check("W1: an unopenable beside-itself log moves the log — and the move is spoken exactly once",
+                  out.count("not writable — logging to") == 1, out[-200:])
+            check("W2: no per-line redirect spam on the launch path (the field's Permission denied bleed)",
+                  "Permission denied" not in out and "Is a directory" not in out, out[-200:])
+            wlog = os.path.join(wstate, "navi-apex", "start.log")
+            wlog_text = ""
+            if os.path.exists(wlog):
+                wlog_text = open(wlog, encoding="utf-8").read()
+            check("W3: the fallback log lives in the state dir and carries the explanation and the launch",
+                  "the log lives here instead" in wlog_text and "launch: Apex starting" in wlog_text,
+                  wlog_text[:160])
+            check("W4: the log's troubles never block the launch — the window road is still taken",
+                  os.path.exists(os.path.join(bshell, "launch.marker")), out[-200:])
+            cseat, _cshell = w_seat("control-seat", False)
+            out = w_run(cseat)
+            clog = os.path.join(cseat, "start.log")
+            clog_text = ""
+            if os.path.isfile(clog):
+                clog_text = open(clog, encoding="utf-8").read()
+            check("W5: a writable tree is unchanged — the log stays beside start.sh and no move is spoken",
+                  "launch: Apex starting" in clog_text and "not writable" not in out,
+                  clog_text[:120])
+    finally:
+        wbridge_proc.terminate()
+        try:
+            wbridge_proc.wait(timeout=10)
+        except Exception:
+            wbridge_proc.kill()
 
     failed = [l for l, ok in RESULTS if not ok]
     print("\n%d/%d checks passed" % (len(RESULTS) - len(failed), len(RESULTS)))

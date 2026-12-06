@@ -2,6 +2,152 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.10.4
+
+Release tag: v0.10.4e — the last
+unfucked build. The .deb fix:
+v0.10.3e's code was field-proven
+on the operator's seat — the
+window popped — but its .deb
+could not be installed or run
+cleanly on any seat. Three
+packaging defects, all filed
+from the field (#531, #532,
+#533), are this build's whole
+scope; the shell sources are
+untouched. Stable stays v0.8.0;
+this is an Edge prerelease.
+
+- The .deb declares its desktop
+  file (#531). navi-apex ships
+  /usr/share/applications/
+  navi-apex.desktop, and
+  rowhouse-firstrun 1.2.1 ships
+  the same path, so dpkg refused
+  the install on every Rowhouse
+  seat. The control now declares
+  Replaces: rowhouse-firstrun
+  (<< 1.2.2): the launcher is
+  navi-apex's to own, and the
+  claim lapses at the firstrun
+  version that drops its copy —
+  Rowhouse 1.2.2 carries that
+  side of the fix. No Breaks:
+  firstrun does not malfunction
+  with navi-apex owning the
+  file (the two copies are the
+  same launcher), and a Breaks
+  would force an unreviewed
+  removal of a system package
+  on every seat as the price of
+  installing Apex.
+- The .deb stages its payload
+  normalized (#532). The 0.10.3
+  .deb faithfully reproduced its
+  setgid staging tree —
+  root:nogroup, directories
+  2770, files 0660 — and the
+  installed tree stood
+  root-locked on every seat.
+  The .deb build now stages
+  from the shipped zip and
+  normalizes the whole table
+  (root:root; dirs 755; files
+  644; the artifact's
+  executables 755). A mode
+  audit unpacks the BUILT .deb
+  and asserts the table: no
+  path group-locked or
+  other-less, every
+  zip-executable +x, every
+  zip-readable file readable.
+  Red against the 0.10.3 .deb,
+  green against this one.
+- The launcher's log finds a
+  writable home (#532, the
+  field addendum). start.sh
+  wrote start.log beside
+  itself; against a root-owned
+  tree every log line died on
+  the same Permission denied
+  and no log was ever kept.
+  The launcher now probes the
+  beside-itself log once: when
+  it cannot be opened, the log
+  moves to the operator's state
+  dir (XDG_STATE_HOME, else
+  ~/.local/state) and the move
+  is said once — on the
+  terminal and as the fallback
+  log's first line. A writable
+  tree behaves exactly as
+  before. The pyshell bench
+  gains section W, which runs
+  the launcher whole against
+  an unopenable log; the
+  v0.10.3e launcher fails it
+  the field's way, one
+  redirect error per line.
+- The .deb ships its stamp
+  (#533). The verify-and-stamp
+  lives in install.sh, which a
+  dpkg install never runs, so
+  the apt-installed tree stood
+  unstamped and the launcher
+  refused its own shell as
+  STALE on every clean apt
+  install. The stamp is a pure
+  function of the payload
+  bytes, and the payload is
+  the artifact's own files,
+  carried by dpkg itself — so
+  the .deb build computes
+  shell_sources_hash over the
+  exact staged payload and
+  ships navi-apex-shell.stamp
+  in the package. A clean-root
+  gate unpacks the built .deb
+  and requires the launcher's
+  own verdict (shell_is_current:
+  current) with no installer
+  run and no hand-minting. Red
+  against the 0.10.3 .deb,
+  green against this one.
+- Owner rider (Alex, 2026-12-05,
+  a mid-flight amendment — not
+  one of the three defects):
+  her French voice is the
+  shipped default. A fresh
+  seat's voice now resolves to
+  ff_siwis (Siwis, the
+  catalogue's French female) —
+  VOICE_DEFAULTS in the bridge,
+  the page's fallback configs,
+  its "Default:" note, and the
+  in-app docs all say the
+  same. Amended the same night
+  on the operator's own seat
+  evidence (his config carried
+  Isabella, the old factory
+  default): a stored voice
+  equal to the old default is
+  no active choice and
+  MIGRATES to the French
+  default; a config holding
+  any other voice — an actual
+  selection — is untouched,
+  and an active pick is marked
+  (voice_chosen) so even a
+  deliberate Isabella stands.
+  The PTT bench gains section
+  V (five legs: fresh,
+  migration, non-default,
+  gap-fill, deliberate pick),
+  red against v0.10.3e, green
+  here. Full regression
+  802/802 (pyshell 91, +5 new;
+  ptt_bridge 36, +5 new).
+
 ## 0.10.3
 
 Release tag: v0.10.3e — the

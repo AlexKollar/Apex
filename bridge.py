@@ -447,16 +447,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.10.3"
+SHIPPED_VERSION = "0.10.4"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-05.103"
+BRIDGE_BUILD = "2026-12-05.104"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 103
+SHIPPED_BUILD_SEQ = 104
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -30639,10 +30639,24 @@ VOICE_DEFAULTS = {
     "enabled": True,
     "stt_model": "small.en",
     "tts_engine": "kokoro",
-    "tts_voice": "bf_isabella",
+    # v0.10.4e (owner rider, 2026-12-05): the shipped
+    # default is her French voice — ff_siwis, the
+    # catalogue's French female. A default only:
+    # voice_config() fills gaps from here, and a
+    # stored operator choice always outranks it.
+    "tts_voice": "ff_siwis",
     "rate": 1.0,
     "pitch": 1.0,
 }
+
+# The factory default through v0.10.3e. A stored voice
+# equal to it is no active choice (owner ruling,
+# v0.10.4e, amended on his own seat's evidence): it
+# migrates to the current default in voice_config().
+# save_voice_config() marks an active pick with
+# voice_chosen, so an operator who deliberately picks
+# even the old default keeps her.
+LEGACY_DEFAULT_VOICE = "bf_isabella"
 
 
 class VoiceUnavailable(Exception):
@@ -30661,7 +30675,13 @@ def voice_config(cfg):
     if tts.get("engine") in ("kokoro", "piper"):
         out["tts_engine"] = tts["engine"]
     if tts.get("voice"):
-        out["tts_voice"] = str(tts["voice"])
+        v = str(tts["voice"])
+        if v == LEGACY_DEFAULT_VOICE and not tts.get("voice_chosen"):
+            # Still carrying the old factory default:
+            # no active choice was ever made, so the
+            # current default applies (the migration).
+            v = VOICE_DEFAULTS["tts_voice"]
+        out["tts_voice"] = v
     for key in ("rate", "pitch"):
         try:
             val = float(tts.get(key))
@@ -30684,12 +30704,18 @@ def save_voice_config(patch):
     for key, val in patch.items():
         if key in VOICE_DEFAULTS:
             cur[key] = val
+    # An active voice pick is a choice, marked as one:
+    # without the mark, a stored bf_isabella reads as
+    # the old factory default and migrates (above).
+    chosen = bool(((cfg.get("voice") or {}).get("tts") or {}).get("voice_chosen")) \
+        or "tts_voice" in patch
     cfg["voice"] = {
         "enabled": bool(cur["enabled"]),
         "stt": {"engine": "faster-whisper", "model": cur["stt_model"]},
         "tts": {
             "engine": cur["tts_engine"],
             "voice": cur["tts_voice"],
+            "voice_chosen": chosen,
             "rate": cur["rate"],
             "pitch": cur["pitch"],
         },

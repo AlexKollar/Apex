@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Apex — standalone shell (Python, v0.10.3e).
+# Apex — standalone shell (Python, v0.10.4e).
 #
 # A single window on the dashboard the local bridge serves at
 # http://localhost:8675, in the house's own language now: the
