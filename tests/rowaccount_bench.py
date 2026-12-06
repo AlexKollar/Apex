@@ -124,16 +124,22 @@ def main():
     # reads back identically (flip / store / reload).
     r = mod.rowaccount_save_signin({"issuer": "not a url", "client_id": "x"})
     check("bad issuer refused by name", not r["ok"] and "issuer" in r["error"])
-    r = mod.rowaccount_save_signin({"issuer": issuer, "client_id": "bench-app-1"})
+    # v0.10.5e (#538): the flow sections configure the
+    # HOUSE app's id — under the misconfiguration doctrine
+    # it is the only id sign-in will start under, and the
+    # stub stands in for the house passport office.
+    bench_app = getattr(mod, "ROWACCOUNT_HOUSE_CLIENT_ID",
+                        "0879564ad95f650dd357cf429c35649e573180a9ef99ff5543adc9419385661a")
+    r = mod.rowaccount_save_signin({"issuer": issuer, "client_id": bench_app})
     check("settings save ok", r["ok"] and r["clientIdConfigured"] and r["issuer"] == issuer)
     again = mod.rowaccount_signin_config()
-    check("settings read back from store", again["issuer"] == issuer and again["client_id"] == "bench-app-1")
+    check("settings read back from store", again["issuer"] == issuer and again["client_id"] == bench_app)
 
     # 3. Discovery failure (dead issuer) refuses by name.
-    mod.rowaccount_save_signin({"issuer": "http://127.0.0.1:1", "client_id": "bench-app-1"})
+    mod.rowaccount_save_signin({"issuer": "http://127.0.0.1:1", "client_id": bench_app})
     r = mod.rowaccount_signin_start()
     check("dark passport office refuses by name", not r["ok"] and "local sign-in is unaffected" in r["error"], r.get("error", "")[:60])
-    mod.rowaccount_save_signin({"issuer": issuer, "client_id": "bench-app-1"})
+    mod.rowaccount_save_signin({"issuer": issuer, "client_id": bench_app})
 
     # 4. The full flow against the stub.
     r = mod.rowaccount_signin_start()
@@ -227,6 +233,47 @@ def main():
             continue
         for r in d["results"]:
             check("page/%s: %s" % (sc, r["label"]), r["pass"], r.get("evidence", ""))
+
+    # 10. v0.10.5e (#538): a misconfiguration is named at
+    # home. The house app's id is the expected default; a
+    # different id is named by the payload, refused at
+    # sign-in start BEFORE any passport-office traffic,
+    # and cannot be saved silently.
+    print("10: the misconfiguration named at home (#538)")
+    house = getattr(mod, "ROWACCOUNT_HOUSE_CLIENT_ID", "")
+    check("the bridge carries the house app's expected client id",
+          house == "0879564ad95f650dd357cf429c35649e573180a9ef99ff5543adc9419385661a", house[:12])
+    r = mod.rowaccount_save_signin({"client_id": house})
+    check("saving the house id is clean (no force needed)",
+          r["ok"] and r["clientId"] == house and r.get("clientIdMismatch") is False)
+    r = mod.rowaccount_save_signin({"client_id": "bench-other-app"})
+    check("a save toward a different app refuses BY NAME without force",
+          not r["ok"] and r.get("mismatch") is True and "different application" in r["error"],
+          r.get("error", "")[:80])
+    check("the refused save left the stored id standing",
+          mod.rowaccount_signin_config()["client_id"] == house)
+    r = mod.rowaccount_save_signin({"client_id": "bench-other-app", "force": True})
+    check("the deliberate save (force) lands — and the payload names the mismatch",
+          r["ok"] and r["clientId"] == "bench-other-app" and r.get("clientIdMismatch") is True
+          and r.get("expectedClientId") == house)
+    calls = []
+    real_http = mod._rowaccount_http
+    def counting_http(*a, **k):
+        calls.append(a)
+        return real_http(*a, **k)
+    mod._rowaccount_http = counting_http
+    try:
+        r = mod.rowaccount_signin_start()
+    finally:
+        mod._rowaccount_http = real_http
+    check("sign-in under a mismatch refuses BEFORE any passport-office traffic",
+          not r["ok"] and r.get("mismatch") is True and "different application" in r["error"]
+          and calls == [], "calls=%d" % len(calls))
+    r = mod.rowaccount_save_signin({"client_id": house})
+    check("restoring the house id clears the mismatch",
+          r["ok"] and r.get("clientIdMismatch") is False)
+    check("an empty id is unconfigured, not a mismatch",
+          getattr(mod, "rowaccount_client_id_mismatch", lambda c: None)("") is False)
 
     server.shutdown()
     failed = [label for label, ok in RESULTS if not ok]

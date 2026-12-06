@@ -184,14 +184,101 @@ class ShellPtt:
         self.err_path = None
         self.started_at = 0.0
         self.capped = False
+        self._resolution = None
 
     # -- seams -------------------------------------------------
     def _recorder_python(self):
-        venv = os.path.join(self.install_dir, "voice", "venv",
-                            "bin", "python")
-        if os.path.isfile(venv) and os.access(venv, os.X_OK):
-            return venv
-        return sys.executable
+        path, _condition = self.recorder_resolution()
+        return path
+
+    def recorder_resolution(self):
+        # v0.10.5e (#512): the recorder runs under the voice
+        # venv's Python — whichever tree's venv this seat
+        # actually has. Candidates in order: the shell's own
+        # tree (the zip install's venv stands beside it),
+        # then the per-user tree (${XDG_DATA_HOME:-
+        # ~/.local/share}/navi-apex) — the .deb's tree at
+        # /opt/navi-apex carries no venv, and a seat that
+        # ever ran the zip install holds a healthy one in
+        # the per-user tree. v0.10.4e looked ONLY beside
+        # itself and fell back to the system Python, which
+        # does not carry sounddevice — the banner then
+        # prescribed reinstalling the healthy venv it had
+        # never consulted. Each candidate is PROBED BY
+        # EXECUTION (import sounddevice) before it is
+        # trusted — the #229 doctrine. Returns
+        # (python, condition), the condition naming what
+        # was found, so a failure message can name it too:
+        #   "venv"         a venv Python that imports it
+        #   "venv-broken"  a venv Python stands there, the
+        #                  probe failed — the venv is the
+        #                  broken part
+        #   "none"         no venv in either tree
+        if self._resolution is not None:
+            return self._resolution
+        own = os.path.join(self.install_dir, "voice", "venv",
+                           "bin", "python")
+        candidates = [own]
+        data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(
+            os.path.expanduser("~"), ".local", "share")
+        user_tree = os.path.join(data_home, "navi-apex", "voice",
+                                 "venv", "bin", "python")
+        if os.path.abspath(user_tree) != os.path.abspath(own):
+            candidates.append(user_tree)
+        first_existing = None
+        for cand in candidates:
+            if os.path.isfile(cand) and os.access(cand, os.X_OK):
+                if first_existing is None:
+                    first_existing = cand
+                if self._python_has_sounddevice(cand):
+                    self._resolution = (cand, "venv")
+                    return self._resolution
+        if first_existing is not None:
+            self._resolution = (first_existing, "venv-broken")
+        else:
+            self._resolution = (sys.executable, "none")
+        return self._resolution
+
+    def _python_has_sounddevice(self, path):
+        try:
+            r = subprocess.run(
+                [path, "-c", "import sounddevice"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, timeout=10)
+            return r.returncode == 0
+        except Exception:
+            return False
+
+    def _recorder_import_error(self, detail):
+        # The recorder's Python could not import sounddevice
+        # (its exit 6). The remedy names the condition the
+        # resolution actually found — never a prescription
+        # for a different seat's problem (v0.10.5e, #512).
+        path, condition = self.recorder_resolution()
+        tail = detail or "the import failed"
+        if condition == "venv-broken":
+            return ("the shell could not open a microphone: her "
+                    "voice venv stands at %s, but its Python "
+                    "cannot import sounddevice — the venv "
+                    "itself is the broken part. Repair or "
+                    "reinstall her voice (Settings -> Voice, "
+                    "or re-run the installer and say yes at "
+                    "the voice step). (%s)" % (path, tail))
+        if condition == "none":
+            return ("the shell could not open a microphone: no "
+                    "voice venv stands on this seat — neither "
+                    "beside the app nor in the per-user tree — "
+                    "so the recorder ran under the system "
+                    "Python (%s), which does not carry "
+                    "sounddevice. Install her voice (Settings "
+                    "-> Voice, or re-run the installer and say "
+                    "yes at the voice step) and the recorder "
+                    "will run under the venv's Python. (%s)"
+                    % (path, tail))
+        return ("the shell could not open a microphone: the "
+                "recorder's Python (%s) passed the sounddevice "
+                "probe but could not import it when recording "
+                "started. (%s)" % (path, tail))
 
     def _post_stt(self, wav_bytes):
         data = json.dumps(
@@ -266,6 +353,13 @@ class ShellPtt:
             code = self.proc.returncode
             self.proc = None
             detail = self._helper_error()
+            if code == 6:
+                # The recorder's Python lacks sounddevice:
+                # the remedy is composed from the resolution
+                # state, naming the detected condition
+                # (v0.10.5e, #512).
+                return {"ok": False,
+                        "error": self._recorder_import_error(detail)}
             if code == 5:
                 detail = detail or "the recorder found no input device"
             return {"ok": False,

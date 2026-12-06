@@ -18,7 +18,11 @@
 #
 # Exit codes: 0 recorded · 3 the microphone could not be
 # opened (the words are on stderr) · 4 recorded, stopped by
-# the cap · 5 no input device / empty capture.
+# the cap · 5 no input device / empty capture · 6 this
+# Python cannot import sounddevice (v0.10.5e, #512: its
+# own code, so the shell composes the remedy from the
+# condition IT detected — which venv, if any, stands on
+# the seat — instead of this helper guessing).
 import argparse
 import os
 import struct
@@ -45,10 +49,9 @@ def main():
     try:
         import sounddevice as sd
     except Exception as e:
-        return fail(3, "the sounddevice package is not importable "
-                       "in the shell's recorder Python (%s) — her "
-                       "voice venv carries it; install her voice "
-                       "or repair the venv" % e)
+        return fail(6, "the sounddevice package is not importable "
+                       "in the shell's recorder Python (%s): %s"
+                       % (sys.executable, e))
 
     try:
         dev = sd.query_devices(kind="input")

@@ -882,6 +882,101 @@ def main():
     ptt.start(); r = ptt.stop()
     check("S10: a transcription door that does not answer is named", r.get("ok") is False and "didn't answer the transcription" in r.get("error", ""), str(r))
 
+    print("V: ShellPtt recorder resolution — the venv's Python, whichever tree holds it (v0.10.5e, #512)")
+    def fake_venv_python(path, good):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\nexit %d\n" % (0 if good else 1))
+        os.chmod(path, 0o755)
+
+    def make_bare_ptt(install_dir):
+        return mod.ShellPtt(shell_dir=os.path.join(tree, "shell"),
+                            install_dir=install_dir,
+                            popen=lambda *a, **k: None,
+                            poster=lambda wav: {"ok": True, "text": "x"},
+                            tmpdir=tempfile.mkdtemp(prefix="ptt-bench-"))
+
+    saved_xdg = os.environ.get("XDG_DATA_HOME")
+    try:
+        t1 = tempfile.mkdtemp(prefix="ptt-bench-")
+        own_py = os.path.join(t1, "voice", "venv", "bin", "python")
+        fake_venv_python(own_py, True)
+        os.environ["XDG_DATA_HOME"] = os.path.join(t1, "nope")
+        p = make_bare_ptt(t1)
+        res = getattr(p, "recorder_resolution", lambda: (None, "missing"))()
+        check("V1: a healthy own-tree venv is the recorder's Python", res == (own_py, "venv"), str(res))
+
+        t2 = tempfile.mkdtemp(prefix="ptt-bench-")
+        xdg2 = os.path.join(t2, "xdg")
+        user_py = os.path.join(xdg2, "navi-apex", "voice", "venv", "bin", "python")
+        fake_venv_python(user_py, True)
+        os.environ["XDG_DATA_HOME"] = xdg2
+        p = make_bare_ptt(t2)
+        res = getattr(p, "recorder_resolution", lambda: (None, "missing"))()
+        check("V2: a bare own tree (the .deb shape) finds the per-user tree's venv",
+              res == (user_py, "venv"), str(res))
+        check("V2b: _recorder_python returns that interpreter", p._recorder_python() == user_py,
+              p._recorder_python())
+
+        t3 = tempfile.mkdtemp(prefix="ptt-bench-")
+        own3 = os.path.join(t3, "voice", "venv", "bin", "python")
+        fake_venv_python(own3, False)
+        xdg3 = os.path.join(t3, "xdg")
+        user3 = os.path.join(xdg3, "navi-apex", "voice", "venv", "bin", "python")
+        fake_venv_python(user3, True)
+        os.environ["XDG_DATA_HOME"] = xdg3
+        p = make_bare_ptt(t3)
+        res = getattr(p, "recorder_resolution", lambda: (None, "missing"))()
+        check("V3: a broken own venv yields to the healthy per-user venv (probed by execution)",
+              res == (user3, "venv"), str(res))
+
+        os.environ["XDG_DATA_HOME"] = os.path.join(t3, "nope")
+        p = make_bare_ptt(t3)
+        res = getattr(p, "recorder_resolution", lambda: (None, "missing"))()
+        check("V4: a lone broken venv resolves as venv-broken, under the venv's own Python",
+              res == (own3, "venv-broken"), str(res))
+
+        t5 = tempfile.mkdtemp(prefix="ptt-bench-")
+        os.environ["XDG_DATA_HOME"] = os.path.join(t5, "xdg")
+        p = make_bare_ptt(t5)
+        res = getattr(p, "recorder_resolution", lambda: (None, "missing"))()
+        check("V5: no venv anywhere resolves as none, under the system Python",
+              res[1] == "none" and res[0] == sys.executable, str(res))
+
+        def make_exit6_ptt(install_dir):
+            def popen(argv, stdout=None, stderr=None):
+                out = argv[argv.index("--out") + 1]
+                flag = argv[argv.index("--stop-flag") + 1]
+                pr = FakeProc("happy", out, flag)
+                pr.returncode = 6
+                if stderr is not None:
+                    stderr.write(b"the sounddevice package is not importable in the shell's recorder Python (bench): No module named 'sounddevice'\n")
+                    stderr.flush()
+                return pr
+            return mod.ShellPtt(shell_dir=os.path.join(tree, "shell"),
+                                install_dir=install_dir, popen=popen,
+                                poster=lambda wav: {"ok": True, "text": "x"},
+                                tmpdir=tempfile.mkdtemp(prefix="ptt-bench-"))
+
+        os.environ["XDG_DATA_HOME"] = os.path.join(t5, "xdg")
+        p = make_exit6_ptt(t5)
+        r = p.start()
+        check("V6: with no venv, the refusal names the missing venv — install, not repair",
+              r.get("ok") is False and "no voice venv stands on this seat" in r.get("error", ""), str(r))
+        os.environ["XDG_DATA_HOME"] = os.path.join(t3, "nope")
+        p = make_exit6_ptt(t3)
+        r = p.start()
+        check("V7: with a broken venv, the refusal names the venv as the broken part",
+              r.get("ok") is False and "the venv itself is the broken part" in r.get("error", ""), str(r))
+        rec_src = open(os.path.join(tree, "shell", "ptt_recorder.py"), encoding="utf-8").read()
+        check("V8: the shipped recorder gives the import failure its own exit code (6) and carries no blanket prescription",
+              "fail(6," in rec_src and "or repair the venv" not in rec_src)
+    finally:
+        if saved_xdg is None:
+            os.environ.pop("XDG_DATA_HOME", None)
+        else:
+            os.environ["XDG_DATA_HOME"] = saved_xdg
+
     print("J: bridge_shim.js — the invoke contract under Node")
     shim = open(os.path.join(tree, "shell", "bridge_shim.js"), encoding="utf-8").read()
     driver = r"""
@@ -917,7 +1012,7 @@ Promise.all([out.resolved, out.rejected]).then(([a, b]) => {
         j = json.loads(p.stdout.strip().splitlines()[-1])
     except Exception:
         j = {}
-    check("J1: the shim advertises the Python shell and its mic", j.get("flags") == {"python": True, "ptt": True, "shell": "0.10.4"}, json.dumps(j.get("flags")))
+    check("J1: the shim advertises the Python shell and its mic", j.get("flags") == {"python": True, "ptt": True, "shell": "0.10.5"}, json.dumps(j.get("flags")))
     check("J2: an invoke posts {id, cmd, args} to the shell's handler", (j.get("msg") or {}).get("cmd") == "open_docs_window" and isinstance((j.get("msg") or {}).get("id"), int), json.dumps(j.get("msg")))
     check("J3: a resolve lands the value on the promise", (j.get("resolved") or {}).get("ok") is True, json.dumps(j.get("resolved")))
     check("J4: a reject carries the shell's STRING verbatim (the page names strings)", (j.get("rejected") or {}).get("ok") is False and (j.get("rejected") or {}).get("e") == "the shell could not open a microphone: bench words", json.dumps(j.get("rejected")))

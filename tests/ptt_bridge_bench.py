@@ -58,7 +58,7 @@ the bridge's own code.
 Usage: python3 tests/ptt_bridge_bench.py [bridge.py path]
 Exit 0 = all pass; 1 = a failure (named).
 """
-import importlib.util, io, json, os, shutil, sys, tempfile, time, types, wave
+import contextlib, importlib.util, io, json, os, shutil, subprocess, sys, tempfile, threading, time, types, wave
 
 RESULTS = []
 def check(label, cond, evidence=""):
@@ -79,24 +79,32 @@ import numpy as np
 RATE = 8000
 
 class FakeStream:
-    def __init__(self, samplerate=None, channels=None, dtype=None, callback=None):
+    def __init__(self, samplerate=None, channels=None, dtype=None, callback=None, hang=False):
         self.rate = samplerate; self.channels = channels
         self.callback = callback; self.started = False; self.closed = False
+        # v0.10.5e (#512): the hang mode the original
+        # prescription named — stop()/close() block until
+        # the bench releases them, the way a wedged
+        # PortAudio stop blocks forever.
+        self.hang = hang; self.release = threading.Event()
     def start(self): self.started = True
-    def stop(self): pass
-    def close(self): self.closed = True
+    def stop(self):
+        if self.hang: self.release.wait(30)
+    def close(self):
+        if self.hang: self.release.wait(30)
+        self.closed = True
     def push(self, seconds=0.1, amp=0.5):
         n = int(self.rate * seconds)
         block = np.full((n, 1), amp, dtype=np.float32)
         self.callback(block, n, None, None)
 
 class FakeSD(types.SimpleNamespace):
-    def __init__(self, fail=False):
-        self.fail = fail; self.streams = []
+    def __init__(self, fail=False, hang=False):
+        self.fail = fail; self.hang = hang; self.streams = []
         def InputStream(**kw):
             if self.fail:
                 raise RuntimeError("no input device (bench)")
-            s = FakeStream(**kw); self.streams.append(s); return s
+            s = FakeStream(hang=self.hang, **kw); self.streams.append(s); return s
         self.InputStream = InputStream
     def query_devices(self, kind=None):
         return {"default_samplerate": RATE, "max_input_channels": 1}
@@ -230,6 +238,152 @@ def main():
     after = tree_files(tmp)
     check("R7: no file appeared or vanished in the install tree", after == before,
           "added=%s removed=%s" % (sorted(after - before), sorted(before - after)))
+
+    print("W: the migration through the REAL serving path (v0.10.5e, #537) —")
+    print("   fixture config files on disk, load_config(), voice_status()")
+    cfg_dir = os.path.dirname(mod.CONFIG_PATH)
+    os.makedirs(cfg_dir, exist_ok=True)
+
+    def serve(fixture):
+        with open(mod.CONFIG_PATH, "w") as f:
+            json.dump(fixture, f)
+        try:
+            return mod.voice_status(mod.load_config())["config"]
+        except Exception as e:
+            # A shape the serving path cannot even READ is a
+            # verdict, not a bench crash (on the 0.10.4
+            # bridge a bare-string section raises inside
+            # voice_config — the page's voice call dies).
+            return {"tts_voice": "<unreadable: %s>" % e,
+                    "rate": -1, "pitch": -1}
+
+    c = serve({"voice": {"enabled": True,
+                         "stt": {"engine": "faster-whisper", "model": "small.en"},
+                         "tts": {"engine": "kokoro", "voice": "bf_isabella",
+                                 "rate": 1.0, "pitch": 1.0}}})
+    check("W1: the textbook nested shape (every build's own writer) migrates through the serving path",
+          c["tts_voice"] == "ff_siwis", c["tts_voice"])
+    check("W1b: its stored rate/pitch stand (defaults fill gaps, they do not migrate values)",
+          c["rate"] == 1.0 and c["pitch"] == 1.0, "rate=%s pitch=%s" % (c["rate"], c["pitch"]))
+    c = serve({"voice": {"enabled": True, "stt_model": "small.en",
+                         "tts_engine": "kokoro", "tts_voice": "bf_isabella",
+                         "rate": 1.2, "pitch": 0.9}})
+    check("W2: the flat API shape (a voice.json restored verbatim, a hand plant) migrates too",
+          c["tts_voice"] == "ff_siwis" and c["rate"] == 1.2 and c["pitch"] == 0.9,
+          "%s rate=%s pitch=%s" % (c["tts_voice"], c["rate"], c["pitch"]))
+    c = serve({"voice": "bf_isabella"})
+    check("W3: a bare-string voice section migrates", c["tts_voice"] == "ff_siwis", c["tts_voice"])
+    c = serve({"voice": {"tts": "bf_isabella"}})
+    check("W4: a bare-string tts migrates", c["tts_voice"] == "ff_siwis", c["tts_voice"])
+    c = serve({"voice": {"tts_voice": "bf_isabella", "voice_chosen": True}})
+    check("W5: a flat shape's chosen mark is honored — the deliberate old default stands",
+          c["tts_voice"] == "bf_isabella", c["tts_voice"])
+    c = serve({"voice": {"tts": {"voice": "bf_isabella", "voice_chosen": True}}})
+    check("W6: the nested chosen mark is honored through the serving path",
+          c["tts_voice"] == "bf_isabella", c["tts_voice"])
+    c = serve({"voice": {"tts": {"voice": "af_heart"}}})
+    check("W7: a non-default voice is untouched through the serving path",
+          c["tts_voice"] == "af_heart", c["tts_voice"])
+    c = serve({})
+    check("W8: a fresh config serves the shipped defaults — Siwis at Speed 1.15 / Pitch 1.05 (item 4)",
+          c["tts_voice"] == "ff_siwis" and c["rate"] == 1.15 and c["pitch"] == 1.05,
+          "%s rate=%s pitch=%s" % (c["tts_voice"], c["rate"], c["pitch"]))
+
+    migrate = getattr(mod, "voice_migrate_on_startup", None)
+    check("W9: the bridge carries the persisted startup migration", migrate is not None)
+    if migrate is not None:
+        with open(mod.CONFIG_PATH, "w") as f:
+            json.dump({"voice": {"tts_voice": "bf_isabella", "rate": 1.2}}, f)
+        moved = migrate(mod.load_config())
+        with open(mod.CONFIG_PATH) as f:
+            on_disk = json.load(f)
+        check("W9b: the startup migration rewrites a flat-shape legacy default in the current nested shape",
+              moved is True and on_disk["voice"]["tts"]["voice"] == "ff_siwis"
+              and on_disk["voice"]["tts"]["rate"] == 1.2,
+              json.dumps(on_disk.get("voice"))[:120])
+        with open(mod.CONFIG_PATH, "w") as f:
+            json.dump({"voice": {"tts": {"voice": "bf_isabella", "voice_chosen": True}}}, f)
+        with open(mod.CONFIG_PATH, "rb") as f:
+            bytes_before = f.read()
+        moved = migrate(mod.load_config())
+        with open(mod.CONFIG_PATH, "rb") as f:
+            bytes_after = f.read()
+        check("W10: the startup migration stands down for a chosen voice — the file is byte-alone",
+              moved is False and bytes_after == bytes_before)
+
+    print("H: the hanging device (v0.10.5e, #512) — the stop answers anyway")
+    hang_sd = FakeSD(hang=True)
+    sys.modules["sounddevice"] = hang_sd
+    real_wd = getattr(mod, "PTT_REC_CLOSE_WATCHDOG", None)
+    if real_wd is not None:
+        mod.PTT_REC_CLOSE_WATCHDOG = 1.0
+    buf = io.StringIO()
+    try:
+        r = mod.ptt_rec_start(VC)
+        check("H1: start ok against the hanging device", r.get("ok") is True)
+        hang_sd.streams[-1].push(0.2)
+        t0 = time.time()
+        with contextlib.redirect_stdout(buf):
+            r = mod.ptt_rec_stop(VC)
+        dt = time.time() - t0
+        check("H2: stop answers in bounded time despite the hang, transcript in hand",
+              r.get("ok") is True and r.get("text") == "bridge heard the words" and dt < 4.0,
+              "dt=%.2fs" % dt)
+        check("H3: the abandoned close is logged, in words",
+              "did not close within" in buf.getvalue(), buf.getvalue().strip().splitlines()[-1][:100] if buf.getvalue().strip() else "")
+        check("H4: the machine is idle after the abandoned close", mod._PTT_REC["state"] == "idle")
+        hang_sd.streams[-1].release.set()
+    finally:
+        if real_wd is not None:
+            mod.PTT_REC_CLOSE_WATCHDOG = real_wd
+        sys.modules["sounddevice"] = good_sd
+
+    print("O: capture stats logged BEFORE transcription (v0.10.5e, #512)")
+    def mark_transcribe(audio, vc):
+        print("BENCH-TRANSCRIBE-MARK")
+        return "bridge heard the words"
+    mod.transcribe_audio = mark_transcribe
+    buf = io.StringIO()
+    r = mod.ptt_rec_start(VC)
+    good_sd.streams[-1].push(0.2)
+    with contextlib.redirect_stdout(buf):
+        r = mod.ptt_rec_stop(VC)
+    out = buf.getvalue()
+    mod.transcribe_audio = fake_transcribe
+    check("O1: the stop still answers with the transcript", r.get("ok") is True and r.get("text") == "bridge heard the words")
+    check("O2: the capture-stats line precedes the transcription call in the log",
+          -1 < out.find("captured,") < out.find("BENCH-TRANSCRIBE-MARK"),
+          "stats@%d mark@%d" % (out.find("captured,"), out.find("BENCH-TRANSCRIBE-MARK")))
+
+    print("T: the cross-tree takeover claim (v0.10.5e, #537)")
+    claim = getattr(mod, "claim_takeover", None)
+    check("T1: the bridge carries the cross-tree takeover claim", claim is not None)
+    if claim is not None:
+        old_tree = tempfile.mkdtemp(prefix="pttbench-oldtree-")
+        fake_bridge = os.path.join(old_tree, "bridge.py")
+        with open(fake_bridge, "w") as f:
+            f.write("import time\ntime.sleep(60)\n")
+        proc = subprocess.Popen([sys.executable, fake_bridge])
+        own_pid_file = os.path.join(tmp, "claim-own.pid")
+        real_pid_path = mod.PID_PATH
+        mod.PID_PATH = own_pid_file
+        try:
+            time.sleep(0.2)
+            claim(proc.pid)
+            with open(os.path.join(old_tree, "bridge.pid")) as f:
+                claimed = f.read().strip()
+            check("T2: the claim lands in the INCUMBENT's tree pid file (the one its watchdog reads)",
+                  claimed == str(os.getpid()), claimed)
+            with open(own_pid_file) as f:
+                own = f.read().strip()
+            check("T3: the claim also lands in this tree's own pid file", own == str(os.getpid()), own)
+            check("T4: the incumbent's tree is read off its own command line",
+                  mod.incumbent_tree_dir(proc.pid) == old_tree,
+                  str(mod.incumbent_tree_dir(proc.pid)))
+        finally:
+            mod.PID_PATH = real_pid_path
+            proc.terminate()
+            proc.wait(timeout=5)
 
     mod.transcribe_audio = real_transcribe
     failed = [l for l, ok in RESULTS if not ok]

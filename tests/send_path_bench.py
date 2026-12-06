@@ -207,6 +207,23 @@ def main():
     check("D1: sendChat's liveShell call is followed by a .catch (the functional shell-failure proof is the session road — page harness 'shell-session-fail')",
           i != -1 and ".catch(" in seg[i:i + 1600])
 
+    print("W: the warning palette (v0.10.5e) — Row tones, no raw yellow in the warning family")
+    page_lines = page.splitlines()
+    root_line = next((l for l in page_lines if l.strip().startswith(":root")), "")
+    check("W1: the default theme's warning amber is the Row palette's amber #FFB454",
+          "--am:#FFB454" in root_line, root_line[:100])
+    check("W2: the default theme's danger is the Row palette's danger #E05C6B",
+          "--red:#E05C6B" in root_line)
+    body = "\n".join(page_lines[40:])
+    bad = [t for t in ("#f5b544", "#f87171", "#fca5a5", "color:yellow", "#ffff00") if t in body]
+    check("W3: no off-palette warning hex survives anywhere past the theme definitions",
+          not bad, "found=%s" % bad)
+    check("W4: the voice-message banner (the sounddevice banner's surface) speaks var(--am)",
+          "style='border-color:var(--am);color:var(--am)'>\" + esc(voiceMsg)" in page)
+    check("W5: the page's voice fallbacks carry the shipped defaults (Siwis, 1.15 / 1.05)",
+          page.count('tts_voice: "ff_siwis", rate: 1.15, pitch: 1.05') == 3,
+          "count=%d" % page.count('tts_voice: "ff_siwis", rate: 1.15, pitch: 1.05'))
+
     print("E: page harness — the real page, the diagnosis's cases")
     harness = os.path.join(repo, "tests", "page_send_harness.js")
     scenarios = ["mesh-send", "local-stopped", "local-running", "shell-session-fail",

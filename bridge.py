@@ -447,16 +447,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.10.4"
+SHIPPED_VERSION = "0.10.5"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-05.104"
+BRIDGE_BUILD = "2026-12-06.105"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 104
+SHIPPED_BUILD_SEQ = 105
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -24222,7 +24222,42 @@ def github_status_payload(cfg):
 ROWACCOUNT_SIGNIN_PATH = os.path.join(ROOT, "config", "rowaccount-signin.json")
 ROWACCOUNT_LINK_PATH = os.path.join(ROOT, "config", "rowaccount-link.json")
 ROWACCOUNT_DEFAULT_ISSUER = "https://git.nocturnerow.com"
+# v0.10.5e (#538): the house deployment's own app — "Nocturne
+# Row Apex", registered once at the house GitLab (public
+# PKCE client; this id is a public identifier, not a
+# secret, and it ships in the seed config). It is the
+# EXPECTED client id for this deployment: a seat whose
+# configured id differs is configured for a DIFFERENT
+# application (the field case: the Rockport web app's id
+# stood in this file, and GitLab's bare "redirect URI not
+# valid" was the only diagnosis the seat ever got). The
+# status payload names the mismatch, sign-in refuses to
+# start under it, and a settings save cannot move the id
+# away from the house app silently (see
+# rowaccount_save_signin).
+ROWACCOUNT_HOUSE_CLIENT_ID = "0879564ad95f650dd357cf429c35649e573180a9ef99ff5543adc9419385661a"
 _rowaccount_flow = {}
+
+
+def rowaccount_client_id_mismatch(client_id):
+    # A configured id that is not the house app's. An EMPTY
+    # id is not a mismatch — it is the unconfigured state,
+    # which the card already names as its own thing.
+    return bool(client_id) and client_id != ROWACCOUNT_HOUSE_CLIENT_ID
+
+
+def rowaccount_mismatch_error(client_id):
+    return ("this seat's Row Account is configured for a "
+            "different application: %s… — expected the "
+            "Nocturne Row Apex app (%s…). The passport "
+            "office would refuse the sign-in (its redirect "
+            "URI is registered to the other app), so Apex "
+            "names it here instead. Set the client id to "
+            "the Nocturne Row Apex app's, or save the "
+            "different id deliberately from the card's "
+            "settings if this seat truly belongs to another "
+            "deployment."
+            % (str(client_id)[:8], ROWACCOUNT_HOUSE_CLIENT_ID[:8]))
 
 
 def _rowaccount_esc(text):
@@ -24258,7 +24293,21 @@ def rowaccount_save_signin(patch):
         if iss:
             cur["issuer"] = iss
     if patch.get("client_id") is not None:
-        cur["client_id"] = str(patch.get("client_id") or "").strip()[:120]
+        new_id = str(patch.get("client_id") or "").strip()[:120]
+        if new_id != cur["client_id"] \
+                and rowaccount_client_id_mismatch(new_id) \
+                and not patch.get("force"):
+            # v0.10.5e (#538): no silent overwrite. A save
+            # that would point this seat's Row Account at a
+            # different application is refused BY NAME; the
+            # deliberate road stays open — the card asks the
+            # operator to confirm and re-saves with force —
+            # but no setup path, this one included, moves
+            # the id without the operator hearing about it.
+            return {"ok": False,
+                    "error": "Not saved: " + rowaccount_mismatch_error(new_id),
+                    "mismatch": True}
+        cur["client_id"] = new_id
     try:
         os.makedirs(os.path.dirname(ROWACCOUNT_SIGNIN_PATH), exist_ok=True)
         with open(ROWACCOUNT_SIGNIN_PATH, "w") as f:
@@ -24321,6 +24370,16 @@ def rowaccount_signin_start():
     sc = rowaccount_signin_config()
     if not sc["client_id"]:
         return {"ok": False, "error": "No Row Account OAuth client id is configured on this seat, so sign-in can't start. Register the app once at the house GitLab (see the card), then set its client id — a public identifier, not a secret. The local operator sign-in is unaffected."}
+    if rowaccount_client_id_mismatch(sc["client_id"]):
+        # v0.10.5e (#538): named at home, BEFORE any
+        # discovery call or browser window — the refusal
+        # the passport office would eventually give ("the
+        # redirect URI is not valid") is spoken here, in
+        # words, with both ids on the table.
+        return {"ok": False,
+                "error": "Row Account sign-in can't start: "
+                         + rowaccount_mismatch_error(sc["client_id"]),
+                "mismatch": True}
     doc, err = _rowaccount_discovery(sc["issuer"])
     if err:
         return {"ok": False, "error": err}
@@ -24754,6 +24813,8 @@ def rowaccount_status_payload():
         "issuer": sc["issuer"],
         "clientId": sc["client_id"],
         "clientIdConfigured": bool(sc["client_id"]),
+        "clientIdMismatch": rowaccount_client_id_mismatch(sc["client_id"]),
+        "expectedClientId": ROWACCOUNT_HOUSE_CLIENT_ID,
         "redirectUri": rowaccount_redirect_uri(),
         "linked": link is not None,
         "link": ({
@@ -30645,8 +30706,13 @@ VOICE_DEFAULTS = {
     # voice_config() fills gaps from here, and a
     # stored operator choice always outranks it.
     "tts_voice": "ff_siwis",
-    "rate": 1.0,
-    "pitch": 1.0,
+    # v0.10.5e (Alex's ruling, 2026-12-05): her shipped
+    # speed and pitch — Speed 1.15x, Pitch 1.05x. Factory
+    # defaults only, exactly like the voice itself: a
+    # stored operator value inside the clamp always
+    # outranks them and is never migrated.
+    "rate": 1.15,
+    "pitch": 1.05,
 }
 
 # The factory default through v0.10.3e. A stored voice
@@ -30663,33 +30729,121 @@ class VoiceUnavailable(Exception):
     pass
 
 
+def _voice_stored(cfg):
+    # The stored voice section, read across every shape it
+    # has ever been written in (v0.10.5e, #537). The nested
+    # shape — {stt:{model}, tts:{engine, voice, rate,
+    # pitch, voice_chosen}} — is the only one any build's
+    # own writer produces, but the section also ARRIVES by
+    # other roads: a backup's voice.json is restored
+    # verbatim by the import, and the flat API shape
+    # ({tts_voice, rate, ...} — the shape voice_status
+    # serves and save_voice_config patches) is what a hand
+    # restore or an outside tool most plausibly plants; a
+    # bare string section, or a bare-string tts, is the
+    # minimal hand edit. v0.10.4e's migration read ONLY
+    # the nested shape, so on a seat whose section stood
+    # in any other shape the old factory default was
+    # invisible to it — the migration must therefore
+    # resolve the stored voice across all of them BEFORE
+    # it judges. Returns the flat field dict voice_config
+    # consumes; nested values win where both shapes speak.
+    raw = cfg.get("voice") if isinstance(cfg, dict) else None
+    if isinstance(raw, str):
+        raw = {"tts": {"voice": raw}}
+    if not isinstance(raw, dict):
+        raw = {}
+    stt = raw.get("stt")
+    if not isinstance(stt, dict):
+        stt = {}
+    tts = raw.get("tts")
+    if isinstance(tts, str):
+        tts = {"voice": tts}
+    if not isinstance(tts, dict):
+        tts = {}
+
+    def pick(*vals):
+        for v in vals:
+            if v is not None and v != "":
+                return v
+        return None
+
+    return {
+        "enabled": raw.get("enabled"),
+        "stt_model": pick(stt.get("model"), raw.get("stt_model")),
+        "tts_engine": pick(tts.get("engine"), raw.get("tts_engine")),
+        "tts_voice": pick(tts.get("voice"), raw.get("tts_voice")),
+        "rate": pick(tts.get("rate"), raw.get("rate")),
+        "pitch": pick(tts.get("pitch"), raw.get("pitch")),
+        "voice_chosen": bool(tts.get("voice_chosen")
+                             or raw.get("voice_chosen")
+                             or raw.get("tts_voice_chosen")),
+    }
+
+
 def voice_config(cfg):
-    raw = cfg.get("voice") or {}
-    stt = raw.get("stt") or {}
-    tts = raw.get("tts") or {}
+    stored = _voice_stored(cfg)
     out = dict(VOICE_DEFAULTS)
-    if isinstance(raw.get("enabled"), bool):
-        out["enabled"] = raw["enabled"]
-    if stt.get("model"):
-        out["stt_model"] = str(stt["model"])
-    if tts.get("engine") in ("kokoro", "piper"):
-        out["tts_engine"] = tts["engine"]
-    if tts.get("voice"):
-        v = str(tts["voice"])
-        if v == LEGACY_DEFAULT_VOICE and not tts.get("voice_chosen"):
-            # Still carrying the old factory default:
-            # no active choice was ever made, so the
-            # current default applies (the migration).
+    if isinstance(stored["enabled"], bool):
+        out["enabled"] = stored["enabled"]
+    if stored["stt_model"]:
+        out["stt_model"] = str(stored["stt_model"])
+    if stored["tts_engine"] in ("kokoro", "piper"):
+        out["tts_engine"] = stored["tts_engine"]
+    if stored["tts_voice"]:
+        v = str(stored["tts_voice"])
+        if v == LEGACY_DEFAULT_VOICE and not stored["voice_chosen"]:
+            # Still carrying the old factory default —
+            # in ANY shape it was written in: no active
+            # choice was ever made, so the current
+            # default applies (the migration).
             v = VOICE_DEFAULTS["tts_voice"]
         out["tts_voice"] = v
     for key in ("rate", "pitch"):
         try:
-            val = float(tts.get(key))
+            val = float(stored[key])
             if 0.5 <= val <= 2.0:
                 out[key] = val
         except (TypeError, ValueError):
             pass
     return out
+
+
+def voice_migrate_on_startup(cfg):
+    # v0.10.5e (#537): the migration, persisted. voice_config
+    # resolves the current default on every read, but the
+    # FILE keeps carrying the old factory default until
+    # some save rewrites the section — and other readers
+    # (a backup export, a sync snapshot) read the file, not
+    # the resolution. At the new build's first start, when
+    # the stored voice IS the old factory default and no
+    # choice was ever marked — in any shape — the section
+    # is rewritten once, in the current nested shape, with
+    # every other resolved field preserved. A chosen voice
+    # and every non-default voice are left exactly as they
+    # stand. Returns True when it rewrote the section.
+    stored = _voice_stored(cfg)
+    if not stored["tts_voice"] \
+            or str(stored["tts_voice"]) != LEGACY_DEFAULT_VOICE \
+            or stored["voice_chosen"]:
+        return False
+    resolved = voice_config(cfg)
+    cfg["voice"] = {
+        "enabled": resolved["enabled"],
+        "stt": {"engine": "faster-whisper",
+                "model": resolved["stt_model"]},
+        "tts": {"engine": resolved["tts_engine"],
+                "voice": resolved["tts_voice"],
+                "rate": resolved["rate"],
+                "pitch": resolved["pitch"]},
+    }
+    save_config(cfg)
+    print("Navi voice: this seat's stored voice was the old "
+          "factory default (" + LEGACY_DEFAULT_VOICE + ") with "
+          "no choice ever marked — migrated to the shipped "
+          "default (" + resolved["tts_voice"] + ") and the "
+          "config rewritten in the current shape.", flush=True)
+    return True
 
 
 def save_voice_config(patch):
@@ -30707,7 +30861,7 @@ def save_voice_config(patch):
     # An active voice pick is a choice, marked as one:
     # without the mark, a stored bf_isabella reads as
     # the old factory default and migrates (above).
-    chosen = bool(((cfg.get("voice") or {}).get("tts") or {}).get("voice_chosen")) \
+    chosen = _voice_stored(cfg)["voice_chosen"] \
         or "tts_voice" in patch
     cfg["voice"] = {
         "enabled": bool(cur["enabled"]),
@@ -31302,12 +31456,35 @@ def _ptt_rec_rate(sd):
     return 16000
 
 
-def _ptt_rec_close_stream():
-    # Caller holds _PTT_REC_LOCK. The stream is closed and
-    # forgotten; the captured blocks are NOT touched here.
+PTT_REC_CLOSE_WATCHDOG = 5.0
+
+
+def _ptt_rec_detach_stream():
+    # Caller holds _PTT_REC_LOCK. The stream is forgotten
+    # and handed back; the captured blocks are NOT touched
+    # here. The close itself happens OUTSIDE the lock, in
+    # _ptt_rec_close_stream_guarded: v0.10.5e (#512) — a
+    # PortAudio stop that hangs must not wedge the caller
+    # while it holds the lock (the original wedge shape:
+    # the stop request thread held _PTT_REC_LOCK across a
+    # foreign call that never returned, and every later
+    # voice act queued behind it forever).
     stream = _PTT_REC.get("stream")
     _PTT_REC["stream"] = None
-    if stream is not None:
+    return stream
+
+
+def _ptt_rec_close_stream_guarded(stream):
+    # The close runs on its own daemon thread under a
+    # watchdog. If it answers, nothing more is said; if it
+    # hangs past the watchdog, the abandonment is LOGGED
+    # and the caller proceeds — the capture stands, the
+    # state machine is already free, and the device frees
+    # whenever the stuck call unwinds.
+    if stream is None:
+        return
+
+    def _close():
         try:
             stream.stop()
         except Exception:
@@ -31316,6 +31493,16 @@ def _ptt_rec_close_stream():
             stream.close()
         except Exception:
             pass
+
+    t = threading.Thread(target=_close, daemon=True)
+    t.start()
+    t.join(PTT_REC_CLOSE_WATCHDOG)
+    if t.is_alive():
+        print("Navi voice: the microphone stream did not "
+              "close within %.0f s — the close is abandoned "
+              "in place and the capture proceeds; the state "
+              "machine is free either way."
+              % PTT_REC_CLOSE_WATCHDOG, flush=True)
 
 
 def _ptt_rec_cap_hit():
@@ -31326,10 +31513,11 @@ def _ptt_rec_cap_hit():
     with _PTT_REC_LOCK:
         if _PTT_REC["state"] != "recording":
             return
-        _ptt_rec_close_stream()
+        stream = _ptt_rec_detach_stream()
         _PTT_REC["state"] = "ready"
         _PTT_REC["capped"] = True
         _PTT_REC["timer"] = None
+    _ptt_rec_close_stream_guarded(stream)
     print("Navi voice: bridge-side recording hit the %s-second "
           "cap and stopped there — the captured part stands "
           "ready to transcribe." % PTT_REC_CAP_SECONDS, flush=True)
@@ -31353,11 +31541,31 @@ def ptt_rec_start(vc):
     try:
         import sounddevice as sd
     except Exception as e:
+        # v0.10.5e (#512): the message names the condition
+        # it actually detected. Two different seats land
+        # here: a venv stands beside this bridge and was
+        # adopted, yet the package is missing from it (the
+        # venv itself is the broken part — repair IS the
+        # prescription), or no venv stands beside this
+        # bridge at all, so the bridge's own Python was
+        # never given the package (install is).
+        if VOICE_VENV_SITE_PACKAGES:
+            return {"ok": False,
+                    "error": "the bridge could not open a microphone: "
+                             "the sounddevice package is not importable "
+                             "in her voice venv (adopted at %s; the "
+                             "bridge runs under %s) — the venv itself "
+                             "is missing the package. Repair or "
+                             "reinstall her voice: %s"
+                             % (VOICE_VENV_SITE_PACKAGES, sys.executable,
+                                VOICE_INSTALL_HINT)}
         return {"ok": False,
                 "error": "the bridge could not open a microphone: "
                          "the sounddevice package is not importable "
-                         "in her voice venv (%s). %s"
-                         % (e, VOICE_INSTALL_HINT)}
+                         "in the bridge's Python (%s), and no voice "
+                         "venv stands beside this bridge to adopt — "
+                         "the package was never installed for it. %s"
+                         % (sys.executable, VOICE_INSTALL_HINT)}
     try:
         rate = _ptt_rec_rate(sd)
         stream = sd.InputStream(samplerate=rate, channels=1,
@@ -31367,29 +31575,28 @@ def ptt_rec_start(vc):
     except Exception as e:
         return {"ok": False,
                 "error": "the bridge could not open a microphone: %s" % e}
+    race_lost = False
     with _PTT_REC_LOCK:
         if _PTT_REC["state"] != "idle":
             # A second start won the race while the device was
-            # opening — close this stream and name it.
-            try:
-                stream.stop()
-            except Exception:
-                pass
-            try:
-                stream.close()
-            except Exception:
-                pass
-            return {"ok": False,
-                    "error": "A recording is already running on the "
-                             "bridge — send it, or let it reach its "
-                             "cap, before starting another."}
-        _PTT_REC.update({"state": "recording", "stream": stream,
-                         "blocks": [], "started": time.time(),
-                         "rate": rate, "capped": False})
-        timer = threading.Timer(PTT_REC_CAP_SECONDS, _ptt_rec_cap_hit)
-        timer.daemon = True
-        timer.start()
-        _PTT_REC["timer"] = timer
+            # opening — this stream is the loser's; it is
+            # closed below, outside the lock and under the
+            # same watchdog as every close (v0.10.5e, #512).
+            race_lost = True
+        else:
+            _PTT_REC.update({"state": "recording", "stream": stream,
+                             "blocks": [], "started": time.time(),
+                             "rate": rate, "capped": False})
+            timer = threading.Timer(PTT_REC_CAP_SECONDS, _ptt_rec_cap_hit)
+            timer.daemon = True
+            timer.start()
+            _PTT_REC["timer"] = timer
+    if race_lost:
+        _ptt_rec_close_stream_guarded(stream)
+        return {"ok": False,
+                "error": "A recording is already running on the "
+                         "bridge — send it, or let it reach its "
+                         "cap, before starting another."}
     print("Navi voice: bridge-side recording started — the bridge "
           "holds the mic (device opened, %d Hz)." % rate, flush=True)
     return {"ok": True, "recording": True}
@@ -31419,13 +31626,14 @@ def ptt_rec_stop(vc):
     # {ok, text} (plus capped/seconds/bytes for the record),
     # or a named refusal. The frames are discarded either way:
     # transcribed or named, never kept.
+    stream = None
     with _PTT_REC_LOCK:
         if _PTT_REC["state"] == "idle":
             return {"ok": False,
                     "error": "No recording to stop — the bridge is "
                              "not capturing anything."}
         if _PTT_REC["state"] == "recording":
-            _ptt_rec_close_stream()
+            stream = _ptt_rec_detach_stream()
         timer = _PTT_REC.get("timer")
         _PTT_REC["timer"] = None
         blocks = _PTT_REC["blocks"]
@@ -31434,6 +31642,12 @@ def ptt_rec_stop(vc):
         started = _PTT_REC["started"]
         _PTT_REC.update({"state": "idle", "blocks": [],
                          "capped": False})
+    # The close happens here — outside the lock, under its
+    # watchdog — so a hanging PortAudio stop can delay this
+    # answer by the watchdog's span at most, and can never
+    # wedge the state machine behind the lock (v0.10.5e,
+    # #512).
+    _ptt_rec_close_stream_guarded(stream)
     if timer is not None:
         try:
             timer.cancel()
@@ -31448,6 +31662,13 @@ def ptt_rec_stop(vc):
                 "error": "The bridge recording came back empty — "
                          "no audio was captured, so nothing was sent."}
     wav = _samples_to_wav(samples, rate)
+    # v0.10.5e (#512): the capture stats are logged BEFORE
+    # transcription — a transcription that hangs or dies
+    # must not take the only record of what was captured
+    # down with it.
+    print("Navi voice: bridge-side recording — %.1f s captured, "
+          "%d bytes (push-to-talk, shell window) — transcribing."
+          % (seconds, len(wav)), flush=True)
     try:
         text = transcribe_audio(wav, vc)
     except VoiceUnavailable as e:
@@ -31455,9 +31676,8 @@ def ptt_rec_stop(vc):
     except Exception as e:
         return {"ok": False, "error": "Transcription failed: " + str(e)}
     words = len(text.split()) if text else 0
-    print("Navi voice: bridge-side recording — %.1f s captured, "
-          "%d bytes, %d words transcribed (push-to-talk, shell "
-          "window)." % (seconds, len(wav), words), flush=True)
+    print("Navi voice: bridge-side recording — %d words "
+          "transcribed." % words, flush=True)
     return {"ok": True, "text": text, "capped": capped,
             "seconds": round(seconds, 2), "bytes": len(wav)}
 
@@ -63785,6 +64005,48 @@ def claim_pid_file():
         pass
 
 
+def incumbent_tree_dir(pid):
+    # v0.10.5e (#537): the install tree the bridge holding
+    # the port is actually running from, read off its own
+    # command line (/proc/<pid>/cmdline names its
+    # bridge.py). Two trees can stand on one seat — the
+    # per-user zip tree (~/.local/share/navi-apex) and the
+    # system .deb tree (/opt/navi-apex) — and they are
+    # different homes with different pid files.
+    try:
+        with open("/proc/%d/cmdline" % int(pid), "rb") as f:
+            args = [a.decode("utf-8", "replace")
+                    for a in f.read().split(b"\0") if a]
+    except Exception:
+        return None
+    for a in args:
+        if os.path.basename(a) == "bridge.py":
+            return os.path.dirname(os.path.abspath(a))
+    return None
+
+
+def claim_takeover(pid):
+    # v0.10.5e (#537): the takeover claim, delivered to the
+    # tree that is actually serving. The incumbent's
+    # watchdog watches ITS OWN bridge.pid; a claim written
+    # only into this tree's file never reaches a bridge
+    # running from the other tree — which is how a seat
+    # that moved from the zip install to the .deb kept
+    # being served by the old build (and its pre-migration
+    # page) while the new build waited politely at a port
+    # that never freed. Claim both files: ours (the
+    # standing signal) and the incumbent's (the one its
+    # watchdog actually reads).
+    claim_pid_file()
+    tree = incumbent_tree_dir(pid) if pid else None
+    if tree and os.path.abspath(tree) != os.path.abspath(ROOT):
+        try:
+            with open(os.path.join(tree, "bridge.pid"), "w") as f:
+                f.write(str(os.getpid()))
+        except Exception:
+            pass
+
+
 def drop_pid_file():
     try:
         with open(PID_PATH) as f:
@@ -64090,6 +64352,15 @@ if __name__ == "__main__":
         cfg = load_config()
     except Exception:
         pass
+    # v0.10.5e (#537): the voice-default migration, persisted
+    # — the same first-run road as the identity/feed
+    # migration above. Idempotent; a chosen voice is never
+    # touched (voice_migrate_on_startup judges that itself).
+    try:
+        if voice_migrate_on_startup(cfg):
+            cfg = load_config()
+    except Exception:
+        pass
     # Automatic profiling (Build 14, #157): a config with no
     # hardware profile profiles this machine once, here, before
     # anything reads the runtime settings — guarded inside, so a
@@ -64132,7 +64403,9 @@ if __name__ == "__main__":
               + str(existing.get("bridge") or "pre-stamp") + ") is answering "
               "on port " + str(port) + " — taking over for build "
               + BRIDGE_BUILD + ".", flush=True)
-        claim_pid_file()
+        # v0.10.5e (#537): the claim goes to the incumbent's
+        # OWN tree as well as ours — see claim_takeover.
+        claim_takeover(port_holder_pid(port))
         atexit.register(drop_pid_file)
     else:
         # Not a Navi bridge. If a different program is serving the

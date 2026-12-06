@@ -228,7 +228,7 @@ function makeFetch(plan) {
 }
 
 /* ---------------- status payloads ---------------- */
-const BRIDGE_STAMP = { bridge: "2026-12-05.104", buildSeq: 104, version: "0.10.4", versionStatus: "edge" };
+const BRIDGE_STAMP = { bridge: "2026-12-06.105", buildSeq: 105, version: "0.10.5", versionStatus: "edge" };
 function statusWith(engine, llamafileUp, modelState) {
   return Object.assign({}, BRIDGE_STAMP, {
     llamafile_reachable: !!llamafileUp,
@@ -518,7 +518,7 @@ function buildContext(plan) {
     const invokeCalls = [];
     const shellState = { docsOpen: false };
     sandbox.__INVOKE_CALLS = invokeCalls;
-    sandbox.__APEX_SHELL__ = { python: true, ptt: true, shell: "0.10.4" };
+    sandbox.__APEX_SHELL__ = { python: true, ptt: true, shell: "0.10.5" };
     sandbox.__TAURI__ = { core: { invoke: (cmd, args) => {
       invokeCalls.push(cmd);
       if (cmd === "shell_ptt_start") {
@@ -685,14 +685,14 @@ const DRIVERS = {
     check("fault: the failed view renders again once healed", mainEl.innerHTML.indexOf("chat-in") !== -1);
   `,
   "cold-delayed": `
-    check("factory stamp: version is the build's, pre-status", CONFIG.version === "0.10.4", CONFIG.version);
+    check("factory stamp: version is the build's, pre-status", CONFIG.version === "0.10.5", CONFIG.version);
     await sleep(250);
     check("boot state: status not yet seen during the outage", statusSeen === false, "statusSeen=" + statusSeen);
     check("boot state: presence is waking, not disconnected", /Waking up/.test(presenceState().text), presenceState().text);
     check("boot: delayed status lands without a reload", await until(function () { return statusSeen; }, 15000));
     check("boot: presence now reads the engine truth", presenceState().text === presenceText, presenceState().text);
     var nv = document.getElementById("nav-version-val");
-    check("boot: footer carries the build version", !!nv && nv.textContent.indexOf("0.10.4") !== -1, nv && nv.textContent);
+    check("boot: footer carries the build version", !!nv && nv.textContent.indexOf("0.10.5") !== -1, nv && nv.textContent);
     goView("Chat");
     check("boot: full Chat UI (composer, no CLI banner)", mainEl.innerHTML.indexOf("chat-in") !== -1 && mainEl.innerHTML.indexOf("Command-line mode") === -1);
   `,
