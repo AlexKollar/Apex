@@ -38,18 +38,49 @@ no extraction, no harness crate:
      shell_sources_hash file lists are identical and cover
      the three Python sources; the hash computes over the
      candidate sources, and one flipped byte changes it.
+     T6 (v0.10.2e, #522) pins the three implementations
+     of the one hash — install.sh's, start.sh's, and the
+     apply helper's — to the same digest over one
+     fixture tree, judged by the helper's own
+     _shell_window_state.
 
-  B. (v0.10.1e, #518) load_backend's decision, driven
-     with a fake gi that models a seat's typelib
-     catalogue and real gi's pinning: (a) no Gtk 4.0
-     typelib → the GTK 3 pair; (b) Gtk 4.0 + the WebKit
-     6.0 typelib → the GTK 4 pair via the "WebKit"
-     namespace (never "WebKitGtk"); (c) Gtk 4.0 present,
-     WebKit 6.0 absent — Alex's seat — → the GTK 3 pair
-     with no pin ever placed on Gtk 4.0; (d) neither pair
+  U. (v0.10.2e, #522) The updater-applied install, run
+     WHOLE: a package whose shell is stubbed (a seat
+     whose runtime loads) is installed over an existing
+     seat by the REAL install.sh invoked exactly as the
+     apply path invokes it — --startup boot (which
+     implies the headless determination), a detached
+     environment, --no-relaunch the one bench seam (the
+     apply path relaunches a bridge it stopped; the
+     stamp is written long before that step) — and the
+     seat must come out stamped by the install run
+     itself, never by a hand-written stamp, after which
+     start.sh run whole must LAUNCH the shell, not
+     refuse its own tree as STALE. Through v0.10.1e
+     this shape failed exactly as the field seat did:
+     the headless determination skipped the
+     verify-and-stamp, no stamp landed, and start.sh
+     spoke the STALE refusal (build evidence).
+
+  B. (v0.10.1e, #518; v0.10.2e, #523) load_backend's
+     decision, driven with a fake gi that models a
+     seat's typelib catalogue, real gi's pinning, AND
+     real PyGObject import semantics — a namespace is
+     not an attribute of gi.repository until its
+     submodule is imported, and the submodule import is
+     what loads it: (a) no Gtk 4.0 typelib → the GTK 3
+     pair; (b) Gtk 4.0 + the WebKit 6.0 typelib → the
+     GTK 4 pair via the "WebKit" namespace (never
+     "WebKitGtk"); (c) Gtk 4.0 present, WebKit 6.0
+     absent — Alex's seat — → the GTK 3 pair with no
+     pin ever placed on Gtk 4.0; (d) neither pair
      complete → BackendUnavailable naming the seat's
      real gaps; (e) a chosen pair that still fails to
-     load → the refusal carries the REAL first failure.
+     load → the refusal carries the REAL first failure;
+     (f) (#523) the chosen pair arrives by submodule
+     import — the v0.10.1e loader, which chose and then
+     getattr'd, benches RED against this fake with the
+     field seat's own words.
 
   R. (v0.10.1e, #518) start.sh's window step, run whole
      against a fake seat (a stub shell whose --verify
@@ -66,8 +97,9 @@ as the named BackendUnavailable the installer's --verify
 probe reports. What is proven: every decision the shell
 makes, the whole invoke door, the PTT state machine at
 its seams, the shim's contract, the stamp contract, the
-backend choice on the #518 seats, and the launcher's
-speaking window step. The live window — opens on
+backend choice on the #518 seats, the launcher's
+speaking window step, and the updater-applied install
+stamping the tree it installs. The live window — opens on
 Wayland, pop-out clicked, a real microphone
 transcribed — is Alex's field proof on the pulled
 build, named as owed in the release kit, never claimed
@@ -129,8 +161,27 @@ def main():
     else:
         check("P7: (seat carries PyGObject — backend load not benchable as a failure here)", True, "skipped by environment")
 
-    print("B: load_backend — the decision, driven with a fake gi (the #518 seats)")
+    print("B: load_backend — the decision, driven with a fake gi (the #518 seats; the fake models real import semantics, #523)")
     import types as _types
+
+    # The fake gi models REAL PyGObject import semantics
+    # (v0.10.2e, #523 — the lesson the v0.10.1e bench's
+    # fake missed): GIRepository is the repository
+    # machinery itself and rides loaded with the gi
+    # package, but the typelib namespaces (Gtk, the
+    # WebKit pair, GLib, Gio) are NOT attributes of the
+    # gi.repository package until their submodule is
+    # imported — a bare getattr raises AttributeError
+    # ("module 'gi.repository' has no attribute 'Gtk'",
+    # the field seat's verbatim failure), and
+    # importlib.import_module("gi.repository.<ns>") is
+    # the road that loads one (setting it on the package,
+    # as a real import does). The v0.10.1e fake resolved
+    # getattr happily, so its B section passed a loader
+    # whose load step no real seat could execute; this
+    # fake benches that loader RED, below and in the
+    # build evidence.
+    FAKE_SUBMODULES = ("Gtk", "WebKit", "WebKit2", "GLib", "Gio")
 
     def make_fake_gi(catalogue, fail_require=()):
         # catalogue: {namespace: [versions]} — the seat's
@@ -139,6 +190,7 @@ def main():
         # require_version raises for an absent version and
         # for a version contradicting an earlier pin.
         calls = {"require": [], "imported": []}
+        loaded = {}
         repo_mod = _types.ModuleType("gi.repository")
 
         class _Repo:
@@ -151,15 +203,30 @@ def main():
                 def get_default():
                     return _Repo()
 
+        gir_mod = _types.ModuleType("gi.repository.GIRepository")
+        gir_mod.Repository = _GIRepository.Repository
+        gir_mod.__bench_ns__ = "GIRepository"
+        loaded["GIRepository"] = gir_mod
         repo_mod.GIRepository = _GIRepository
         pins = {}
 
+        def load_submodule(ns):
+            m = loaded.get(ns)
+            if m is None:
+                m = _types.ModuleType("gi.repository." + ns)
+                m.__bench_ns__ = ns
+                loaded[ns] = m
+                sys.modules["gi.repository." + ns] = m
+                setattr(repo_mod, ns, m)
+            calls["imported"].append(ns)
+            return m
+
         def repo_getattr(name):
-            if name in ("Gtk", "WebKit", "WebKit2", "GLib", "Gio"):
-                calls["imported"].append(name)
-                m = _types.ModuleType("gi.repository." + name)
-                m.__bench_ns__ = name
-                return m
+            if name in FAKE_SUBMODULES:
+                if name in loaded:
+                    return loaded[name]
+                raise AttributeError(
+                    "module 'gi.repository' has no attribute %r" % name)
             raise AttributeError(name)
 
         repo_mod.__getattr__ = repo_getattr
@@ -177,36 +244,64 @@ def main():
             pins[ns] = ver
 
         gi_mod.require_version = require_version
-        return gi_mod, repo_mod, calls
+        return gi_mod, repo_mod, calls, load_submodule
 
     def with_fake_gi(catalogue, fn, fail_require=()):
-        gi_mod, repo_mod, calls = make_fake_gi(catalogue, fail_require)
+        gi_mod, repo_mod, calls, load_sub = make_fake_gi(catalogue, fail_require)
         saved = {k: sys.modules.get(k) for k in ("gi", "gi.repository")}
         sys.modules["gi"] = gi_mod
         sys.modules["gi.repository"] = repo_mod
+        real_import_module = importlib.import_module
+
+        def fake_import_module(name, package=None):
+            # The bench's import machinery for the fake
+            # package only. gi.repository.<ns> loads the
+            # submodule; a typelib namespace the seat's
+            # catalogue does not carry cannot be imported.
+            # GIRepository, GLib and Gio ride with
+            # PyGObject itself — import gi working at all
+            # means they are present.
+            if package is None and name == "gi.repository":
+                return repo_mod
+            if package is None and name.startswith("gi.repository."):
+                ns = name[len("gi.repository."):]
+                if ns == "GIRepository" or ns in ("GLib", "Gio"):
+                    return load_sub(ns)
+                if ns in FAKE_SUBMODULES and ns in catalogue:
+                    return load_sub(ns)
+                raise ImportError(
+                    "cannot import name %r from 'gi.repository' "
+                    "(bench: the seat carries no such typelib)" % ns)
+            return real_import_module(name, package)
+
+        importlib.import_module = fake_import_module
         try:
             return fn(gi_mod), calls
         finally:
+            importlib.import_module = real_import_module
             for k, v in saved.items():
                 if v is None:
                     sys.modules.pop(k, None)
                 else:
                     sys.modules[k] = v
+            for key in [k for k in sys.modules
+                        if k.startswith("gi.repository.")]:
+                sys.modules.pop(key, None)
 
-    be, calls = with_fake_gi({"Gtk": ["3.0"], "WebKit2": ["4.1"]},
+    be, calls = with_fake_gi({"Gtk": ["3.0"], "WebKit2": ["4.1"], "GIRepository": ["2.0"]},
                              lambda g: mod.load_backend(gi=g))
     check("B1 (a): no Gtk 4.0 typelib on the seat → the GTK 3 pair is chosen",
-          be["gtk4"] is False and calls["require"] == [("Gtk", "3.0"), ("WebKit2", "4.1")], str(calls["require"]))
-    be, calls = with_fake_gi({"Gtk": ["4.0", "3.0"], "WebKit": ["6.0"], "WebKit2": ["4.1"]},
+          be["gtk4"] is False and calls["require"] == [("GIRepository", "2.0"), ("Gtk", "3.0"), ("WebKit2", "4.1")], str(calls["require"]))
+    be, calls = with_fake_gi({"Gtk": ["4.0", "3.0"], "WebKit": ["6.0"], "WebKit2": ["4.1"], "GIRepository": ["2.0"]},
                              lambda g: mod.load_backend(gi=g))
     check("B2 (b): Gtk 4.0 + the WebKit 6.0 typelib → the GTK 4 pair, required via the WebKit namespace",
-          be["gtk4"] is True and calls["require"] == [("Gtk", "4.0"), ("WebKit", "6.0")]
+          be["gtk4"] is True and calls["require"] == [("GIRepository", "2.0"), ("Gtk", "4.0"), ("WebKit", "6.0")]
           and "WebKit" in calls["imported"] and "WebKitGtk" not in calls["imported"], str(calls))
-    be, calls = with_fake_gi({"Gtk": ["4.0", "3.0"], "WebKit2": ["4.1"]},
+    be, calls = with_fake_gi({"Gtk": ["4.0", "3.0"], "WebKit2": ["4.1"], "GIRepository": ["2.0"]},
                              lambda g: mod.load_backend(gi=g))
     check("B3 (c): Gtk 4.0 present, WebKit 6.0 absent (Alex's seat) → the GTK 3 pair, no pin ever placed on Gtk 4.0",
           be["gtk4"] is False and ("Gtk", "4.0") not in calls["require"]
-          and calls["require"] == [("Gtk", "3.0"), ("WebKit2", "4.1")], str(calls["require"]))
+          and calls["require"] == [("GIRepository", "2.0"), ("Gtk", "3.0"), ("WebKit2", "4.1")], str(calls["require"]))
 
     def _both_incomplete(g):
         try:
@@ -215,7 +310,7 @@ def main():
         except mod.BackendUnavailable as e:
             return str(e)
 
-    msg, calls = with_fake_gi({"Gtk": ["4.0"]}, _both_incomplete)
+    msg, calls = with_fake_gi({"Gtk": ["4.0"], "GIRepository": ["2.0"]}, _both_incomplete)
     check("B4 (d): neither pair complete → BackendUnavailable naming the seat's real gaps, no pin mask",
           "missing WebKit 6.0" in msg and "missing Gtk 3.0, WebKit2 4.1" in msg
           and "already requires" not in msg, msg[:150])
@@ -227,10 +322,17 @@ def main():
         except mod.BackendUnavailable as e:
             return str(e)
 
-    msg, calls = with_fake_gi({"Gtk": ["4.0"], "WebKit": ["6.0"]}, _chosen_fails,
+    msg, calls = with_fake_gi({"Gtk": ["4.0"], "WebKit": ["6.0"], "GIRepository": ["2.0"]}, _chosen_fails,
                               fail_require=(("WebKit", "6.0"),))
     check("B5 (e): the chosen pair fails to load → the refusal carries the REAL first failure",
           "GTK 4 / WebKit 6.0" in msg and "bench: the WebKit 6.0 typelib is corrupt" in msg, msg[:150])
+
+    be, calls = with_fake_gi({"Gtk": ["4.0", "3.0"], "WebKit": ["6.0"], "WebKit2": ["4.1"], "GIRepository": ["2.0"]},
+                             lambda g: mod.load_backend(gi=g))
+    check("B6 (#523): the chosen pair is loaded by SUBMODULE IMPORT — the namespaces arrive via import_module, never a bare getattr",
+          be["gtk4"] is True and "Gtk" in calls["imported"] and "WebKit" in calls["imported"]
+          and getattr(be["Gtk"], "__bench_ns__", "") == "Gtk"
+          and getattr(be["WebKit"], "__bench_ns__", "") == "WebKit", str(calls["imported"]))
 
     print("D: the invoke door — _dispatch over recorder windows")
     shell = object.__new__(mod.ApexShell)
@@ -424,7 +526,7 @@ Promise.all([out.resolved, out.rejected]).then(([a, b]) => {
         j = json.loads(p.stdout.strip().splitlines()[-1])
     except Exception:
         j = {}
-    check("J1: the shim advertises the Python shell and its mic", j.get("flags") == {"python": True, "ptt": True, "shell": "0.10.1"}, json.dumps(j.get("flags")))
+    check("J1: the shim advertises the Python shell and its mic", j.get("flags") == {"python": True, "ptt": True, "shell": "0.10.2"}, json.dumps(j.get("flags")))
     check("J2: an invoke posts {id, cmd, args} to the shell's handler", (j.get("msg") or {}).get("cmd") == "open_docs_window" and isinstance((j.get("msg") or {}).get("id"), int), json.dumps(j.get("msg")))
     check("J3: a resolve lands the value on the promise", (j.get("resolved") or {}).get("ok") is True, json.dumps(j.get("resolved")))
     check("J4: a reject carries the shell's STRING verbatim (the page names strings)", (j.get("rejected") or {}).get("ok") is False and (j.get("rejected") or {}).get("e") == "the shell could not open a microphone: bench words", json.dumps(j.get("rejected")))
@@ -462,6 +564,72 @@ Promise.all([out.resolved, out.rejected]).then(([a, b]) => {
     open(cpath, "wb").write(raw)
     h2 = shell_hash(copy_dir, files)
     check("T5: one byte changed in apex_shell.py changes the stamp (the contract bites)", bool(h2) and h2 != h1, "%s vs %s" % (h1[:12], h2[:12]))
+
+    # T6 (#522): the one hash has THREE implementations —
+    # install.sh's shell_sources_hash, start.sh's, and the
+    # apply helper's Python replication inside
+    # _shell_window_state. Pin all three to the same digest
+    # over one fixture tree, so the implementations cannot
+    # drift apart unnoticed: the two bash functions are
+    # extracted from the shipped files BY NAME and run, and
+    # the helper is imported and asked to judge a fixture
+    # seat stamped with the installer's digest.
+    fix = os.path.join(scratch, "hash-fixture")
+    fix_shell = os.path.join(fix, "shell")
+    os.makedirs(os.path.join(fix_shell, "icons"))
+    for name, body in (("apex_shell.py", "fixture shell\n"),
+                       ("bridge_shim.js", "fixture shim\n"),
+                       ("ptt_recorder.py", "fixture recorder\n"),
+                       ("README.md", "fixture readme\n"),
+                       (os.path.join("icons", "icon.png"), "fixture icon\n")):
+        with open(os.path.join(fix_shell, name), "w") as f:
+            f.write(body)
+    with open(os.path.join(fix, "start.sh"), "w") as f:
+        f.write("#!/bin/sh\n# fixture seat marker for the helper's state check\n")
+
+    def _extract_fn(path, fname):
+        src = open(path, encoding="utf-8").read()
+        m = re.search(r"^%s\(\) \{.*?^\}" % re.escape(fname), src, re.M | re.S)
+        return m.group(0) if m else ""
+
+    digests = {}
+    for who, script in (("install.sh", "install.sh"), ("start.sh", "start.sh")):
+        fn_src = _extract_fn(os.path.join(tree, script), "shell_sources_hash")
+        if not fn_src:
+            digests[who] = ""
+            continue
+        fn_file = os.path.join(scratch, "hashfn-%s.sh" % who)
+        with open(fn_file, "w") as f:
+            f.write(fn_src + "\n")
+        if who == "install.sh":
+            cmd = 'source "%s"; shell_sources_hash "%s"' % (fn_file, fix_shell)
+            cwd = scratch
+        else:
+            # start.sh's copy hardcodes dir="shell" relative
+            # to the working directory — run it from the
+            # fixture seat, as the launcher itself runs.
+            cmd = 'source "%s"; shell_sources_hash' % fn_file
+            cwd = fix
+        p = subprocess.run(["bash", "-c", cmd], cwd=cwd,
+                           capture_output=True, text=True, timeout=30)
+        digests[who] = p.stdout.strip()
+    check("T6 (a): install.sh's and start.sh's shell_sources_hash agree on one fixture tree (one contract, two copies)",
+          bool(digests.get("install.sh")) and digests.get("install.sh") == digests.get("start.sh"),
+          "%s vs %s" % (digests.get("install.sh", "")[:12], digests.get("start.sh", "")[:12]))
+    helper_state = ""
+    try:
+        hspec = importlib.util.spec_from_file_location(
+            "apex_apply_helper_bench", os.path.join(tree, "apply-helper.py"))
+        hmod = importlib.util.module_from_spec(hspec)
+        hspec.loader.exec_module(hmod)
+        with open(os.path.join(fix, "navi-apex-shell.stamp"), "w") as f:
+            f.write(digests.get("install.sh", "") + "\n")
+        _state, _detail = hmod._shell_window_state(fix)
+        helper_state = _state
+    except Exception as e:
+        helper_state = "error: %s" % e
+    check("T6 (b): the apply helper's _shell_window_state reads a fixture stamped by the installer's hash as ok — the third implementation agrees",
+          helper_state == "ok", helper_state)
 
     print("R: start.sh — the shell step always speaks (the #518 skip path, run whole)")
     seat = os.path.join(scratch, "startsh-seat")
@@ -573,6 +741,187 @@ Promise.all([out.resolved, out.rejected]).then(([a, b]) => {
             bridge_proc.wait(timeout=10)
         except Exception:
             bridge_proc.kill()
+
+    print("U: the updater-applied install — install.sh run whole as the apply path runs it (#522)")
+    # The field failure, restated as a bench: Alex's seat
+    # took every build by in-app pull (0.9.6e → 0.10.0e →
+    # 0.10.1e), each applied by the RUNNING build's apply
+    # machinery running install.sh under the headless
+    # determination — and through v0.10.1e that
+    # determination skipped the verify-and-stamp whole, so
+    # the pull's own tree stood unstamped and the next
+    # start.sh refused it as STALE. This section runs the
+    # REAL install.sh the way the helper runs it and then
+    # start.sh whole. Bench seams, named: the package's
+    # shell is a stub whose --verify passes (a seat whose
+    # runtime loads — the sandbox has no PyGObject, the
+    # same honest limit as the rest of this bench); a stub
+    # apt-get stands in the PATH (the sandbox has no
+    # package mirrors; the dependency step is not what is
+    # on trial); --no-relaunch replaces the apply path's
+    # bridge relaunch (the stamp is written in the window
+    # step, long before relaunch is considered).
+    uroot = os.path.join(scratch, "updater-seat")
+    upkg = os.path.join(uroot, "pkg")
+    useat = os.path.join(uroot, "seat")
+    uhome = os.path.join(uroot, "home")
+    ulegacy = os.path.join(uroot, "legacy")
+    ustubbin = os.path.join(uroot, "stubbin")
+    for d in (upkg, uhome, ulegacy, ustubbin):
+        os.makedirs(d)
+    shutil.copytree(tree, upkg, dirs_exist_ok=True)
+    u_stub_shell = (
+        "#!/usr/bin/env python3\n"
+        "# Bench stub for the installed shell (pyshell bench,\n"
+        "# section U): stands in for the real shell on a seat\n"
+        "# whose runtime loads. --verify prints the probe's OK\n"
+        "# and exits 0 — the contract the real shell's probe\n"
+        "# keeps when its runtime loads and the shim reads; a\n"
+        "# launch records itself in launch.marker and exits.\n"
+        "import os, sys\n"
+        "if '--verify' in sys.argv[1:]:\n"
+        "    print('apex shell: runtime verified (bench stub)')\n"
+        "    sys.exit(0)\n"
+        "_here = os.path.dirname(os.path.abspath(__file__))\n"
+        "with open(os.path.join(_here, 'launch.marker'), 'w') as fh:\n"
+        "    fh.write('launched\\n')\n"
+        "print('apex shell (bench stub): window open')\n")
+    with open(os.path.join(upkg, "shell", "apex_shell.py"), "w") as f:
+        f.write(u_stub_shell)
+    # The stubbed file is a package payload file: its
+    # MANIFEST.txt sha256 is regenerated, as a package
+    # built around the stub would carry it (the installer's
+    # own self-check verifies payload bytes against it).
+    import hashlib as _hl
+    _stub_hash = _hl.sha256(u_stub_shell.encode()).hexdigest()
+    _mpath = os.path.join(upkg, "MANIFEST.txt")
+    _mlines = []
+    for _ln in open(_mpath, encoding="utf-8").read().splitlines():
+        if _ln.startswith("shell/apex_shell.py\t"):
+            _parts = _ln.split("\t")
+            _parts[2] = _stub_hash
+            _ln = "\t".join(_parts)
+        _mlines.append(_ln)
+    with open(_mpath, "w", encoding="utf-8") as f:
+        f.write("\n".join(_mlines) + "\n")
+    with open(os.path.join(ustubbin, "apt-get"), "w") as f:
+        f.write("#!/bin/sh\n# bench stub: no package mirrors in the sandbox\nexit 0\n")
+    os.chmod(os.path.join(ustubbin, "apt-get"), 0o755)
+    # The old seat: an existing install, the pull's target —
+    # the tree's own bridge, launcher, shell and config,
+    # pre-pull.
+    os.makedirs(os.path.join(useat, "shell"))
+    os.makedirs(os.path.join(useat, "config"))
+    for rel in ("bridge.py", "start.sh"):
+        shutil.copy(os.path.join(tree, rel), os.path.join(useat, rel))
+    for rel in ("apex_shell.py", "bridge_shim.js"):
+        shutil.copy(os.path.join(tree, "shell", rel), os.path.join(useat, "shell", rel))
+    shutil.copy(os.path.join(tree, "config", "navi.config.json"),
+                os.path.join(useat, "config", "navi.config.json"))
+    # The install, invoked exactly as the apply path
+    # invokes it: the helper's argv shape (install.sh
+    # --startup <mode> --voice <yes|no> --dir <root>) with
+    # the boot mode that implies the headless
+    # determination, a detached environment (no DISPLAY,
+    # no WAYLAND_DISPLAY, no XDG_SESSION_TYPE — the
+    # helper's own detached shape), and --no-relaunch as
+    # the one named bench seam.
+    uenv = {k: v for k, v in os.environ.items()
+            if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE")}
+    uenv["HOME"] = uhome
+    uenv["APEX_LEGACY_HOME"] = ulegacy
+    uenv["PATH"] = ustubbin + os.pathsep + uenv.get("PATH", "")
+    ipr = subprocess.run(
+        ["bash", os.path.join(upkg, "install.sh"),
+         "--startup", "boot", "--voice", "no",
+         "--dir", useat, "--no-relaunch"],
+        env=uenv, capture_output=True, text=True, timeout=900)
+    iout = ipr.stdout + ipr.stderr
+    check("U1: the updater-applied install completes (install.sh as the apply path runs it)",
+          ipr.returncode == 0, "exit %d; tail: %s" % (ipr.returncode, iout[-200:]))
+    check("U2: the run really carried the headless determination (the apply path's shape — boot mode, detached env)",
+          "headless: yes" in iout, iout[:300])
+    ustamp_path = os.path.join(useat, "navi-apex-shell.stamp")
+    ustamp = ""
+    if os.path.exists(ustamp_path):
+        ustamp = open(ustamp_path).read().strip()
+    # The stamp judged by the LAUNCHER's own arithmetic:
+    # start.sh's shell_sources_hash, extracted from the
+    # installed start.sh and run in the installed seat.
+    fn_src = ""
+    m = re.search(r"^shell_sources_hash\(\) \{.*?^\}",
+                  open(os.path.join(useat, "start.sh"), encoding="utf-8").read(), re.M | re.S)
+    if m:
+        fn_src = m.group(0)
+    fn_file = os.path.join(uroot, "launcher-hash.sh")
+    with open(fn_file, "w") as f:
+        f.write(fn_src + "\n")
+    hp = subprocess.run(["bash", "-c", 'source "%s"; shell_sources_hash' % fn_file],
+                        cwd=useat, capture_output=True, text=True, timeout=30)
+    udigest = hp.stdout.strip()
+    check("U3: the install run itself stamped the seat — the stamp beside start.sh equals the launcher's own hash of the installed shell sources",
+          bool(ustamp) and ustamp == udigest, "stamp %s vs digest %s" % (ustamp[:12], udigest[:12]))
+    # start.sh whole, against the seat the pull left: a
+    # stub bridge answering with the installed bridge's own
+    # stamp (adopted, as on the field seat), stub openers
+    # recording any browser fallback.
+    ubridge_stamp = ""
+    m = re.search(r'^BRIDGE_BUILD = "([^"]+)"',
+                  open(os.path.join(useat, "bridge.py"), encoding="utf-8").read(), re.M)
+    if m:
+        ubridge_stamp = m.group(1)
+    ubridge = os.path.join(uroot, "stub-bridge.py")
+    with open(ubridge, "w") as f:
+        f.write(
+            "import json, sys\n"
+            "from http.server import BaseHTTPRequestHandler, HTTPServer\n"
+            "STAMP = sys.argv[1]\n"
+            "class H(BaseHTTPRequestHandler):\n"
+            "    def do_GET(self):\n"
+            "        body = json.dumps({'app': 'Navi: Apex', 'bridge_build': STAMP}).encode()\n"
+            "        self.send_response(200)\n"
+            "        self.send_header('Content-Length', str(len(body)))\n"
+            "        self.end_headers()\n"
+            "        self.wfile.write(body)\n"
+            "    def log_message(self, *a):\n"
+            "        pass\n"
+            "HTTPServer(('127.0.0.1', 8675), H).serve_forever()\n")
+    uopeners = os.path.join(uroot, "openers")
+    os.makedirs(uopeners)
+    for opener in ("xdg-open", "sensible-browser", "firefox"):
+        with open(os.path.join(uopeners, opener), "w") as f:
+            f.write('#!/bin/sh\necho "%s $@" >> "%s"\nexit 0\n'
+                    % (opener, os.path.join(uroot, "openers.log")))
+        os.chmod(os.path.join(uopeners, opener), 0o755)
+    ubproc = subprocess.Popen([sys.executable, ubridge, ubridge_stamp],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        uready = False
+        for _ in range(50):
+            try:
+                import urllib.request as _u2
+                with _u2.urlopen("http://localhost:8675/api/status", timeout=2) as r:
+                    if '"app": "Navi: Apex"' in r.read().decode():
+                        uready = True
+                        break
+            except Exception:
+                time.sleep(0.2)
+        senv = dict(os.environ)
+        senv["PATH"] = uopeners + os.pathsep + senv.get("PATH", "")
+        spr = subprocess.run(["bash", "start.sh"], cwd=useat, env=senv,
+                             capture_output=True, text=True, timeout=180)
+        sout = spr.stdout + spr.stderr
+        check("U4: start.sh on the updater-installed seat LAUNCHES the shell — the marker lands, no STALE refusal, no browser fallback",
+              uready and os.path.exists(os.path.join(useat, "shell", "launch.marker"))
+              and "STALE" not in sout
+              and not os.path.exists(os.path.join(uroot, "openers.log")),
+              sout[-200:])
+    finally:
+        ubproc.terminate()
+        try:
+            ubproc.wait(timeout=10)
+        except Exception:
+            ubproc.kill()
 
     failed = [l for l, ok in RESULTS if not ok]
     print("\n%d/%d checks passed" % (len(RESULTS) - len(failed), len(RESULTS)))

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Apex — standalone shell (Python, v0.10.1e).
+# Apex — standalone shell (Python, v0.10.2e).
 #
 # A single window on the dashboard the local bridge serves at
 # http://localhost:8675, in the house's own language now: the
@@ -374,8 +374,11 @@ BACKEND_REMEDY = (
 def _typelib_versions(gi):
     # Which versions of the three namespaces the seat's GI
     # repository carries, read from the catalogue WITHOUT
-    # require_version: looking never pins a namespace, so
-    # the probe cannot poison the choice that follows it.
+    # requiring any of THEM: looking never pins a namespace
+    # the choice needs, so the probe cannot poison the
+    # choice that follows it. (GIRepository's own version
+    # is required below — it is the reader, not a choice,
+    # and pinning it touches nothing the pairs need.)
     # (The v0.10.0e loader required Gtk 4.0 first; when the
     # next require failed, the fallback's own Gtk 3.0
     # require died on the pin — "Namespace Gtk already
@@ -384,15 +387,29 @@ def _typelib_versions(gi):
     # catalogue itself is unreadable; the loader then
     # probes each pair in an isolated subprocess, where a
     # pin harms nothing.
-    repo = None
+    # GIRepository is versioned and imported through the
+    # same machinery as every other namespace (v0.10.2e,
+    # #523): the bare attribute access that stood here made
+    # PyGObject print its PyGIWarning on the field seat —
+    # "GIRepository was imported without specifying a
+    # version first. Use gi.require_version('GIRepository',
+    # '2.0') before import" — and the warning's own cure is
+    # the one applied: require the version first, then the
+    # submodule import. A seat whose catalogue carries only
+    # GIRepository 1.0 refuses the 2.0 require; the import
+    # below still works there (the namespace rides with
+    # PyGObject itself), so the refusal is tolerated,
+    # never fatal to the enumeration.
     try:
-        repo = gi.repository.GIRepository.Repository.get_default()
+        gi.require_version("GIRepository", "2.0")
     except Exception:
-        try:
-            from gi.repository import GIRepository
-            repo = GIRepository.Repository.get_default()
-        except Exception:
-            return {}
+        pass
+    try:
+        gir = importlib.import_module(
+            "gi.repository.GIRepository")
+        repo = gir.Repository.get_default()
+    except Exception:
+        return {}
     versions = {}
     for ns in ("Gtk", "WebKit", "WebKit2"):
         try:
@@ -496,11 +513,21 @@ def load_backend(gi=None, probe=None):
     try:
         gi.require_version(gns, gver)
         gi.require_version(wns, wver)
-        repo_mod = importlib.import_module("gi.repository")
-        Gtk = getattr(repo_mod, "Gtk")
-        WebKit = getattr(repo_mod, wns)
-        GLib = getattr(repo_mod, "GLib")
-        Gio = getattr(repo_mod, "Gio")
+        # Each namespace is loaded by IMPORTING its
+        # submodule (v0.10.2e, #523): importing the
+        # gi.repository package does not load its
+        # submodules, and a bare getattr on the package
+        # does not resolve them on real PyGObject — the
+        # v0.10.1e loader chose correctly (this very code
+        # path) and then died on the getattr, "module
+        # 'gi.repository' has no attribute 'Gtk'", on the
+        # first seat that carried the pair it chose. The
+        # submodule import is the road that loads them.
+        Gtk = importlib.import_module("gi.repository.Gtk")
+        WebKit = importlib.import_module(
+            "gi.repository." + wns)
+        GLib = importlib.import_module("gi.repository.GLib")
+        Gio = importlib.import_module("gi.repository.Gio")
     except Exception as e:
         # The chosen pair — and the REAL failure, not a
         # fallback's mask: this is the only require this

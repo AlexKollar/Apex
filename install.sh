@@ -809,12 +809,23 @@ apex_headless_decide() {
 
 # The headless determination (#185), resolved now that the
 # startup mode is final. It governs three things below, and
-# only those: the Rust/Tauri shell build is skipped ENTIRELY
-# (no toolchain fetch, no cargo build, no owed window), the
+# only those: no window is OWED by the install (the
+# owed-window ledger never fires on a headless seat), the
 # application-menu entry is not created, and the determination
 # is recorded — in the installed config beside the startup
 # choice (the stamp below) and in the install record — where
 # the updater's apply helper reads it back and carries it.
+# What it no longer governs (v0.10.2e, #522): the window's
+# verify-and-stamp. That probe is display-free — it loads
+# the shell runtime's imports and reads the shim, it opens
+# nothing — so it runs on every install, headless or not,
+# and the stamp it writes is the one contract every install
+# path leaves behind. (Through v0.10.1e the determination
+# also skipped the verify-and-stamp whole, and since the
+# apply path always runs under this determination on a
+# boot-startup or detached seat, no updater pull could ever
+# stamp the shell sources — the pull's own tree read STALE
+# to the operator's next start.sh.)
 _cfg_headless=""
 _hl_cfg_src="$INSTALL_DIR"
 if [ ! -f "$_hl_cfg_src/config/navi.config.json" ] && [ -n "$FOUNDATION_SRC" ]; then
@@ -2578,11 +2589,16 @@ if [ -n "$SCRIPT_DIR" ] && [ "$SCRIPT_DIR" != "$INSTALL_DIR" ]; then
   PKG_SHELL_HASH="$(shell_sources_hash "$SCRIPT_DIR/shell")"
 fi
 SHELL_SKIP=""
-# Headless (#185): the whole verify-then-skip decision below is
-# a window question, and a headless install has no window to
-# verify — the determination skips the window outright (the
-# window step names the skip), so none of these branches run.
-if [ -z "$FRESH" ] && [ -z "$HEADLESS" ]; then
+# The verify-then-skip decision runs on EVERY install —
+# headless included (v0.10.2e, #522): the stamp is the
+# launcher's contract, and a path that skips the decision
+# leaves the contract unwritten. (Through v0.10.1e the
+# headless determination skipped this whole decision, and
+# the apply path always runs under that determination on
+# a boot-startup or detached seat — one of the two roads
+# by which an updater pull left its own tree unstamped
+# and the operator's next start.sh refused it as STALE.)
+if [ -z "$FRESH" ]; then
   STAMP=""
   if [ -f "$INSTALL_DIR/navi-apex-shell.stamp" ]; then STAMP="$(cat "$INSTALL_DIR/navi-apex-shell.stamp")"; fi
   if [ -z "$SHELL_HASH" ] && [ -z "$PKG_SHELL_HASH" ]; then
@@ -2679,11 +2695,17 @@ fi
 # this family needs and start.sh opens the dashboard in the
 # browser instead — the same honest degradation the shell step
 # has always had, minus the compiler.
-if [ -n "$HEADLESS" ]; then
-  echo "==> Skipping her window — headless install (issue #185): no display on this seat to verify it against."
-  echo "    The bridge and the dashboard still install in full; run start.sh on a"
-  echo "    seat with a display and her window verifies and stamps there."
-elif [ -n "$SHELL_SKIP" ]; then
+# Headless (#185) is NOT a skip here (v0.10.2e, #522): the
+# determination governs whether a window is OWED, never
+# whether the shell sources are verified and stamped — the
+# probe loads imports and reads the shim, it opens nothing
+# and needs no display. So a headless install verifies and
+# stamps exactly as a headed one does, and the stamp the
+# updater's apply path leaves (the apply path always runs
+# install.sh under this determination on a boot-startup or
+# detached seat) is the same stamp a terminal install
+# leaves. One contract, every path.
+if [ -n "$SHELL_SKIP" ]; then
   echo "==> Her window is already verified — the shell sources are unchanged and stamped."
   retire_stale_shell
 elif [ -n "$SHELL_ICON_MISSING" ]; then
@@ -2691,6 +2713,9 @@ elif [ -n "$SHELL_ICON_MISSING" ]; then
   echo "    Her window is built around that icon. The rest of Apex — the bridge, the dashboard, the model — installs in full and the dashboard opens in your browser; re-run the installer from a complete copy (the release zip, or a fresh clone) and her window verifies."
 else
   echo "==> Verifying her window (the Python shell — nothing to compile)..."
+  if [ -n "$HEADLESS" ]; then
+    echo "    Headless install (#185): no window is owed on this seat, and the probe below needs no display — it loads the runtime's imports and reads the shim — so the shell sources are verified and stamped on this path too (v0.10.2e, #522)."
+  fi
   SHELL_LOG="$INSTALL_DIR/shell/shell-build.log"
   mkdir -p "$INSTALL_DIR/shell" 2>/dev/null || true
   : > "$SHELL_LOG" 2>/dev/null || SHELL_LOG=/dev/null
@@ -2733,6 +2758,9 @@ else
     esac
     echo "  *** Install them and re-run this installer, and her window verifies. Until then the" >&2
     echo "  *** dashboard still opens in your browser — nothing else about Apex changes." >&2
+    if [ -n "$HEADLESS" ]; then
+      echo "  *** (Headless install: her window is not owed on this seat, so this names a missing runtime, not a failed install — nothing is stamped, and the first headed install verifies and stamps.)" >&2
+    fi
   fi
 fi
 
@@ -3070,7 +3098,7 @@ else
   echo "   Startup: when you launch the app (the Apex entry in your app menu, or $INSTALL_DIR/start.sh)"
 fi
 if [ -n "$HEADLESS" ]; then
-  echo "   Mode: headless (#185) — no window built, no menu entry created; the determination is recorded in the config and the install record."
+  echo "   Mode: headless (#185) — no window owed and no menu entry created; the shell sources are still verified and stamped, and the determination is recorded in the config and the install record."
 fi
 
 # --- The park (migration only) ----------------------------------

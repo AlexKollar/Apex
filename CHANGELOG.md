@@ -2,6 +2,111 @@
 
 All notable changes to Apex are recorded here. Version language, from 0.1.7 on: a full release carries the bare number (tag v0.1.7); a pre-release is an Edge build and carries the e suffix (tag v0.1.7e). Releases before 0.1.7 were cut as alphas with the a suffix — that history stands as written below.
 
+## 0.10.2
+
+Release tag: v0.10.2e — the
+un-un-unfucked build. A two-defect
+patch, both defects field-proven on
+Alex's seat within the hour after
+v0.10.1e shipped. The window's loader
+chose correctly and then could not
+load what it chose (#523); and the
+updater's own pull left the tree it
+had just installed unstamped, so the
+launcher refused it as stale (#522).
+Stable stays v0.8.0; this is an Edge
+prerelease.
+
+- The loader loads by import (#523).
+  v0.10.1e's load step imported the
+  gi.repository package and then read
+  the namespaces off it with getattr —
+  but importing the package does not
+  load its submodules, and on real
+  PyGObject the bare getattr does not
+  resolve them: the loader died with
+  "module 'gi.repository' has no
+  attribute 'Gtk'" on the first seat
+  that carried the pair it chose.
+  Each namespace is now loaded by
+  importing its submodule —
+  importlib.import_module(
+  "gi.repository." + ns) — the road
+  that loads it. GIRepository itself
+  is reached the same way, versioned
+  first (gi.require_version(
+  "GIRepository", "2.0")), which also
+  silences the PyGIWarning the bare
+  access printed on the field seat.
+
+- The bench's fake gi was part of the
+  defect: it resolved getattr happily,
+  so the seam passed while the real
+  import died. The fake now models
+  real PyGObject semantics — a
+  namespace is not an attribute of
+  gi.repository until its submodule
+  is imported, and the submodule
+  import is what loads it. Against
+  that fake the v0.10.1e loader
+  benches RED with the field seat's
+  own words; the new loader benches
+  green (B6).
+
+- One stamp contract, every path
+  (#522). The installer's
+  verify-and-stamp of the shell
+  sources was skipped whole under
+  the headless determination — and
+  the updater's apply path always
+  runs the installer under that
+  determination (a boot-startup seat
+  implies it; a detached environment
+  detects it), so no in-app pull
+  could ever stamp the shell sources
+  its own tree carried. The probe is
+  display-free — it loads the
+  runtime's imports and reads the
+  shim, it opens nothing — so it now
+  runs on every install, headless or
+  not, and writes the stamp on a
+  verified probe exactly as a headed
+  install does. The determination
+  still governs what it should:
+  whether a window is OWED (the
+  owed-window ledger never fires on
+  a headless seat) and the menu
+  entry. Where the probe fails on a
+  headless install the failure is
+  named as a missing runtime, not a
+  failed install, and nothing is
+  stamped.
+
+- Benches: pyshell grows B6 (the
+  chosen pair arrives by submodule
+  import), T6 (the three
+  implementations of the one hash —
+  install.sh's, start.sh's, and the
+  apply helper's — pinned to the
+  same digest over one fixture tree),
+  and U1–U4 (the updater-applied
+  install run whole: the real
+  install.sh invoked as the apply
+  path invokes it over an existing
+  seat, the seat stamped by the run
+  itself, then start.sh run whole
+  launching the shell — no STALE
+  refusal, no browser fallback).
+  Both defects carry red-to-green
+  evidence against the v0.10.1e code
+  path in the build record. Honest
+  level, unchanged: the sandbox has
+  no PyGObject and no display, so
+  the window opening on Alex's seat
+  is the field proof this patch
+  exists to earn — named as owed,
+  not claimed.
+
 ## 0.10.1
 
 Release tag: v0.10.1e — the

@@ -44,5 +44,5 @@
     });
   }
   window.__TAURI__ = { core: { invoke: invoke } };
-  window.__APEX_SHELL__ = { python: true, ptt: true, shell: "0.10.1" };
+  window.__APEX_SHELL__ = { python: true, ptt: true, shell: "0.10.2" };
 })();

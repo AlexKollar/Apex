@@ -6,10 +6,17 @@ driving the operating system's own WebKitGTK (WebKit 6.0 / GTK 4
 where the seat carries the newer stack, or WebKit2 4.1 / GTK 3).
 The backend loader probes the seat's typelib catalogue without
 pinning a Gtk version, then requires the chosen pair exactly
-once (v0.10.1e, #518).
+once (v0.10.1e, #518) and loads each namespace by importing its
+submodule — importing the gi.repository package alone does not
+load them, and a bare getattr does not resolve them on real
+PyGObject (v0.10.2e, #523).
 No Chromium is bundled, no Rust is compiled, and there is no shell
 binary at all — the installer verifies the runtime, stamps these
 sources, and start.sh runs `shell/apex_shell.py` with python3.
+The verify-and-stamp runs on every install, headless included:
+the probe is display-free, and the stamp is the one contract
+every install path — a terminal install and the updater's apply
+path alike — leaves behind (v0.10.2e, #522).
 
 The Tauri/Rust shell that stood here through v0.9.6e is retired.
 What it cost the house is the record: the ACL gate that made the
