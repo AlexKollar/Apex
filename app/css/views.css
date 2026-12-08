@@ -1,0 +1,412 @@
+/* Per-view styles: chat, composer, chips, deck, intel, studio, guardian, editor, markdown, voice.
+   Part of the app layer: index.html loads the app-layer files in
+   order, and that order is the cascade order. */
+@layer app {
+  /* Issue #116: chat faces — the gutter avatar rides a flex row;
+     the presence header wears her bundled portrait. */
+  .msg-row { display:flex; gap:8px; align-items:flex-start; }
+  .msg-body { flex:1 1 auto; min-width:0; }
+  .m-av { width:28px; height:28px; border-radius:50%; object-fit:cover; flex:0 0 auto; margin-top:1px; background:var(--panel2); }
+  span.m-av { display:inline-flex; align-items:center; justify-content:center; font-size:10px; color:var(--dim); border:1px solid var(--line); }
+  .presence-av { width:34px; height:34px; border-radius:50%; object-fit:cover; flex:0 0 auto; }
+  .exec { background:var(--exec-bg,#000); border:1px solid var(--line); border-radius:4px; padding:8px; white-space:pre-wrap; color:#a7f3d0; }
+  body[data-theme="casefile"] .exec { color:#f5ecd7; }
+  .execstat { font-size:11px; color:var(--dim); padding:2px 2px 0; }
+  .foldcard { border:1px solid var(--line); border-radius:6px; background:var(--panel); padding:6px 10px; margin:4px 0; }
+  .foldcard summary { cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .acsearch { border:1px solid var(--cy); border-radius:4px; padding:6px 8px; font-size:12px; background:var(--panel); }
+  /* CLI-first composer: the syntax colors are shared by the typed
+     line's highlight layer and the thread's terminal blocks, so a
+     command reads the same while typed and once echoed. */
+  .tk-cmd { color:var(--syn-cmd); } .tk-bad { color:var(--syn-bad); } .tk-flag { color:var(--syn-flag); } .tk-str { color:var(--syn-str); } .tk-path { color:var(--syn-path); } .tk-kw { color:var(--syn-kw); } .tk-num { color:var(--syn-num); } .tk-op { color:var(--syn-op); }
+  .hlayer { position:absolute; inset:1px; padding:8px; white-space:pre; overflow:hidden; pointer-events:none; color:var(--text); font-family:ui-monospace,Menlo,Consolas,monospace; font-size:14px; line-height:1.5; }
+  .hlayer .ghost { color:var(--dim); opacity:.55; }
+  input.rich { position:relative; background:transparent; color:transparent; caret-color:var(--text); font-family:ui-monospace,Menlo,Consolas,monospace; font-size:14px; line-height:1.5; }
+  input.rich::placeholder { color:var(--dim); opacity:1; }
+  .modehint { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding-top:6px; }
+  #view-root.chat-view > .modehint { flex:0 0 auto; }
+  .modehint button { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11px; border:1px solid var(--field-line); color:var(--dim); background:none; border-radius:999px; padding:2px 10px; cursor:pointer; }
+  .modehint button.cli { border-color:var(--green); color:var(--green); }
+  .modehint .modegroup { display:inline-flex; border:1px solid var(--field-line); border-radius:999px; overflow:hidden; }
+  .modehint .modegroup button { border:none; border-radius:0; font-weight:700; }
+  .modehint .modegroup button.on-cli { color:var(--green); background:color-mix(in srgb, var(--green) 13%, transparent); }
+  .modehint .modegroup button.on-navi { color:var(--cy); background:var(--cybg, rgba(34,211,238,.12)); }
+  .modehint button.ghost { font-family:inherit; font-size:12px; }
+  .docs-blocked a { color:var(--warn); font-weight:700; }
+  /* Wiki topics: each heading is a dropdown — its pages expand and
+     collapse with a smooth grid-rows glide, never a snap. The
+     chevron turns with the state. */
+  .doc-topic-head { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; background:none; border:none; padding:2px 4px; margin:0; cursor:pointer; color:var(--dim); font:inherit; font-size:10px; font-weight:700; letter-spacing:.22em; text-transform:uppercase; text-align:left; }
+  .doc-topic-head:hover { color:var(--text); }
+  .doc-chev { display:inline-block; transition:transform var(--motion-glide) ease; font-size:11px; letter-spacing:0; }
+  .doc-topic-head[aria-expanded="false"] .doc-chev { transform:rotate(-90deg); }
+  .doc-topic-pages { display:grid; grid-template-rows:1fr; transition:grid-template-rows var(--motion-glide) ease; }
+  .doc-topic-pages.closed { grid-template-rows:0fr; }
+  .doc-topic-inner { overflow:hidden; min-height:0; }
+  @media (prefers-reduced-motion: reduce) { .doc-topic-pages, .doc-chev { transition:none; } }
+  .modehint span { color:var(--dim); font-size:11px; }
+  /* Composer cleanup (build .66): the composer's whole zone — the
+     chips row, the bar itself, the mode-toggle row — is one dock,
+     not a stack: a hairline top border, the lifted panel tone
+     (--panel stands off the --bg message area in all eleven
+     themes), and bottom padding that clears the phone safe area.
+     It bleeds to the frame's edges (the negative margins cancel
+     main's padding; the padding inside restores the inset). One
+     geometry inside: 44px targets, a 6px radius on the bar and
+     the square action buttons, full-round reserved for the chip
+     pills and the CLI | Navi toggle. */
+  .composer { border-top:1px solid var(--line); background:var(--panel); margin:10px -16px -16px; padding:10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
+  .composer .row { align-items:stretch; }
+  /* Slim chips (build .66): the shelf's pills are 32px tall with
+     smaller text and tight 8px gaps, scrolling sideways when the
+     shelf outgrows the bar; the CHIPS label centers on the row.
+     No chips installed, no row at all (the render omits it). */
+  .chipsrow { display:flex; align-items:center; gap:8px; overflow-x:auto; padding-bottom:8px; scrollbar-width:thin; }
+  /* ChipDeck (0.1.9e, #94): the binder — sleeves in a wrapping grid,
+     each holding the ACTUAL picture (the cartridge bytes, rendered
+     pixel-sharp) with its state and actions under it. */
+  .deck-grid { display:flex; flex-wrap:wrap; gap:12px; margin-top:10px; }
+  .sleeve { flex:0 1 188px; border:1px solid var(--line); border-radius:8px; background:var(--panel); padding:10px; min-width:0; }
+  .sleeve-img { width:96px; height:112px; image-rendering:pixelated; border-radius:4px; display:block; }
+  .sleeve-name { font-weight:700; margin-top:8px; overflow-wrap:anywhere; }
+  .sleeve-state { color:var(--dim); font-size:12px; margin-top:2px; overflow-wrap:anywhere; }
+  .deck-actions { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .deck-actions button, .deck-actions a { min-height:40px; display:inline-flex; align-items:center; }
+  .deck-drop { margin-top:10px; border:1px dashed var(--line); border-radius:8px; padding:16px 12px; text-align:center; }
+  /* Threat Intelligence Center (0.1.9e Build 15, issue #165):
+     desktop-first three-region grid — triage, the record, the
+     brief rail. The phone gets its own arrangement, not a
+     squeeze: one column, the brief FIRST (order is the phone's
+     whole point — the answer before the apparatus), then the
+     queue, then the record. */
+  .tic-grid { display:grid; grid-template-columns:minmax(260px, 340px) 1fr minmax(240px, 300px); gap:12px; align-items:start; margin-top:10px; }
+  .tic-fresh { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .tic-chip { border:1px solid var(--line); border-radius:999px; padding:6px 10px; font-size:12px; min-height:32px; display:inline-flex; align-items:center; }
+  .tic-qitem { width:100%; text-align:left; margin-top:6px; min-height:44px; }
+  @media (max-width: 800px) {
+    .tic-grid { display:flex; flex-direction:column; }
+    .tic-rail { order:-1; width:100%; }
+    .tic-queue, .tic-detail { width:100%; }
+    .tic-qitem { min-height:48px; }
+  }
+  @media (max-width: 800px) {
+    .sleeve { flex:1 1 42%; }
+    .deck-actions button, .deck-actions a { min-height:44px; }
+  }
+  /* Chip Studio phone elements (0.1.9e Build 13, issue #146):
+     rendered always, visible only at phone widths — above
+     800px the Studio is pixel-for-pixel the desktop it was. */
+  .studio-switch, .studio-actions, .studio-snips, .studio-ac, .studio-face-toggle, .studio-run-out { display:none; }
+  @media (max-width: 800px) {
+    /* One pane at a time under a full-width segmented switch;
+       the face as a collapsible strip; snippet shelf and an
+       autocomplete row as the primary input aids; Run / Forge /
+       Save in a bottom action bar that RESERVES its height in
+       the flow (the #133 line — nothing slides under fixed
+       chrome; the bar is a flex row of the bounded root, never
+       position:fixed). The frame reserves its true height:
+       head, strip, switch and bar are flex:0 rows and the
+       panes take exactly what remains, scrolling inside. */
+    #view-root:has(.studio-root) { height:calc(100dvh / var(--uiscale, 1) - 60px); min-height:0; display:flex; flex-direction:column; }
+    #view-root:has(.studio-root) > .tabbar { flex:0 0 auto; }
+    .studio-root { flex:1 1 auto; min-height:0; display:flex; flex-direction:column; }
+    #app.studio-focus .studio-root { height:auto; }
+    .studio-head { flex:0 0 auto; }
+    .studio-face { flex:0 0 auto; }
+    .studio-face-toggle { display:flex; width:100%; min-height:44px; align-items:center; margin-top:8px; }
+    .studio-face .studio-face-row { display:none; }
+    .studio-face.open .studio-face-row { display:flex; }
+    .studio-switch { display:flex; gap:6px; width:100%; box-sizing:border-box; flex:0 0 auto; margin-top:8px; }
+    .studio-switch button { flex:1 1 0; min-height:44px; }
+    .studio-switch button.act, .studio-switch button.ghost { min-height:44px; }
+    .studio-panes { flex:1 1 auto; min-height:0; overflow-y:auto; margin-top:8px; }
+    .studio-pane { display:none; }
+    .studio-pane.act { display:block; }
+    .studio-snips { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+    .studio-snips button { min-height:44px; }
+    .studio-snips button.ghost { min-height:44px; }
+    .studio-ac { display:flex; gap:6px; flex-wrap:wrap; flex:0 0 auto; margin-top:8px; }
+    .studio-ac:empty { display:none; }
+    .studio-ac button { min-height:44px; }
+    .studio-ac button.ghost { min-height:44px; }
+    .studio-actions { display:flex; gap:8px; flex:0 0 auto; margin-top:8px; }
+    .studio-actions button { flex:1 1 0; min-height:48px; }
+    .studio-actions button.act, .studio-actions button.ghost { min-height:48px; }
+    .studio-run-out { display:block; }
+    #st-forge { display:none; }
+    .studio-root .ed-scroll { height:300px; }
+  }
+  /* Guardian (0.1.9e Build 14, issue #156): the system
+     monitor's face — desktop-first cards and tables; the
+     dedicated phone interface for this view lives in the
+     small-screen block below, stated with Guardian classes. */
+  .guardian-stats { display:flex; flex-wrap:wrap; gap:10px 26px; margin-top:8px; }
+  .guardian-stat { min-width:160px; }
+  .guardian-stat .guardian-k { display:block; color:var(--dim); font-size:11px; letter-spacing:.12em; text-transform:uppercase; margin-bottom:2px; }
+  .guardian-chip { display:inline-block; padding:2px 10px; border-radius:999px; border:1px solid var(--line); font-size:12px; font-weight:700; color:var(--dim); }
+  .guardian-chip-ok { color:var(--green); border-color:var(--green); }
+  .guardian-chip-tight { color:var(--am); border-color:var(--am); }
+  .guardian-chip-critical { color:var(--red); border-color:var(--red); }
+  .guardian-table-wrap { overflow-x:auto; max-width:100%; }
+  .guardian-table { width:100%; border-collapse:collapse; font-size:13px; }
+  .guardian-table th { text-align:left; color:var(--dim); font-size:11px; letter-spacing:.1em; text-transform:uppercase; padding:6px 8px; border-bottom:1px solid var(--line); }
+  .guardian-table td { padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .guardian-table tbody tr:last-child td { border-bottom:none; }
+  .guardian-row.guardian-foreign td { color:var(--dim); }
+  .guardian-badge { display:inline-block; padding:1px 8px; border-radius:999px; border:1px solid var(--am); color:var(--am); font-size:11px; font-weight:700; white-space:nowrap; }
+  .guardian-badge-ours { border-color:var(--cy); color:var(--cy); }
+  .guardian-fields { display:flex; flex-wrap:wrap; gap:8px 20px; margin-top:6px; }
+  .guardian-fields label { display:flex; flex-direction:column; gap:4px; font-size:12px; color:var(--dim); }
+  .guardian-settings .guardian-check { display:flex; align-items:center; gap:8px; font-size:13px; margin-top:10px; cursor:pointer; }
+  .guardian-settings .guardian-check input { width:18px; height:18px; flex:0 0 auto; }
+  .guardian-expendable { width:100%; box-sizing:border-box; margin-top:4px; }
+  .guardian-log { list-style:none; margin:0; padding:0; }
+  .guardian-log li { padding:6px 0; border-bottom:1px solid var(--line); font-size:13px; }
+  .guardian-log li:last-child { border-bottom:none; }
+  .boot-msg { font-size:12px; margin-top:6px; }
+  .boot-linger-cmd { font-size:12px; margin-top:6px; overflow-wrap:anywhere; }
+  .chips-label { color:var(--dim); font-size:11px; letter-spacing:.14em; flex:0 0 auto; }
+  .chipbtn.chippill { height:32px; min-height:32px; margin:0; padding:0 12px; font-size:12px; display:inline-flex; align-items:center; flex:0 0 auto; }
+  .composer #chat-in { height:44px; border-radius:6px; }
+  .composer #chat-upload, .composer #chat-mic { width:44px; height:44px; min-height:44px; padding:0; display:inline-flex; align-items:center; justify-content:center; border-radius:6px; flex:0 0 auto; }
+  #chat-call { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:44px; min-height:44px; padding:0 14px; border-radius:6px; flex:0 0 auto; }
+  /* Mode feels alive (build .66): CLI latched, the bar takes the
+     terminal green (--green in every theme) for its edge; Navi
+     latched keeps the line color it has always had, under her
+     cyan toggle. The class rides the autocomplete wrap, toggled
+     by the same paint pass that dresses the toggle buttons. */
+  .ac-wrap.cli-mode #chat-in { border-color:var(--green); }
+  /* The relocated hint (build .66): plain muted words beside the
+     toggle — "| Press enter to send." — never a button, never a
+     paragraph of its own again. */
+  .modehint .press-hint { color:var(--dim); font-size:12px; }
+  .modehint .modegroup button { padding:4px 12px; }
+  /* Docs page picker (build .66): phone widths only — the topic
+     list hides and this one full-width select, grouped by the
+     same topics, chooses the page instead. Desktop never sees
+     it; the media block below turns it on. */
+  .docs-picker { display:none; }
+  input[type=text], textarea, select { background:var(--panel2); border:1px solid var(--field-line); color:var(--text); border-radius:4px; padding:8px; width:100%; }
+  /* Native <select> widgets in some webviews (the Tauri shell's
+     WebKitGTK among them) paint a white bar and ignore the themed
+     background, leaving the near-white themed text unreadable on it —
+     the chip picker, template picker, and editor Outline all showed
+     it. Selects drop the native widget, draw their own chevron, and
+     their option lists follow the theme; placeholders everywhere use
+     the full-strength dim color instead of a faded default. */
+  select { appearance:none; -webkit-appearance:none; background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' stroke='%239fb3c8' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E"); background-repeat:no-repeat; background-position:right 8px center; background-size:10px 6px; padding-right:26px; }
+  select option { background:var(--panel2); color:var(--text); }
+  ::placeholder { color:var(--dim); opacity:1; }
+  /* No focus zoom (Alex's rule, every view): mobile browsers zoom
+     in whenever a focused field's text is under 16px — tapping the
+     chat bar lurched the whole page. The viewport pins
+     maximum-scale=1 with scaling off, manipulation touch-action
+     kills double-tap zoom, and on touch devices every editable
+     control renders at 16px, the threshold below which the focus
+     zoom triggers. The composer's highlight layer (.hlayer) steps
+     up with its input so the pair stay aligned; the Studio code
+     editor is excluded because it sizes itself (16px by default
+     on touch) in step with its own highlight layer. */
+  html { touch-action:manipulation; }
+  @media (pointer:coarse) {
+    input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not(#st-code), textarea:not(#st-code), select { font-size:16px !important; }
+    .hlayer { font-size:16px !important; }
+  }
+  .row { display:flex; gap:8px; } .row > * { flex:0 1 auto; } .row .grow { flex:1 1 auto; }
+  .row > button, .ed-bar button { white-space:nowrap; flex:0 0 auto; }
+  /* Shared tab bar (Alex's rule, every tabbed view): the bar spans
+     its container's full width, carries a small buffer at both
+     ends and a small gap between tabs, and the tabs divide what
+     remains equally — re-dividing on their own when a tab is
+     added or removed. One style, everywhere tabs appear. */
+  .tabbar { display:flex; gap:6px; width:100%; padding-left:6px; padding-right:6px; box-sizing:border-box; }
+  /* NUR flip cards: a grid of fixed-size landscape cards — the
+     front carries the install state and actions; the back repeats
+     the basics and scrolls the README inside the card. The card
+     never changes size with the README. Inside the fixed height,
+     the front's text lines are flex:none with explicit line-
+     heights: a full card shortens its description/release lines
+     with an ellipsis, it never slices a line mid-glyph. The
+     front's buttons sit in two columns: the secondary actions
+     flow in the flexible left column (.flip-side), and the right
+     column (.flip-main) — a fixed-width stack anchored to the
+     card's right edge — carries Install/Update on top with the
+     README button directly beneath it. The height is 212px:
+     with the buttons beside the info instead of stacked under
+     it, the front's content (header, two-line description,
+     stats and release lines, the two-column action row) needs
+     only ~207px, so the card sits at a shorter, more landscape,
+     cartridge-like proportion with the slack left in the auto
+     margin above the actions — never in a squeezed line. */
+  .nur-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(290px, 1fr)); gap:10px; }
+  .flip-card { perspective:1200px; height:212px; }
+  .flip-inner { position:relative; width:100%; height:100%; transform-style:preserve-3d; transition:transform var(--motion-slow) ease; }
+  .flip-card.flipped .flip-inner { transform:rotateY(180deg); }
+  .flip-face { position:absolute; inset:0; backface-visibility:hidden; -webkit-backface-visibility:hidden; overflow:hidden; display:flex; flex-direction:column; background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px; box-sizing:border-box; }
+  .flip-back { transform:rotateY(180deg); }
+  .flip-scroll { flex:1; min-height:0; overflow-y:auto; margin-top:8px; padding-right:4px; }
+  .flip-foot { margin-top:auto; padding-top:8px; display:flex; flex-wrap:wrap; gap:6px; align-items:center; flex:none; }
+  .flip-actions { margin-top:auto; padding-top:5px; flex:none; display:flex; gap:8px; align-items:flex-start; }
+  .flip-side { flex:1 1 auto; min-width:0; display:flex; flex-wrap:wrap; gap:6px; align-items:flex-start; }
+  .flip-main { display:flex; flex-direction:column; align-items:stretch; gap:4px; flex:0 0 9rem; }
+  .flip-main .act, .flip-main .ghost { width:100%; text-align:center; box-sizing:border-box; }
+  .flip-main .act { padding-top:5px; padding-bottom:5px; }
+  .flip-main .ghost { padding-top:4px; padding-bottom:4px; }
+  /* Local Chips cards: the same two-column split — secondary
+     actions in the flexible left column, the primary action
+     (Run) on top of a fixed-width right column with the chip
+     file's Download .png button directly beneath it. The right
+     column's buttons carry the same slimmed paddings as the
+     catalog cards' .flip-main, so these cards sit shorter too. */
+  .lchip-actions { display:flex; gap:8px; align-items:flex-start; margin-top:6px; }
+  .lchip-side { flex:1 1 auto; min-width:0; display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .lchip-main { display:flex; flex-direction:column; align-items:stretch; gap:4px; flex:0 0 9rem; }
+  .lchip-main .act, .lchip-main .ghost { width:100%; text-align:center; box-sizing:border-box; }
+  .lchip-main .act { padding-top:6px; padding-bottom:6px; }
+  .lchip-main .ghost { padding-top:5px; padding-bottom:5px; }
+  @media (prefers-reduced-motion: reduce) { .flip-inner { transition:none; } }
+  .tabbar > * { flex:1 1 0; min-width:0; }
+  button.act { background:var(--btn-act-bg); color:var(--btn-act-fg); border:0; font-weight:700; padding:8px 14px; border-radius:4px; cursor:pointer; }
+  button.ghost { background:none; color:var(--btn-ghost-fg); border:1px solid var(--btn-ghost-line); padding:6px 10px; border-radius:4px; cursor:pointer; }
+  a.act, a.ghost { display:inline-block; text-decoration:none; font:inherit; box-sizing:border-box; }
+  a.act { background:var(--btn-act-bg); color:var(--btn-act-fg); border:0; font-weight:700; padding:8px 14px; border-radius:4px; cursor:pointer; }
+  a.ghost { background:none; color:var(--btn-ghost-fg); border:1px solid var(--btn-ghost-line); padding:6px 10px; border-radius:4px; cursor:pointer; }
+  .chipbtn { border:1px solid var(--cy); color:var(--cy); background:none; border-radius:999px; padding:3px 10px; cursor:pointer; margin:0 4px 4px 0; }
+  .srcs { display:flex; flex-wrap:wrap; gap:4px; margin-top:5px; }
+  /* Build 8 (#88): the one pill row under a reply never wraps —
+     Mesh pill first, then the source pills, all on one line.
+     Inside the row the pills may shrink: the Mesh pill keeps its
+     full text (flex none), and a source pill ellipsizes before
+     it could push the row — and with it the page — sideways at
+     phone widths. */
+  .srcs.pillrow { flex-wrap:nowrap; min-width:0; }
+  .srcs.pillrow .meshpill { flex:0 0 auto; }
+  .srcs.pillrow .srcpill { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .srcpill { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11px; color:var(--dim); border:1px solid var(--line); border-radius:999px; padding:2px 9px; }
+  .srcpill .srcsep { color:var(--cy); }
+  /* The Mesh attribution pill (Build 3): a borrowed reply's
+     "who wrote this" as one compact pill in Mesh Cyan — #22D3EE,
+     the signature theme's --cy — modeled on .srcpill's geometry.
+     Text and border ride the theme's cyan slot (every theme
+     tunes it readable on its own surfaces; signature, glass,
+     nocturne and abyss hold #22D3EE itself) over a translucent
+     cyan ground — the fixed rgba is Mesh Cyan at 10%, and
+     color-mix re-derives the ground from the theme's cyan where
+     the engine supports it. */
+  .meshpill { display:inline-flex; align-items:center; gap:5px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11px; color:var(--cy); border:1px solid rgba(34,211,238,.45); border-color:color-mix(in srgb, var(--cy) 55%, transparent); border-radius:999px; padding:2px 9px; background:rgba(34,211,238,.10); background:color-mix(in srgb, var(--cy) 12%, transparent); }
+  pre.out { background:#000; border:1px solid var(--line); border-radius:4px; padding:8px; white-space:pre-wrap; overflow:auto; }
+  .ac-wrap { position:relative; }
+  .ac { position:absolute; left:0; right:0; bottom:calc(100% + 4px); background:var(--panel); border:1px solid var(--cy); border-radius:4px; overflow:hidden; z-index:20; box-shadow:0 8px 24px rgba(0,0,0,.5); }
+  .ac-it { display:flex; gap:8px; align-items:baseline; padding:6px 8px; cursor:pointer; }
+  .ac-it.on { background:rgba(34,211,238,.12); }
+  .ac-it b { font-family:ui-monospace,Menlo,Consolas,monospace; }
+  .ac-it span { color:var(--dim); font-size:12px; flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ac-it em { color:var(--dim); font-size:9px; font-style:normal; letter-spacing:.12em; text-transform:uppercase; }
+  .switch { width:44px; height:22px; border-radius:999px; border:1px solid var(--line); background:var(--panel); position:relative; cursor:pointer; padding:0; }
+  .switch .knob { position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:var(--dim); }
+  .switch[aria-checked="true"] { border-color:var(--red); background:rgba(248,113,113,.15); }
+  .switch[aria-checked="true"] .knob { left:24px; background:var(--red); }
+  /* ---- polish: motion, hover highlights, press feedback ---- */
+  #app { transition:grid-template-columns var(--motion-view) ease; }
+  nav button, button.act, button.ghost, a.act, a.ghost, .chipbtn, .card, .switch .knob { transition:background var(--motion-fast) ease, color var(--motion-fast) ease, border-color var(--motion-fast) ease, filter var(--motion-fast) ease, transform var(--motion-press) ease, left var(--motion-fast) ease; }
+  nav button:hover { background:rgba(34,211,238,.12); color:var(--text); }
+  nav button.on:hover { background:var(--cy); color:#000; }
+  button.ghost:not(#chat-status-toggle):hover, a.ghost:hover, .chipbtn:hover { border-color:var(--cy); color:var(--cy); }
+  /* The pane button's hover is a background tint only (Build 9,
+     #130): the state accent above is the one thing its face may
+     ever say, and :hover must not be able to say it — on a phone
+     the tap that opens the dock lands on this button, and a
+     hover accent left behind would paint it "open" over a
+     closed dock after any dismiss. Its color and border-color
+     also leave the transition list (its own rule above), so
+     the face changes with the state, never after it. */
+  #chat-status-toggle:hover { background:rgba(34,211,238,.12); }
+  button.act:hover, a.act:hover { filter:brightness(1.12); }
+  button.act:active, button.ghost:active, a.act:active, a.ghost:active, .chipbtn:active, nav button:active { transform:scale(.97); }
+  .card:hover { border-color:#2e4356; }
+  @keyframes view-in { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:none; } }
+  #view-root.view-in { animation:view-in var(--motion-view) ease both; }
+  /* Navi's typing indicator + presence pulse */
+  @keyframes navi-typing { 0%,60%,100% { transform:translateY(0); opacity:.35; } 30% { transform:translateY(-3px); opacity:1; } }
+  .tdots { display:inline-flex; gap:3px; align-items:center; }
+  .tdots i { width:6px; height:6px; border-radius:50%; background:var(--cy); animation:navi-typing 1.1s ease-in-out infinite; }
+  .tdots i:nth-child(2) { animation-delay:.15s; } .tdots i:nth-child(3) { animation-delay:.3s; }
+  @keyframes navi-pulse { 0%,100% { opacity:1; } 50% { opacity:.35; } }
+  .pdot { animation:navi-pulse 2.2s ease-in-out infinite; }
+  /* Chip Studio code editor: highlighted pre behind a transparent
+     textarea, sticky line-number gutter (same construction as the
+     space's editor). */
+  .ed-wrap { position:relative; border:1px solid var(--line); border-radius:6px; background:#0b0f14; overflow:hidden; }
+  /* Build 13 (#146): the editor's old fixed-position fullscreen
+     (.ed-wrap.fs) is RETIRED — focus mode (#app.studio-focus,
+     beside the Vault's rules) is the one expand idiom app-wide. */
+  .ed-guides, .ed-squigs, .ed-extras { position:absolute; top:0; left:0; right:0; bottom:0; pointer-events:none; overflow:hidden; }
+  .ed-guides i { position:absolute; top:0; bottom:0; width:1px; background:var(--line); opacity:.45; }
+  .ed-squigs i { position:absolute; height:3px; background:repeating-linear-gradient(45deg,var(--danger) 0 2px,transparent 2px 4px); }
+  .ed-extras i { position:absolute; width:2px; background:#f472b6; }
+  .ed-mini { flex:0 0 64px; border-left:1px solid var(--line); overflow:hidden; cursor:pointer; background:#0d1218; position:sticky; right:0; z-index:3; box-shadow:-6px 0 10px rgba(0,0,0,.35); }
+  .ed-mini pre { margin:0; padding:4px; font:3px/1.4 ui-monospace,Menlo,Consolas,monospace; color:var(--dim); white-space:pre; }
+  .ed-pal { position:absolute; top:38px; left:50%; transform:translateX(-50%); z-index:5; width:min(420px,90%); background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:8px; box-shadow:0 12px 40px rgba(0,0,0,.5); }
+  .ed-gutter button { background:none; border:0; color:var(--cy); cursor:pointer; font:inherit; padding:0 2px; }
+  .ed-bar { display:flex; flex-wrap:wrap; gap:6px; align-items:center; border-bottom:1px solid var(--line); padding:6px 8px; }
+  .ed-scroll { overflow:auto; height:380px; }
+  .ed-inner { display:flex; min-height:100%; }
+  .ed-gutter { position:sticky; left:0; z-index:2; background:#0d1218; color:var(--dim); text-align:right; padding:10px 8px 10px 12px; font:12px/1.55 ui-monospace,Menlo,Consolas,monospace; user-select:none; min-width:40px; flex:0 0 auto; }
+  .ed-code { position:relative; flex:1 1 auto; min-width:max-content; }
+  .ed-code pre, .ed-code textarea { margin:0; padding:10px 12px; font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; white-space:pre; tab-size:2; }
+  .ed-code pre { color:var(--text); }
+  .ed-code textarea { position:absolute; inset:0; height:100%; width:100%; background:transparent; color:transparent; caret-color:var(--cy); border:0; border-radius:0; resize:none; overflow:hidden; outline:none; }
+  .mded { position:relative; height:280px; border:1px solid var(--line); border-radius:6px; overflow:hidden; background:var(--panel2); }
+  .mded pre, .mded textarea { margin:0; padding:10px 12px; font:12.5px/1.55 ui-monospace,Menlo,Consolas,monospace; white-space:pre-wrap; word-break:break-word; tab-size:2; }
+  .mded pre { color:var(--text); position:absolute; inset:0; overflow:hidden; pointer-events:none; }
+  .mded textarea { position:absolute; inset:0; height:100%; width:100%; background:transparent; color:transparent; caret-color:var(--cy); border:0; border-radius:0; resize:none; overflow:auto; outline:none; }
+  .tok-com { color:var(--dim); font-style:italic; } .tok-str { color:var(--green); } .tok-kw { color:var(--cy); font-weight:600; } .tok-num { color:var(--am); } .tok-navi { color:#f472b6; font-weight:700; } .tok-call { font-weight:600; } .tok-dec { color:#a78bfa; }
+  .api-m { border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-bottom:8px; }
+  .wf-step { border:1px solid var(--line); border-radius:6px; padding:8px 10px; margin-bottom:8px; background:var(--panel2); }
+  .doc-sec h4 { color:var(--text); letter-spacing:.14em; font-size:12px; text-transform:uppercase; margin:18px 0 6px; }
+  .doc-sec p, .doc-sec li { color:var(--dim); line-height:1.6; }
+  .doc-sec b, .doc-sec .mono { color:var(--text); }
+  /* Chat markdown: Navi's replies render as real markdown — fenced
+     code becomes a code block, inline code a chip, lists and
+     headings structure the prose instead of dumping raw backticks. */
+  .msg { animation:view-in var(--motion-view) ease both; }
+  .md p { margin:0 0 8px; } .md p:last-child { margin-bottom:0; }
+  .md .ic { background:rgba(34,211,238,.13); border:1px solid var(--line); border-radius:4px; padding:0 5px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:.92em; color:var(--cy); }
+  .md-code { background:var(--exec-bg); border:1px solid var(--line); border-radius:4px; padding:8px; white-space:pre-wrap; color:var(--text); margin:6px 0; overflow:auto; font-size:12.5px; }
+  .md-twrap { overflow-x:auto; max-width:100%; margin:6px 0; }
+  .md-t { border-collapse:collapse; font-size:13px; }
+  .md-t th, .md-t td { border:1px solid var(--line); padding:4px 8px; text-align:left; vertical-align:top; }
+  .md-t th { color:var(--text); background:var(--panel2); }
+  .md-ul { margin:4px 0 8px; padding-left:20px; }
+  .md-h { color:var(--text); margin:10px 0 4px; font-size:15px; letter-spacing:.02em; text-transform:none; }
+  .md-q { border-left:3px solid var(--cy); margin:6px 0; padding:2px 10px; color:var(--dim); }
+  .md a { color:var(--cy); }
+  /* Voice: the call panel's live wave (bars rise while she listens
+     or speaks) and the big round call button. */
+  @keyframes navi-wave { 0%,100% { transform:scaleY(.35); } 50% { transform:scaleY(1); } }
+  .wave { display:inline-flex; gap:3px; align-items:center; height:22px; }
+  .wave i { width:4px; height:22px; border-radius:2px; background:var(--green); transform-origin:center; animation:navi-wave 1s ease-in-out infinite; }
+  .wave i:nth-child(2) { animation-delay:.12s; } .wave i:nth-child(3) { animation-delay:.24s; } .wave i:nth-child(4) { animation-delay:.36s; } .wave i:nth-child(5) { animation-delay:.48s; }
+  .wave.speaking i { background:var(--cy); }
+  .wave.idle i { animation:none; transform:scaleY(.35); background:var(--dim); }
+  .callbtn { width:76px; height:76px; border-radius:50%; border:2px solid var(--green); background:rgba(52,211,153,.12); color:var(--green); font-weight:700; cursor:pointer; font:inherit; }
+  .callbtn.end { border-color:var(--red); background:rgba(248,113,113,.12); color:var(--red); }
+  .callbtn:disabled { opacity:.45; cursor:default; }
+  .callbtn.sm { width:60px; height:60px; }
+  .callbtn.mute { display:inline-flex; align-items:center; justify-content:center; border-color:var(--field-line); background:none; color:var(--text); }
+  .callbtn.mute[aria-pressed="true"] { border-color:var(--warn); color:var(--warn); background:color-mix(in srgb, var(--warn) 14%, transparent); }
+  /* The live meter: while she listens, voice.js scales each bar
+     with your mic level. With reduced motion the bars hold still
+     and brighten only while you talk. */
+  .wave.live i { animation:none; transform:scaleY(.18); transition:transform 60ms linear; }
+  @media (prefers-reduced-motion: reduce) { .wave i { animation:none; } .wave.live i { transform:scaleY(.6); opacity:.4; transition:none; } .wave.live.heard i { opacity:1; } }
+  body[data-motion="potato"] .wave.live i { transform:scaleY(.6); opacity:.4; transition:none; }
+  body[data-motion="potato"] .wave.live.heard i { opacity:1; }
+  /* The chat mic: hold to talk, tap for hands-free. While it
+     records, its ring grows with your voice (--lvl, 0 to 1). */
+  button.mic { touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+  button.mic.rec { background:var(--red); border-color:var(--red); color:#000; box-shadow:0 0 0 calc(2px + var(--lvl, 0) * 8px) color-mix(in srgb, var(--red) 30%, transparent); transition:box-shadow 80ms linear; }
+  button.mic.busy { opacity:.6; cursor:progress; }
+  .ac-wrap.talking #chat-in { border-color:var(--red); }
+  @media (prefers-reduced-motion: reduce) { .tdots i, .pdot { animation:none; } #view-root.view-in { animation:none; } #app { transition:none; } .glitching { animation:none; } }
+}

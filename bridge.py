@@ -4,6 +4,9 @@ local powers.
 
 Stdlib only. Endpoints:
   GET  /              the dashboard (app/index.html)
+  GET  /css/<name>.css, /js/<name>.js
+                      the dashboard's styles and scripts (app/css,
+                      app/js), which index.html links in order
   GET  /api/status    backend, model, version, llamafile reachability
   GET  /api/update/check -> the Updater's real check: the newest
                       GitHub release on the install's channel
@@ -326,6 +329,7 @@ import atexit
 import base64
 import binascii
 import datetime
+import errno
 import gzip
 import hashlib
 import http.client
@@ -1850,6 +1854,10 @@ def dhd_start_proxy():
     dhd_stop_proxy()
     if not os.path.exists(DHD_CERT_PATH):
         raise RuntimeError("DHD could not start at the TLS step: no certificate is on disk")
+    # Groups left to OpenSSL on purpose, as at the Mesh door (see
+    # mesh_start_listener): on 3.5+ a browser that offers the
+    # X25519MLKEM768 hybrid gets it, and every other browser gets
+    # the classical group it asked for.
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     try:
         ctx.load_cert_chain(DHD_CERT_PATH, DHD_KEY_PATH)
@@ -8649,6 +8657,50 @@ def _mesh_tunnel_wait(node_id, seconds):
         return st is None or bool(st.get("stop"))
 
 
+# Post-quantum key exchange for the backup route. The tunnel
+# carries the same Mesh traffic as the door, so a recording of it
+# today must not open to a quantum computer later. OpenSSH's own
+# default since 10.0 already leads with mlkem768x25519-sha256 —
+# the ML-KEM-768 (FIPS 203) + X25519 hybrid — but a machine's ssh
+# config can reorder that: macOS ships /etc/ssh/crypto/apple.conf
+# with "KexAlgorithms ^ecdh-sha2-nistp256", which puts classical
+# P-256 first, and the client's order is the one the server
+# honors. So the supervisor reads the list ssh would actually
+# offer to this host (ssh -G, which applies every config file and
+# Match block) and, only when the hybrid is already IN that list
+# but not at its head, moves it to the front. Nothing is ever
+# added or removed: a lender whose sshd predates the hybrid
+# (OpenSSH before 9.9) negotiates exactly what it did before, a
+# config that leaves the hybrid out (macOS's fips.conf) is
+# honored as written, and an ssh too old to know the hybrid, or
+# too old for -G, gets no option at all.
+_MESH_TUNNEL_PQ_KEX = "mlkem768x25519-sha256"
+
+
+def _mesh_tunnel_kex_option(user, host, ssh_port):
+    # The ["-o", "KexAlgorithms=..."] pair that puts the ML-KEM
+    # hybrid first for this host, or [] to leave ssh's own choice
+    # standing. Any doubt at all reads as [].
+    try:
+        r = subprocess.run(
+            ["ssh", "-G", "-p", str(ssh_port), user + "@" + host],
+            capture_output=True, timeout=5)
+    except Exception:
+        return []
+    if r.returncode != 0:
+        return []
+    offered = []
+    for line in (r.stdout or b"").decode("utf-8", "replace").splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[0].lower() == "kexalgorithms":
+            offered = [a for a in parts[1].strip().split(",") if a]
+            break
+    if _MESH_TUNNEL_PQ_KEX not in offered or offered[0] == _MESH_TUNNEL_PQ_KEX:
+        return []
+    rest = [a for a in offered if a != _MESH_TUNNEL_PQ_KEX]
+    return ["-o", "KexAlgorithms=" + ",".join([_MESH_TUNNEL_PQ_KEX] + rest)]
+
+
 def _mesh_tunnel_supervise(node_id):
     fails = 0
     while True:
@@ -8693,8 +8745,9 @@ def _mesh_tunnel_supervise(node_id):
                 "-o", "ExitOnForwardFailure=yes",
                 "-o", "ServerAliveInterval=30",
                 "-o", "ServerAliveCountMax=3",
-                "-o", "StrictHostKeyChecking=accept-new",
-                user + "@" + host]
+                "-o", "StrictHostKeyChecking=accept-new"]
+        argv += _mesh_tunnel_kex_option(user, host, tun["sshPort"])
+        argv.append(user + "@" + host)
         _mesh_tunnel_set_state(node_id, "starting", "")
         try:
             proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL,
@@ -8876,6 +8929,15 @@ def mesh_start_listener():
     if not ok:
         return
     cert_path, key_path = mesh_active_cert()
+    # The key-exchange groups are deliberately left to OpenSSL.
+    # From OpenSSL 3.5 on, its default list leads with the
+    # X25519MLKEM768 hybrid (ML-KEM-768, FIPS 203, beside X25519),
+    # so two nodes on 3.5+ agree a post-quantum session key with no
+    # setting here, and a peer on an older OpenSSL is simply
+    # answered with X25519 or P-256 as before — the handshake
+    # negotiates, nothing is refused. Never call set_ecdh_curve on
+    # this context (or on the dial side's): it pins ONE classical
+    # group and silently ends the hybrid for every peer.
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert_path, key_path)
     servers = []
@@ -9696,6 +9758,102 @@ def github_rate_state():
     return {"core": _GITHUB_RATE.get("core"), "search": _GITHUB_RATE.get("search")}
 
 
+# GitHub read cache and rate-limit hold. The unauthenticated
+# allowance is 60 core requests an hour per network address,
+# shared with everything else on that address, and one Chips
+# catalog load used to spend 35 of them. Every read-only GitHub
+# GET now goes through this cache: an answer is reused for
+# GITHUB_READ_TTL seconds without touching the network, then
+# revalidated with its ETag (a 304 is free when signed in), and
+# served stale rather than asked again when GitHub says the
+# allowance is spent. While a bucket is known to be empty, no
+# request to api.github.com leaves this machine until the reset
+# time GitHub itself announced.
+GITHUB_READ_TTL = 900
+_GITHUB_CACHE = {}
+_GITHUB_CACHE_LOCK = threading.Lock()
+_GITHUB_CACHE_MAX = 400
+GITHUB_HELD_MESSAGE = ("API rate limit exceeded — Apex is holding its GitHub "
+                       "reads until the reset instead of asking again")
+
+
+def _github_cache_get(key):
+    with _GITHUB_CACHE_LOCK:
+        return _GITHUB_CACHE.get(key)
+
+
+def _github_cache_put(key, entry):
+    with _GITHUB_CACHE_LOCK:
+        _GITHUB_CACHE[key] = entry
+        extra = len(_GITHUB_CACHE) - _GITHUB_CACHE_MAX
+        if extra > 0:
+            oldest = sorted(_GITHUB_CACHE.items(), key=lambda kv: kv[1].get("at", 0))
+            for k, _v in oldest[:extra]:
+                _GITHUB_CACHE.pop(k, None)
+
+
+def _github_cache_fresh(entry):
+    return bool(entry) and time.time() - entry.get("at", 0) < GITHUB_READ_TTL
+
+
+def _github_rate_hold(url, authed):
+    # The last rate state GitHub reported for the bucket this URL
+    # draws on, when that bucket is known to be empty and its reset
+    # is still ahead — else None. Signed-in and anonymous callers
+    # draw on separate buckets, told apart by the limit GitHub
+    # reported (60 core / 10 search is the anonymous allowance).
+    if "api.github.com" not in (url or ""):
+        return None
+    resource = "search" if "/search/" in url else "core"
+    state = _GITHUB_RATE.get(resource)
+    if not state or state.get("remaining") != 0 or not state.get("reset"):
+        return None
+    if state["reset"] <= time.time():
+        return None
+    anon_limit = 10 if resource == "search" else 60
+    if bool(authed) != (int(state.get("limit") or 0) > anon_limit):
+        return None
+    return state
+
+
+def _github_held_headers(state):
+    return {
+        "x-ratelimit-limit": str(state.get("limit") or ""),
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": str(state.get("reset") or ""),
+    }
+
+
+def _github_cached_body(entry, url):
+    if entry.get("status") == 404:
+        raise GithubHttpError(404, entry.get("message") or "Not Found", None, url)
+    return entry["body"]
+
+
+def _github_api_get_cached(url, token):
+    # github_api's read-only public GETs (the GitHub section's
+    # Overview and Issues) through the same cache and hold. Only
+    # 200 answers are kept; anything else passes through for the
+    # caller to word, except a rate refusal when an older answer
+    # is on hand — then the older answer is shown.
+    authed = bool(token)
+    key = ("api", url, authed)
+    cached = _github_cache_get(key)
+    if _github_cache_fresh(cached):
+        return 200, cached["data"]
+    held = _github_rate_hold(url, authed)
+    if held:
+        if cached:
+            return 200, cached["data"]
+        return 403, {"message": GITHUB_HELD_MESSAGE}
+    status, resp = github_api("GET", url, token)
+    if status == 200:
+        _github_cache_put(key, {"at": time.time(), "data": resp})
+    elif cached and (status == 429 or (status == 403 and "rate limit" in github_err_text(resp).lower())):
+        return 200, cached["data"]
+    return status, resp
+
+
 def _gh_reset_phrase(reset_epoch):
     if not reset_epoch:
         return ""
@@ -9836,14 +9994,41 @@ def _github_read_once(url, accept=None):
     # failures raise GithubHttpError with the response's
     # headers attached, so the caller can classify instead of
     # guessing from a status code.
-    headers, _authed = _github_read_headers(accept)
+    # Answers are cached (see GITHUB_READ_TTL): a fresh one is
+    # returned without a request, a stale one is revalidated by
+    # ETag, and an empty rate bucket is never asked again before
+    # its reset.
+    headers, authed = _github_read_headers(accept)
+    key = ("read", url, accept or "", authed)
+    cached = _github_cache_get(key)
+    if _github_cache_fresh(cached):
+        return _github_cached_body(cached, url)
+    held = _github_rate_hold(url, authed)
+    if held:
+        if cached:
+            return _github_cached_body(cached, url)
+        raise GithubHttpError(403, GITHUB_HELD_MESSAGE, _github_held_headers(held), url)
+    if cached and cached.get("etag"):
+        headers["If-None-Match"] = cached["etag"]
+    elif cached and cached.get("lastModified"):
+        headers["If-Modified-Since"] = cached["lastModified"]
     req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             _github_note_rate(resp.headers, url)
-            return resp.read()
+            body = resp.read()
+            _github_cache_put(key, {
+                "at": time.time(), "status": 200, "body": body,
+                "etag": _gh_header(resp.headers, "etag"),
+                "lastModified": _gh_header(resp.headers, "last-modified"),
+            })
+            return body
     except urllib.error.HTTPError as e:
         _github_note_rate(e.headers, url)
+        if e.code == 304 and cached:
+            cached = dict(cached, at=time.time())
+            _github_cache_put(key, cached)
+            return _github_cached_body(cached, url)
         msg = ""
         try:
             body = e.read()
@@ -9853,6 +10038,10 @@ def _github_read_once(url, accept=None):
                     msg = str(parsed.get("message") or "")
         except Exception:
             pass
+        if e.code == 404:
+            _github_cache_put(key, {"at": time.time(), "status": 404, "message": msg})
+        elif cached and github_classify_error(e.code, e.headers, msg)["kind"] in ("rate", "abuse"):
+            return _github_cached_body(cached, url)
         raise GithubHttpError(e.code, msg, e.headers, url)
 
 
@@ -12327,8 +12516,7 @@ def github_issues_payload():
     # whose exhaustion presented as this tab's bare 403s (#172).
     # Pull requests ride the same endpoint and are filtered out.
     _rt = github_read_token()
-    st, resp = github_api(
-        "GET",
+    st, resp = _github_api_get_cached(
         GITHUB_API_BASE + "/issues?state=open&per_page=100&sort=updated&direction=desc",
         _rt,
     )
@@ -12375,7 +12563,7 @@ def github_pulse_payload():
     # GitHub API (on the operator's sign-in when one exists,
     # Build 6). Any failure is reported, never filled in with
     # invented numbers.
-    st, repo = github_api("GET", GITHUB_API_BASE, github_read_token())
+    st, repo = _github_api_get_cached(GITHUB_API_BASE, github_read_token())
     if st != 200 or not isinstance(repo, dict):
         _info = github_classify_error(st, None, github_err_text(repo), authed=bool(github_read_token()))
         return {
@@ -12387,7 +12575,7 @@ def github_pulse_payload():
             "repoUrl": GITHUB_REPO_URL,
         }
     latest_release = None
-    rst, rel = github_api("GET", GITHUB_API_BASE + "/releases/latest", github_read_token())
+    rst, rel = _github_api_get_cached(GITHUB_API_BASE + "/releases/latest", github_read_token())
     if rst == 200 and isinstance(rel, dict):
         latest_release = {
             "tag": str(rel.get("tag_name") or ""),
@@ -12397,7 +12585,7 @@ def github_pulse_payload():
         }
     commits = []
     commit_count = None
-    cst, crows = github_api("GET", GITHUB_API_BASE + "/commits?per_page=100", github_read_token())
+    cst, crows = _github_api_get_cached(GITHUB_API_BASE + "/commits?per_page=100", github_read_token())
     if cst == 200 and isinstance(crows, list):
         if len(crows) < 100:
             commit_count = len(crows)
@@ -12414,7 +12602,7 @@ def github_pulse_payload():
                 "url": str(c.get("html_url") or ""),
             })
     issues = []
-    ist, irows = github_api("GET", GITHUB_API_BASE + "/issues?state=open&per_page=8", github_read_token())
+    ist, irows = _github_api_get_cached(GITHUB_API_BASE + "/issues?state=open&per_page=8", github_read_token())
     if ist == 200 and isinstance(irows, list):
         for i in irows:
             if not isinstance(i, dict) or "pull_request" in i:
@@ -13209,10 +13397,14 @@ def save_chip_installs(rows):
         json.dump(rows, f, indent=2)
 
 
-def fetch_repo_chip(full_name):
+def fetch_repo_chip(full_name, repo=None):
     # One catalog entry for a repo: its GitHub metadata plus its
-    # latest release (None when the repo has never cut one).
-    repo = github_json("https://api.github.com/repos/" + full_name)
+    # latest release (None when the repo has never cut one). A
+    # caller that already holds the repo record — a topic search
+    # answer carries the full repository object — passes it in,
+    # and GitHub is not asked for it a second time.
+    if not isinstance(repo, dict) or not repo.get("full_name"):
+        repo = github_json("https://api.github.com/repos/" + full_name)
     latest = None
     try:
         rel = github_json(
@@ -13479,7 +13671,7 @@ def chip_catalog_view():
             if not full:
                 continue
             try:
-                repos.append(fetch_repo_chip(full))
+                repos.append(fetch_repo_chip(full, item))
             except Exception as fe:
                 failures += 1
                 last_err = fe
@@ -16663,7 +16855,7 @@ def rag_catalog_view():
             if not full:
                 continue
             try:
-                repos.append(fetch_repo_chip(full))
+                repos.append(fetch_repo_chip(full, item))
             except Exception as fe:
                 failures += 1
                 last_err = fe
@@ -17155,6 +17347,32 @@ _voice_cache = {}
 _voice_lock = threading.Lock()
 
 
+def _av_open_compat():
+    # faster-whisper (1.2.1, its newest release) opens every clip with
+    # av.open(..., metadata_errors="ignore"), and newer PyAV releases
+    # no longer take that argument: every transcription failed with
+    # "open() got an unexpected keyword argument 'metadata_errors'".
+    # This wraps av.open once so that, only when PyAV refuses that
+    # argument, the call is retried without it. A PyAV that still
+    # takes it never reaches the retry.
+    import av
+    if getattr(av.open, "_navi_compat", False):
+        return
+    orig = av.open
+
+    def open_compat(*args, **kwargs):
+        try:
+            return orig(*args, **kwargs)
+        except TypeError as e:
+            if "metadata_errors" not in kwargs or "metadata_errors" not in str(e):
+                raise
+            kwargs.pop("metadata_errors")
+            return orig(*args, **kwargs)
+
+    open_compat._navi_compat = True
+    av.open = open_compat
+
+
 def _stt_model(vc):
     # Loaded once, then kept warm: a Whisper load takes seconds and
     # a call shouldn't pay it per sentence. The download lands in
@@ -17164,6 +17382,7 @@ def _stt_model(vc):
         if key not in _voice_cache:
             try:
                 from faster_whisper import WhisperModel
+                _av_open_compat()
             except Exception as e:
                 raise VoiceUnavailable(_unavailable_message("faster-whisper", "faster_whisper", e))
             os.makedirs(VOICE_MODELS_DIR, exist_ok=True)
@@ -17910,14 +18129,33 @@ def start_llamafile(cfg, endpoint):
         log = open(log_path, "ab")
     except Exception:
         log = subprocess.DEVNULL
+    # A llamafile is an Actually Portable Executable: Linux runs it
+    # directly, but macOS's kernel refuses it with ENOEXEC ("Exec
+    # format error") because it is neither Mach-O nor a #! script.
+    # Shells answer ENOEXEC by running the file as a shell script —
+    # which is how start.sh's ./navi.llamafile works on a Mac — but
+    # Python does not, so on ENOEXEC retry through /bin/sh. The
+    # script execs the real server, so the pid stays the server's.
+    launch = [binary] + llamafile_args(cfg)
     try:
-        _llamafile_proc = subprocess.Popen(
-            [binary] + llamafile_args(cfg),
-            cwd=os.path.dirname(binary),
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+        try:
+            _llamafile_proc = subprocess.Popen(
+                launch,
+                cwd=os.path.dirname(binary),
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except OSError as e:
+            if e.errno != errno.ENOEXEC:
+                raise
+            _llamafile_proc = subprocess.Popen(
+                ["/bin/sh"] + launch,
+                cwd=os.path.dirname(binary),
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
     except Exception as e:
         return False, "Could not start navi.llamafile: " + str(e)
     ok, error = wait_for_llamafile(endpoint, _llamafile_proc, log_path)
@@ -20197,6 +20435,26 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, _pdata, "image/jpeg")
             except OSError:
                 self._send(404, {"ok": False, "error": "portrait not found"})
+            return
+        if _path.startswith(("/css/", "/js/")):
+            # The dashboard's stylesheets and scripts (app/css and
+            # app/js), which index.html links in order. Plain app
+            # files behind the same public gate as every other
+            # dashboard byte. Only a bare lowercase name with its own
+            # folder's extension is served, so no request can name a
+            # file outside those two folders; anything else, or a
+            # missing file, answers 404.
+            _am = re.fullmatch(r"/(css|js)/([a-z0-9][a-z0-9-]*)\.(css|js)", _path)
+            if not _am or _am.group(1) != _am.group(3):
+                self._send(404, {"ok": False, "error": "not found"})
+                return
+            try:
+                with open(os.path.join(ROOT, "app", _am.group(1), _am.group(2) + "." + _am.group(3)), "rb") as _af:
+                    _adata = _af.read()
+            except OSError:
+                self._send(404, {"ok": False, "error": "not found"})
+                return
+            self._send(200, _adata, "text/css; charset=utf-8" if _am.group(1) == "css" else "text/javascript; charset=utf-8")
             return
         if self.path.split("?")[0] in ("/", "/index.html"):
             with open(os.path.join(ROOT, "app", "index.html"), "rb") as f:

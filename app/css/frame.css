@@ -1,0 +1,365 @@
+/* The app frame: menu, status column, view container, focus modes.
+   Part of the app layer: index.html loads the app-layer files in
+   order, and that order is the cascade order. */
+@layer app {
+  /* Motion tokens (0.1.9e Build 6, issue #109): ONE motion
+     system for the whole app — every transition and animation
+     below takes its duration from these variables and its
+     easing from the two curves, so the app moves in one
+     language: fast for hovers and presses, med for unfolds,
+     slides, and pane swaps, slow for the one big flip, view
+     for view entrances. Under prefers-reduced-motion the
+     tokens themselves collapse to zero — the operating
+     system's word always wins over the Potato toggle in
+     Settings -> Appearance, which applies the same collapse
+     through body[data-motion="potato"] at the foot of this
+     stylesheet. */
+  :root { --motion-fast:.14s; --motion-med:.3s; --motion-slow:.55s; --motion-view:.22s; --motion-glide:.28s; --motion-press:.08s; --motion-ease:cubic-bezier(.22,.8,.3,1); --uiscale:1; }
+  @media (prefers-reduced-motion: reduce) { :root { --motion-fast:0s; --motion-med:0s; --motion-slow:0s; --motion-view:0s; --motion-glide:0s; --motion-press:0s; } }
+  /* Fixed-frame dashboard: the app fills the viewport and the page
+     itself never scrolls. The left menu and the right status column
+     stay fixed in place; only the center column scrolls — and in the
+     Chat view only the message thread scrolls, with the composer
+     pinned beneath it. */
+  /* Build 6 (#111): the expanded menu is 196px — at 170px the
+     group headers' labels + auto-margin chevron overflowed the
+     rail and the chevron clipped at its edge. The frame height
+     divides by --uiscale: the UI scale (body zoom) magnifies
+     used lengths, so the frame asks for 100dvh / scale and
+     lands exactly on the viewport at every scale. */
+  #app { display:grid; grid-template-columns:196px minmax(0,1fr) 230px; grid-template-rows:minmax(0,1fr); height:calc(100vh / var(--uiscale, 1)); height:calc(100dvh / var(--uiscale, 1)); overflow:hidden; }
+  #app.closed { grid-template-columns:54px minmax(0,1fr) 230px; }
+  /* The status column starts hidden (Build 6, #114, as
+     corrected): on desktop widths the column's 230px goes to
+     the content until the operator opens it with the pane
+     button in her presence bar. Scoped to desktop — on phones
+     the column is the dock overlay, whose semantics are
+     unchanged and never gated by this class. The class is in
+     the static markup, so the first paint is already the
+     two-column frame; the grid transition animates only the
+     operator's toggles. */
+  @media (min-width:801px) {
+    #app.no-status { grid-template-columns:196px minmax(0,1fr) 0px; }
+    #app.no-status.closed { grid-template-columns:54px minmax(0,1fr) 0px; }
+    #app.no-status aside { display:none; }
+  }
+  nav { border-right:1px solid var(--line); background:var(--panel2); padding:14px 10px; height:100%; min-height:0; overflow-y:auto; overflow-x:hidden; display:flex; flex-direction:column; }
+  /* Her version at the foot of the menu, under a divider bar: the
+     number is read from the VERSION file at the install root (the
+     bridge reports it on /api/status and CONFIG.version follows
+     it), so the menu always shows the file's truth. It reads in
+     GitHub tag form - v + number + status tag ("v0.2.0") -
+     centered in the footer's row, and the collapsed rail keeps
+     the same whole string, centered: at 11px mono it fits the
+     54px rail without clipping. */
+  /* Build .87 (Alex's ruling): Docs and Settings leave the main
+     stack and sit at the foot of the menu, stacked directly over
+     the version line. Superseded in 0.1.9e Build 4: the foot is
+     the Apex | Utilities group now — its container (.nav-util)
+     carries the auto margin, its children (Settings, Docs,
+     GitHub) open UPWARD over the header, and the version follows
+     the group with no gap. */
+  .nav-util { margin-top:auto; display:flex; flex-direction:column; }
+  #nav-version { border-top:1px solid var(--line); padding:9px 8px 0; color:var(--dim); font-size:11px; white-space:nowrap; text-align:center; }
+  #nav-version .nv-num { color:var(--text); font-weight:700; }
+  #nav-version .nv-val { font-weight:700; }
+  #nav-version.st-alpha .nv-val, #nav-version.st-edge .nv-val { color:var(--ver-alpha); }
+  #nav-version.st-beta .nv-val { color:var(--ver-beta); }
+  #nav-version.st-stable .nv-val { color:var(--ver-stable); }
+  #app.closed #nav-version { text-align:center; padding-left:0; padding-right:0; }
+  nav .logo { color:var(--cy); font-weight:700; letter-spacing:.18em; padding:4px 8px 2px; white-space:nowrap; }
+  /* Her tagline under the wordmark: one static line — "Powered by
+     Navi" — standing still where the rotating loglines used to
+     cycle. Hidden when the menu collapses to its rail. */
+  nav .tagline { color:var(--dim); font-size:11px; letter-spacing:.04em; line-height:1.45; padding:0 8px 12px; }
+  #app.closed nav .tagline { display:none; }
+  @keyframes navi-glitch { 0% { opacity:1; transform:translate(0); text-shadow:none; clip-path:inset(0 0 0 0); } 15% { opacity:.7; transform:translate(-2px,1px) skewX(-4deg); text-shadow:2px 0 rgba(248,113,113,.8), -2px 0 rgba(34,211,238,.8); clip-path:inset(12% 0 55% 0); } 30% { opacity:.9; transform:translate(2px,-1px); text-shadow:-3px 0 rgba(248,113,113,.8), 3px 0 rgba(34,211,238,.8); clip-path:inset(60% 0 8% 0); } 45% { opacity:.4; transform:translate(-1px,0) skewX(3deg); clip-path:inset(30% 0 30% 0); } 60% { opacity:.8; transform:translate(3px,1px); text-shadow:2px 0 rgba(34,211,238,.8), -2px 0 rgba(248,113,113,.8); clip-path:inset(5% 0 78% 0); } 80% { opacity:.6; transform:translate(-2px,0); clip-path:inset(45% 0 40% 0); } 100% { opacity:1; transform:translate(0); text-shadow:none; clip-path:inset(0 0 0 0); } }
+  .glitching { animation:navi-glitch .45s steps(2,end) both; }
+  /* Minimized, the banner stays exactly as it is — the full
+     "APEX", never clipped: it simply wraps inside the rail at
+     a smaller size instead of losing part of the word. */
+  #app.closed nav .logo { white-space:normal; overflow:visible; letter-spacing:.05em; font-size:10px; line-height:1.4; text-align:center; padding:4px 0 12px; }
+  nav button { display:flex; align-items:center; gap:8px; width:100%; text-align:left; background:none; border:0; color:var(--dim); padding:8px; border-radius:4px; cursor:pointer; font:inherit; white-space:nowrap; overflow:hidden; }
+  nav button.on { background:var(--cy); color:#000; font-weight:700; }
+  nav button .ic { display:inline-flex; flex:0 0 auto; }
+  nav button .ic svg { display:block; }
+  #app.closed nav button { justify-content:center; }
+  #app.closed nav button .lbl { display:none; }
+  /* Minimized to the rail, hovering (or tabbing to) an icon names
+     the view in a tooltip beside it; the expanded menu shows its
+     labels and the tooltip span stays hidden. The closed nav and
+     its buttons let the tooltip paint outside the rail. */
+  .nav-tip { position:absolute; left:calc(100% + 10px); top:50%; transform:translateY(-50%); background:var(--panel); color:var(--text); border:1px solid var(--line); padding:3px 8px; font-size:11px; border-radius:4px; white-space:nowrap; opacity:0; pointer-events:none; transition:opacity var(--motion-fast) ease; z-index:60; display:none; }
+  #app.closed nav { overflow:visible; }
+  #app.closed nav button { overflow:visible; position:relative; }
+  #app.closed .nav-tip { display:block; }
+  #app.closed nav button:hover .nav-tip, #app.closed nav button:focus-visible .nav-tip { opacity:1; }
+  @media (prefers-reduced-motion: reduce) { .nav-tip { transition:none; } }
+  /* Grouped menu + motion (0.1.9e Build 4; Alex: "beautifully
+     animated and fluid — lean into the web tech"). The language:
+     groups open and close on the grid-template-rows technique
+     (the same one the Docs topics use) — a ~300ms unfold on a
+     soft cubic-bezier settle, chosen for feel (Alex: beauty has
+     the floor on these small surfaces) — the
+     chevron turns with the state, and children arrive with a
+     slight stagger — each child's transition-delay is set from
+     its index when the menu is built, and only transform/opacity
+     animate, so the surfaces stay on the GPU path and hold 60fps
+     on modest hardware. No backdrop filters on animated elements,
+     no idle animation loops: transitions fire on state changes
+     only. The Utilities group at the foot opens upward — its
+     children stack ABOVE the header in the DOM, so the same
+     height motion reads as a drop-up. View switches keep the
+     standing .22s view-in fade (below). Under
+     prefers-reduced-motion every one of these collapses to an
+     instant state change (the global rule at the foot of this
+     block and the standing reduced-motion rules). */
+  .nav-break { border-top:1px solid var(--line); margin:8px 4px; flex:0 0 auto; }
+  #app.closed .nav-break { margin:8px 2px; }
+  .nav-group-head { font-weight:700; color:var(--text); }
+  .nav-group-head .nav-chev { margin-left:auto; font-size:11px; color:var(--dim); transition:transform var(--motion-med) var(--motion-ease); }
+  .nav-group-head[aria-expanded="false"] .nav-chev { transform:rotate(-90deg); }
+  #app.closed .nav-group-head .nav-chev, #app.closed .nav-group-head .lbl { display:none; }
+  #app.closed .nav-group-head { justify-content:center; }
+  .nav-children { display:grid; grid-template-rows:1fr; transition:grid-template-rows var(--motion-med) var(--motion-ease); min-height:0; }
+  .nav-children.closed { grid-template-rows:0fr; }
+  /* Build 6 (#105): the children ride in ONE inner track, the
+     shape the Docs topics always used. Build 4 made each button
+     a direct grid child, so grid-template-rows templated only
+     the FIRST row and the remaining children overflowed the
+     track onto the rows after the group (Mesh over Voice, DHD
+     over Chips on phones). One track, one templated row: the
+     unfold animates the track, and nothing can paint outside
+     it. The inner clips while the track is mid-flight, and at
+     0fr the wrap is exactly zero tall — a collapsed group
+     leaves no void in the flow on any screen size. */
+  .nav-children-inner { overflow:hidden; min-height:0; display:flex; flex-direction:column; }
+  .nav-children-inner > button { min-height:0; overflow:hidden; min-width:0; }
+  .nav-group-sec { display:flex; flex-direction:column; }
+  .nav-children .nav-child { opacity:1; transform:none; transition:opacity var(--motion-glide) var(--motion-ease), transform var(--motion-glide) var(--motion-ease), background var(--motion-fast) ease, color var(--motion-fast) ease; }
+  .nav-children.closed .nav-child { opacity:0; transform:translateY(-4px); pointer-events:none; }
+  #nav-children-utilities .nav-child { transform:none; }
+  .nav-children.closed#nav-children-utilities .nav-child { transform:translateY(4px); }
+  nav button { transition:background var(--motion-fast) ease, color var(--motion-fast) ease; }
+  /* The tabbed status pane (0.1.9e Build 6, issues #107/#108):
+     the status column is two panes under one sticky tab bar —
+     Status first, Chats second. Build 4's Chats disclosure is
+     retired: its panel opened at the BOTTOM of the column, a
+     full scroll away from its tab (#107). Now exactly one pane
+     shows, swapped in place directly under the tab bar, and
+     the bar sticks to the top of the column while it scrolls.
+     While Chats is up, an amber dot on the Status tab carries
+     any summons (update waiting, stale bridge or page) so a
+     tab can never bury one. */
+  /* The Chat window's own header (Build 6, #115): her presence
+     at the top left — name, dot, and the living line, social-
+     chat style — and the status column's toggle hugging the
+     right edge, a full 44px target in the panel-icon language. */
+  /* Her presence bar (Build 8): frame chrome above every view —
+     her portrait, dot, name and living line, with the status
+     column's pane button hugging the right edge. One persistent
+     element, mounted outside the per-view render. The pane
+     button's sizing rule is its pre-#123 one (Build 6), restored
+     with the button: a 44px target whose pressed state wears
+     the accent — keyed to the frame's own state classes since
+     Build 9 (#130), the classes that show the column/dock. */
+  #presence-bar { display:flex; align-items:center; gap:10px; flex:0 0 auto; margin-bottom:10px; }
+  #chat-status-toggle { flex:0 0 auto; width:44px; height:44px; min-width:44px; min-height:44px; display:inline-flex; align-items:center; justify-content:center; padding:0; transition:background var(--motion-fast) ease, filter var(--motion-fast) ease, transform var(--motion-press) ease; }
+  @media (max-width:800px) { #app.dock-open #chat-status-toggle { color:var(--cy); border-color:var(--cy); } }
+  @media (min-width:801px) { #app:not(.no-status) #chat-status-toggle { color:var(--cy); border-color:var(--cy); } }
+  #presence-bar .chat-presence { display:flex; align-items:center; gap:9px; flex:1 1 auto; min-width:0; }
+  .chat-presence .dot { flex:0 0 auto; }
+  .chat-presence-name { font-weight:700; line-height:1.25; }
+  .chat-presence-line { color:var(--dim); font-size:12px; line-height:1.3; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  /* The status pane's phone identity (0.1.9e Build 11, issue
+     #140): a portrait and name that head the pane's presence
+     row on a phone, where the presence bar itself is retired
+     (see the small-screen block). Hidden at desktop widths —
+     there the bar carries her face, and the pane row stays
+     exactly as it has always been. */
+  .pane-presence-id { display:none; }
+  .status-tabs { position:sticky; top:-14px; z-index:5; display:flex; gap:6px; padding:12px 0 8px; margin:-14px 0 0; background:var(--panel2); border-bottom:1px solid var(--line); }
+  .status-tab { flex:1 1 0; display:flex; align-items:center; justify-content:center; gap:7px; min-height:44px; padding:8px 10px; background:var(--panel); border:1px solid var(--line); border-radius:6px; color:var(--dim); font:inherit; font-weight:700; cursor:pointer; transition:background var(--motion-fast) ease, color var(--motion-fast) ease, border-color var(--motion-fast) ease; }
+  .status-tab:hover { border-color:var(--cy); color:var(--text); }
+  .status-tab.on { color:var(--text); border-color:var(--cy); }
+  .status-tab .chats-count { color:var(--dim); font-size:11px; }
+  .status-attn { width:8px; height:8px; border-radius:50%; background:var(--warn); flex:0 0 auto; }
+  .status-pane-in { animation:view-in var(--motion-view) ease both; }
+  @media (prefers-reduced-motion: reduce) { .nav-children, .nav-group-head .nav-chev, .nav-children .nav-child { transition:none; } .status-pane-in { animation:none; } }
+  #nav-toggle { color:var(--dim); border:1px solid var(--line); margin-bottom:8px; }
+  /* The destination buttons and the version footer live in one
+     container so the small-screen rules can lift them out of the
+     top bar as a single overlay panel; on desktop the container is
+     display:contents, so the nav's flex column sees exactly the
+     children it always had. The dock toggle is phone chrome only:
+     hidden here, shown by the small-screen block. */
+  #nav-menu { display:contents; }
+  #dock-toggle { display:none; }
+  /* The phone top bar's center line — "Apex | powered by Navi" on
+     one line between the hamburger and the dock toggle. Phone
+     chrome only: the small-screen block shows it and puts the
+     stacked wordmark/tagline away; desktop never renders it. */
+  .bar-title { display:none; }
+  main { padding:16px; min-width:0; height:100%; min-height:0; overflow-y:auto; display:flex; flex-direction:column; }
+  /* The view container (Build 8): render() writes views here,
+     below the persistent presence bar, so the frame classes
+     (chat-view / docs-view / docs-pop / view-in) land on it —
+     it carries the sizing and scrolling role main had alone
+     before the bar existed. */
+  #view-root { flex:1 1 auto; min-height:0; overflow-y:auto; }
+  /* Card squash guard (build .86, issue #79): a card in a scroll
+     column keeps its full content height — flex:0 0 auto, so a
+     Local chip card (or any card list with the same pattern) is
+     never sliced mid-text by a flex parent again. */
+  main .card { flex:0 0 auto; }
+  #view-root.chat-view { display:flex; flex-direction:column; overflow:hidden; }
+  /* The frame reaches the window's foot (0.1.9e Build 11,
+     issue #133): the composer carries a negative bottom
+     margin — it bleeds over main's bottom padding so its
+     panel meets the window's edge — but this frame's
+     overflow:hidden clipped the composer at the frame's own
+     bottom edge, which sits one padding (16px) above the
+     window's: the hint row's bottom band — the mode pill's
+     and the chat-only button's lower borders — was sliced
+     at rest, empty thread or full. The frame now takes a
+     negative bottom margin of the same measure, so its
+     bottom edge IS the window's bottom edge and the
+     composer's bleed lands inside the frame; the composer
+     additionally gives up its own negative bottom margin
+     inside the frame, so its margin box is its true height
+     and the thread yields exactly that. Every painted box
+     keeps the place it had — the band that was clipped is
+     simply painted now. The phone block below restates the
+     margin at the phone padding (12px). */
+  #view-root.chat-view { margin-bottom:-16px; }
+  #view-root.chat-view > .composer { margin-bottom:0; }
+  /* The Docs view's own layout frame (issue #119): the view is
+     a fixed frame — header still, and below it two panes that
+     scroll independently, the topic menu and the article, each
+     filling the frame's height exactly. No page-level scroll. */
+  #view-root.docs-view { display:flex; flex-direction:column; overflow:hidden; }
+  #view-root.docs-view > h3 { flex:0 0 auto; }
+  .docs-frame { display:flex; flex-direction:column; flex:1; min-height:0; }
+  .docs-panes { display:flex; gap:16px; flex:1; min-height:0; margin-top:10px; }
+  .docs-wiki-nav { min-width:190px; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; min-height:0; }
+  .docs-wiki-body { flex:1; min-width:260px; overflow-y:auto; overscroll-behavior:contain; min-height:0; }
+  #view-root.docs-pop { height:100dvh; display:flex; flex-direction:column; overflow:hidden; }
+  /* The Wire's article reader (0.2.0e Build 10, #196): while it
+     is open the reader is portaled to <body> — outside the view
+     root's scroll and animation ancestry — so its fixed
+     positioning anchors to the viewport on every door. Desktop:
+     the centered popup, as it always was. Phone widths: a
+     full-screen sheet above its scrim, its own scroll inside,
+     the page behind it locked.
+     Build 11 (#196 rider): the panel no longer scrolls as one
+     box with a sticky first child. The field screenshot showed
+     the headline's first line half-clipped at the sheet's top
+     edge, above the source/Close bar — the bar and the headline
+     shared one scroll box, so the bar's painted place at open
+     rode on the engine's sticky-vs-padding origin and the
+     panel's initial scroll origin. Now the panel is a flex
+     column that never scrolls: the bar is a fixed first child
+     and the article body scrolls in its own box below it, so
+     at open the headline stands fully below the bar and at no
+     scroll position can the bar overlap or clip a content
+     line — on either door, by construction. The desktop panel
+     also widens (680px was a newspaper column; the operator
+     asked for the page). */
+  #wire-reader-shade { position:fixed; inset:0; z-index:118; background:rgba(0,0,0,.45); }
+  #wire-reader { position:fixed; z-index:119; left:50%; top:50%; transform:translate(-50%,-50%); width:min(1120px,calc(100vw - 48px)); max-height:86vh; overflow:hidden; display:flex; flex-direction:column; background:var(--panel2); border:1px solid var(--line); border-radius:12px; box-shadow:0 14px 40px rgba(0,0,0,.45); padding:0; transition:opacity var(--motion-med) var(--motion-ease),transform var(--motion-med) var(--motion-ease); }
+  .wire-reader-head { flex:0 0 auto; background:var(--panel2); padding:20px 20px 8px; }
+  .wire-reader-body { flex:1 1 auto; min-height:0; overflow-y:auto; padding:0 20px 18px; }
+  @media (max-width:800px) {
+    #wire-reader { left:0; top:0; right:0; bottom:0; transform:none; width:auto; max-height:none; height:100dvh; border:none; border-radius:0; box-shadow:none; padding:0; }
+    .wire-reader-head { padding:16px 16px 8px; }
+    .wire-reader-body { padding:0 16px calc(14px + env(safe-area-inset-bottom)); }
+  }
+  body.reader-open { overflow:hidden; }
+  #view-root.chat-view > h3, #view-root.chat-view > .card { flex:0 0 auto; }
+  #msgs { flex:1 1 auto; min-height:0; overflow-y:auto; padding-right:4px; }
+  #msgs + div, #view-root.chat-view > .row { flex:0 0 auto; }
+  #view-root.chat-view > .row { padding-top:8px; }
+  aside { border-left:1px solid var(--line); background:var(--panel2); padding:14px; height:100%; max-height:100%; min-height:0; overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; }
+  aside h3, main h3 { color:var(--dim); font-size:11px; letter-spacing:.18em; text-transform:uppercase; margin:0 0 8px; }
+  .stat { margin-bottom:18px; padding-bottom:16px; border-bottom:1px solid var(--line); } .stat .v { color:var(--text); }
+  .stat:last-child { border-bottom:none; padding-bottom:0; margin-bottom:2px; }
+  .dot { display:inline-block; width:8px; height:8px; border-radius:50%; margin-right:6px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:6px; padding:12px; margin-bottom:12px; }
+  /* The Vault pair (build .80, issue #68; placement reversed
+     in 0.1.9e Build 11, issue #134, superseding #68): an
+     explicit two-column grid spanning the full width of the
+     view — the files panel assigned to column 1, the editor
+     to column 2 — replacing the reversed flex row (.73) whose
+     rendered placement diverged between the shell webview
+     and browsers at wide widths. (#68's grid put the files
+     panel on the RIGHT; the operator's 2026-11-11 direction
+     reverses it — the tree leads, the editor follows, the
+     way the app's own rail leads its views.) Grid column
+     assignment renders identically in every engine, and
+     width:100% anchors the pair to the view's edges, never
+     mid-page. The phone block below restacks it. */
+  .vault-pair { display:grid; grid-template-columns:280px minmax(0,1fr); grid-template-rows:minmax(0,1fr); gap:10px; width:100%; align-items:stretch; margin-top:10px; }
+  .vault-pair .vault-files { grid-column:1; grid-row:1; min-width:0; }
+  .vault-pair .vault-editor { grid-column:2; grid-row:1; min-width:0; }
+  /* The Vault's own frame (0.1.9e Build 11, issue #134): the
+     view is height-bound the way Docs is (#119) — the head
+     rows (title, intro, search, recent) are fixed flex heads
+     and the pair flexes into ALL the height that remains, so
+     the workspace reaches the bottom of the window instead
+     of ending where its content did. The files panel scrolls
+     its own tree (the aside/.docs-wiki-nav pattern); the
+     editor is a flex column — the textarea, or the preview,
+     takes the height, and the links strip rides the column's
+     foot. */
+  #view-root.vault-view { display:flex; flex-direction:column; overflow:hidden; }
+  #view-root.vault-view > * { flex:0 0 auto; }
+  #view-root.vault-view > .vault-pair { flex:1 1 auto; min-height:0; }
+  #view-root.vault-view .vault-pair > .card { margin-bottom:0; }
+  .vault-files { overflow-y:auto; overscroll-behavior:contain; scrollbar-gutter:stable; min-height:0; }
+  .vault-editor { display:flex; flex-direction:column; min-height:0; }
+  .vault-editor > * { flex:0 0 auto; }
+  #vault-ed { flex:1 1 auto; min-height:0; resize:none; }
+  .vault-editor .vault-preview { flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
+  /* The preview card is the editor card drawn again (a .card
+     inside the .card): outside Preview's own mode the editor
+     column reads it as the note's rendered half and gives it
+     no flex share — in Edit the textarea takes the column's
+     whole free height, in Split the two split it, and the
+     strip rides the foot either way (Build 11 bake find:
+     the blanket flex above handed the preview a half share
+     in Edit too, and the textarea stopped mid-column). */
+  .vault-editor[data-vault-curmode='edit'] .vault-preview { flex:0 0 auto; }
+  /* Vault focus mode (0.1.9e Build 11, issue #135): the
+     editor alone in the window — the app rail, the status
+     column, the presence bar and the Vault's own head rows
+     yield, and the pair collapses to the editor. The state
+     lives in vaultFocus and nowhere else; the class on #app
+     is render()'s reflection of it — the discipline of the
+     pane button's face (#130): one state, read from the one
+     place it is rendered. */
+  #app.vault-focus, #app.vault-focus.closed, #app.vault-focus.no-status, #app.vault-focus.no-status.closed { grid-template-columns:minmax(0,1fr); }
+  #app.vault-focus nav, #app.vault-focus aside { display:none; }
+  #app.vault-focus main { grid-column:1 / -1; }
+  #app.vault-focus #presence-bar { display:none; }
+  #app.vault-focus .vault-head { display:none; }
+  #app.vault-focus .vault-pair { grid-template-columns:minmax(0,1fr); margin-top:0; }
+  #app.vault-focus .vault-pair .vault-files { display:none; }
+  #app.vault-focus .vault-pair .vault-editor { grid-column:1; }
+  #vault-focus-btn { min-width:40px; min-height:40px; }
+  /* Studio focus mode (0.1.9e Build 13, issue #146): the
+     Vault's #135 idiom in the same shape — the app rail, the
+     status column and the presence bar yield, and inside the
+     Studio its header rows, pane switch and docs tail yield
+     with them, leaving the panes and (on a phone) the thumb
+     action bar. The state lives in studioFocus and nowhere
+     else; the class on #app is render()'s reflection of it. */
+  #app.studio-focus, #app.studio-focus.closed, #app.studio-focus.no-status, #app.studio-focus.no-status.closed { grid-template-columns:minmax(0,1fr); }
+  #app.studio-focus nav, #app.studio-focus aside { display:none; }
+  #app.studio-focus main { grid-column:1 / -1; }
+  #app.studio-focus #presence-bar { display:none; }
+  #app.studio-focus .studio-head, #app.studio-focus .studio-switch, #app.studio-focus .studio-tail { display:none; }
+  #app.studio-focus #st-forge, #app.studio-focus .studio-made { display:none; }
+  #app.studio-focus .studio-root { height:100%; display:flex; flex-direction:column; min-height:0; }
+  #app.studio-focus .studio-panes { flex:1 1 auto; min-height:0; overflow-y:auto; }
+  .msg { margin-bottom:10px; } .msg .who { font-size:11px; color:var(--dim); letter-spacing:.1em; }
+}

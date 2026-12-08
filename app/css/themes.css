@@ -1,0 +1,96 @@
+/* Theme palettes and each theme's own touches.
+   Part of the app layer: index.html loads the app-layer files in
+   order, and that order is the cascade order. */
+@layer app {
+  :root { color-scheme:dark; --bg:#0a0e12; --panel:#10161d; --panel2:#0d1218; --line:#22303d; --text:#e6f1f5; --dim:#9fb3c8; --cy:#22d3ee; --am:#f5b544; --red:#f87171; --green:#34d399; --ver-alpha:#f87171; --ver-beta:#f5b544; --ver-stable:#22d3ee; --syn-cmd:#4ade80; --syn-bad:#ff8a8a; --syn-flag:#22d3ee; --syn-str:#fbbf24; --syn-path:#93c5fd; --syn-kw:#f9a8d4; --syn-num:#c4b5fd; --syn-op:#e879f9; --exec-bg:#000000; }
+  /* Curated themes (Settings): the same variables, eleven palettes.
+     Nocturne Row is the default (issue #118); the others swap the
+     whole variable set on <body data-theme>, so every view — selects and
+     inputs included — follows the one choice. Nord is the dark Nord
+     family: Polar Night backgrounds, Snow Storm text, Frost accents,
+     muted Aurora highlights. Code and terminal surfaces stay dark
+     in the light theme (their text is pinned light below). */
+  body[data-theme="light"] { color-scheme:light; --bg:#e8edf1; --panel:#f7fafc; --panel2:#eef3f6; --line:#b3c3cf; --text:#12212b; --dim:#43586a; --cy:#0284c7; --am:#b45309; --red:#dc2626; --green:#059669; --ver-alpha:#dc2626; --ver-beta:#b45309; --ver-stable:#0284c7; --syn-cmd:#4ade80; --syn-bad:#ff8a8a; --syn-flag:#22d3ee; --syn-str:#fbbf24; --syn-path:#93c5fd; --syn-kw:#f9a8d4; --syn-num:#c4b5fd; --syn-op:#e879f9; --exec-bg:#000000; }
+  body[data-theme="light"] .hlayer { --syn-cmd:#047857; --syn-bad:#b91c1c; --syn-flag:#0369a1; --syn-str:#92400e; --syn-path:#1d4ed8; --syn-kw:#a21caf; --syn-num:#6d28d9; --syn-op:#9d174d; }
+  body[data-theme="light"] .ed-code pre, body[data-theme="light"] .hlayer { color:#e6f1f5; }
+  body[data-theme="light"] .ed-gutter, body[data-theme="light"] .ed-mini pre { color:#9fb3c8; }
+  body[data-theme="contrast"] { --bg:#000000; --panel:#0c0d0f; --panel2:#14161a; --line:#7f95ab; --text:#ffffff; --dim:#d7e3ee; --cy:#2fd8ff; --am:#ffc933; --red:#ff7a7a; --green:#4ade80; --ver-alpha:#ff7a7a; --ver-beta:#ffc933; --ver-stable:#2fd8ff; --syn-cmd:#4ade80; --syn-bad:#ff9a9a; --syn-flag:#2fd8ff; --syn-str:#ffc933; --syn-path:#a5c8ff; --syn-kw:#f0abfc; --syn-num:#ddd6fe; --syn-op:#fda4af; --exec-bg:#000000; }
+  body[data-theme="nord"] { --bg:#2e3440; --panel:#3b4252; --panel2:#434c5e; --line:#4c566a; --text:#eceff4; --dim:#a9b4c6; --cy:#88c0d0; --am:#ebcb8b; --red:#d98a94; --green:#a3be8c; --ver-alpha:#bf616a; --ver-beta:#ebcb8b; --ver-stable:#88c0d0; --syn-cmd:#b5e48c; --syn-bad:#ffb4b4; --syn-flag:#a5f3fc; --syn-str:#fde68a; --syn-path:#bfdbfe; --syn-kw:#f0abfc; --syn-num:#ddd6fe; --syn-op:#f9a8d4; --exec-bg:#242933; }
+  body[data-theme="terminal"] { --bg:#000000; --panel:#020a02; --panel2:#010501; --line:#14532d; --text:#4ade80; --dim:#22c55e; --cy:#4ade80; --am:#a3e635; --red:#f87171; --green:#4ade80; --ver-alpha:#f87171; --ver-beta:#a3e635; --ver-stable:#4ade80; --syn-cmd:#4ade80; --syn-bad:#ff8a8a; --syn-flag:#a3e635; --syn-str:#fde047; --syn-path:#2dd4bf; --syn-kw:#bef264; --syn-num:#bbf7d0; --syn-op:#f0abfc; --exec-bg:#000000; }
+  /* DHD glyph tuning (build .74): ring and wedges resolve from the theme like the other nav icons; the center stays warm red-orange in the glyph itself. */
+  body[data-theme="nord"] .nav-ico-dhd { color:#88c0d0; }
+  body[data-theme="terminal"] .nav-ico-dhd { color:#4ade80; }
+  body[data-theme="nord"] .nav-ico-mesh { color:#88c0d0; }
+  body[data-theme="terminal"] .nav-ico-mesh { color:#4ade80; }
+  body[data-theme="glass"] { color-scheme:dark; --bg:#05080d; --panel:rgba(16,26,38,.72); --panel2:rgba(10,17,27,.78); --line:rgba(148,196,220,.35); --text:#f4f8fb; --dim:#c3d0da; --cy:#22d3ee; --am:#f5b544; --red:#ff8a8a; --green:#34d399; --ver-alpha:#ff8a8a; --ver-beta:#f5b544; --ver-stable:#22d3ee; --syn-cmd:#4ade80; --syn-bad:#ff8a8a; --syn-flag:#22d3ee; --syn-str:#fbbf24; --syn-path:#93c5fd; --syn-kw:#f0abfc; --syn-num:#c4b5fd; --syn-op:#e879f9; --exec-bg:#030609; }
+  body[data-theme="nocturne"] { color-scheme:dark; --bg:#060a14; --panel:#0b1220; --panel2:#0d1526; --line:#1e3a5f; --text:#dbeafe; --dim:#9db8d9; --cy:#22d3ee; --am:#f471b5; --red:#fb7185; --green:#34d399; --ver-alpha:#fb7185; --ver-beta:#fbbf24; --ver-stable:#22d3ee; --syn-cmd:#22d3ee; --syn-bad:#ff7a93; --syn-flag:#67e8f9; --syn-str:#fbbf24; --syn-path:#93c5fd; --syn-kw:#f471b5; --syn-num:#c4b5fd; --syn-op:#e879f9; --exec-bg:#04070f; }
+  body[data-theme="abyss"] { color-scheme:dark; --bg:#010304; --panel:#041014; --panel2:#061a1e; --line:#0f3038; --text:#cfe3e8; --dim:#b8ccd1; --cy:#22e6ee; --am:#67e8f9; --red:#f87171; --green:#2dd4bf; --ver-alpha:#f87171; --ver-beta:#e7c65a; --ver-stable:#22e6ee; --syn-cmd:#67e8f9; --syn-bad:#ff8a8a; --syn-flag:#5eead4; --syn-str:#e7c65a; --syn-path:#cbd5e1; --syn-kw:#7dd3d8; --syn-num:#d9e8ec; --syn-op:#8be9e2; --exec-bg:#000000; }
+  body[data-theme="casefile"] { color-scheme:light; --bg:#f3ead8; --panel:#faf4e6; --panel2:#efe4cd; --line:#c9b894; --text:#1a1512; --dim:#5c4a36; --cy:#b91c1c; --am:#92400e; --red:#b91c1c; --green:#166534; --ver-alpha:#b91c1c; --ver-beta:#92400e; --ver-stable:#1d4ed8; --syn-cmd:#86efac; --syn-bad:#fca5a5; --syn-flag:#7dd3fc; --syn-str:#fcd34d; --syn-path:#c4b5fd; --syn-kw:#f9a8d4; --syn-num:#fde68a; --syn-op:#fdba74; --exec-bg:#1a1512; }
+  body[data-theme="casefile"] .hlayer { --syn-cmd:#065f46; --syn-bad:#b91c1c; --syn-flag:#075985; --syn-str:#92400e; --syn-path:#3730a3; --syn-kw:#86198f; --syn-num:#5b21b6; --syn-op:#9d174d; }
+  body[data-theme="casefile"] .exec, body[data-theme="casefile"] .md-code { font-family:ui-monospace,"Courier New",monospace; }
+  body[data-theme="bloodmoon"] { color-scheme:dark; --bg:#070203; --panel:#12050a; --panel2:#180710; --line:#4a1020; --text:#f3e9e4; --dim:#c9a9a0; --cy:#e7c65a; --am:#d4af37; --red:#e11d48; --green:#a3be8c; --ver-alpha:#ff4d6d; --ver-beta:#e7c65a; --ver-stable:#e7c65a; --syn-cmd:#e7c65a; --syn-bad:#ff4d6d; --syn-flag:#93c5fd; --syn-str:#fbbf24; --syn-path:#cbd5e1; --syn-kw:#ff7b54; --syn-num:#fda4af; --syn-op:#ff9e7a; --exec-bg:#0d0205; }
+  body[data-theme="phosphor"] { color-scheme:dark; --bg:#050300; --panel:#0d0801; --panel2:#120b02; --line:#7c4a03; --text:#ffd166; --dim:#e8a33d; --cy:#ffb000; --am:#ffd166; --red:#ff6b6b; --green:#ffb000; --ver-alpha:#ff6b6b; --ver-beta:#ffd166; --ver-stable:#ffb000; --syn-cmd:#ffb000; --syn-bad:#ff6b6b; --syn-flag:#ffd166; --syn-str:#fef08a; --syn-path:#ffcf87; --syn-kw:#fb923c; --syn-num:#ffe066; --syn-op:#ff9f1c; --exec-bg:#000000; }
+  /* Dark Liquid Glass treatment (build .55, #30): resource-light — backdrop blur only on the large surfaces, translucent fill + specular edge on repeated surfaces, multi-glow backdrop, opaque fallbacks. */
+  body[data-theme="glass"] { background:#05080d radial-gradient(600px 300px at 15% 0%, rgba(34,211,238,.14), transparent 60%), radial-gradient(700px 400px at 90% 100%, rgba(88,80,236,.12), transparent 60%), radial-gradient(400px 300px at 70% 10%, rgba(52,211,153,.08), transparent 60%); background-attachment:fixed; }
+  body[data-theme="glass"] nav, body[data-theme="glass"] aside { background:rgba(10,17,27,.55); backdrop-filter:blur(12px) saturate(1.4); -webkit-backdrop-filter:blur(12px) saturate(1.4); }
+  body[data-theme="glass"] .card, body[data-theme="glass"] .msg, body[data-theme="glass"] .foldcard { background:rgba(255,255,255,.05); box-shadow:inset 0 1px 0 rgba(255,255,255,.18), 0 4px 18px rgba(0,0,0,.35); border-color:rgba(148,196,220,.35); }
+  body[data-theme="glass"] .ac, body[data-theme="glass"] .acsearch { background:rgba(10,17,27,.82); backdrop-filter:blur(12px) saturate(1.4); -webkit-backdrop-filter:blur(12px) saturate(1.4); }
+  @supports not ((backdrop-filter:blur(4px)) or (-webkit-backdrop-filter:blur(4px))) { body[data-theme="glass"] nav, body[data-theme="glass"] aside, body[data-theme="glass"] .ac, body[data-theme="glass"] .acsearch { background:#0a111b; backdrop-filter:none; -webkit-backdrop-filter:none; } body[data-theme="glass"] .card, body[data-theme="glass"] .msg { background:#101a26; } }
+  @media (prefers-reduced-transparency: reduce) { body[data-theme="glass"] nav, body[data-theme="glass"] aside, body[data-theme="glass"] .ac, body[data-theme="glass"] .acsearch { background:#0a111b; backdrop-filter:none; -webkit-backdrop-filter:none; } body[data-theme="glass"] .card, body[data-theme="glass"] .msg, body[data-theme="glass"] .foldcard { background:#101a26; } }
+  /* Nordic icon color-coding: each menu icon carries its own color
+     from the Aurora/Frost family — the same color in the expanded
+     menu and the collapsed rail, since the icon span never changes.
+     Every color clears 3:1 on the Polar Night surfaces. The active
+     item trades the Frost fill for the deepest Polar Night step
+     with a Frost edge, so its icon's own color stays readable. */
+  body[data-theme="nord"] #nav-Chat .ic { color:#88c0d0; }
+  body[data-theme="nord"] #nav-child-navi-Chips .ic { color:#ebcb8b; }
+  body[data-theme="nord"] #nav-child-navi-RAG .ic { color:#81a1c1; }
+  body[data-theme="nord"] #nav-Vault .ic { color:#bf616a; }
+  body[data-theme="nord"] #nav-child-utilities-GitHub .ic { color:#d08770; }
+  body[data-theme="nord"] #nav-child-utilities-Settings .ic { color:#d8dee9; }
+  body[data-theme="nord"] #nav-child-utilities-Docs .ic { color:#d98a94; }
+  body[data-theme="nord"] nav button.on, body[data-theme="nord"] nav button.on:hover { background:#2e3440; color:#eceff4; box-shadow:inset 2px 0 0 #88c0d0; }
+  body[data-theme="nord"] nav button:hover { background:rgba(136,192,208,.14); }
+  body[data-theme="nord"] .card:hover { border-color:#5e81ac; }
+  /* Nordic markdown: her rendered answers follow the palette —
+     Snow Storm words (the body text already inherits them), Frost
+     headings and links, inline code on a Frost wash, code blocks
+     and terminal output on the deeper Polar Night step with Nord
+     syntax colors, quotes ruled in muted Frost. The wiki's section
+     heads and the editor's surfaces and tokens follow too. */
+  body[data-theme="nord"] .md-h { color:#88c0d0; }
+  body[data-theme="nord"] .md .ic { background:rgba(136,192,208,.16); color:#88c0d0; }
+  body[data-theme="nord"] .md-code { background:#242933; color:#d8dee9; border-color:#4c566a; }
+  body[data-theme="nord"] .md-q { border-color:#5e81ac; }
+  body[data-theme="nord"] .exec { background:#242933; color:#d8dee9; }
+  body[data-theme="nord"] pre.out { background:#242933; }
+  body[data-theme="nord"] .doc-sec h4 { color:#88c0d0; }
+  body[data-theme="nord"] .ac-it.on { background:rgba(136,192,208,.16); }
+  body[data-theme="nord"] .tok-com { color:#616e88; }
+  body[data-theme="nord"] .tok-str { color:#a3be8c; }
+  body[data-theme="nord"] .tok-kw { color:#81a1c1; }
+  body[data-theme="nord"] .tok-num { color:#b48ead; }
+  body[data-theme="nord"] .tok-dec { color:#d08770; }
+  body[data-theme="nord"] .tok-navi { color:#88c0d0; }
+  body[data-theme="nord"] .tok-call { color:#8fbcbb; }
+  body[data-theme="nord"] .ed-wrap { background:#242933; }
+  body[data-theme="nord"] .ed-gutter { background:#2e3440; }
+  body[data-theme="nord"] .ed-mini { background:#2e3440; }
+  body[data-theme="nord"] .ed-extras i { background:#b48ead; }
+  body[data-theme="terminal"] #nav-Chat .ic { color:#4ade80; }
+  body[data-theme="terminal"] #nav-child-navi-Chips .ic { color:#34d399; }
+  body[data-theme="terminal"] #nav-child-navi-RAG .ic { color:#2dd4bf; }
+  body[data-theme="terminal"] #nav-Vault .ic { color:#fde047; }
+  body[data-theme="terminal"] #nav-child-utilities-GitHub .ic { color:#facc15; }
+  body[data-theme="terminal"] #nav-child-utilities-Settings .ic { color:#dcfce7; }
+  body[data-theme="terminal"] #nav-child-utilities-Docs .ic { color:#6ee7b7; }
+  body[data-theme="terminal"] nav button.on, body[data-theme="terminal"] nav button.on:hover { background:#052e16; color:#dcfce7; box-shadow:inset 2px 0 0 #4ade80; }
+  body[data-theme="terminal"] .md-h { color:#a3e635; }
+  body[data-theme="terminal"] .md-code { background:#000000; color:#86efac; border-color:#14532d; }
+  body[data-theme="terminal"] .exec { background:#000000; color:#86efac; }
+  * { box-sizing:border-box; }
+  html, body { height:100%; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.5 system-ui,sans-serif; overflow:hidden; }
+  .mono { font-family:ui-monospace,Menlo,Consolas,monospace; }
+}
