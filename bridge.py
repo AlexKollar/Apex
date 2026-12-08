@@ -130,7 +130,10 @@ Stdlib only. Endpoints:
                       repo's latest release / push when newer and
                       re-downloads its chip to match
   POST /api/chips/delete {full_name} -> removes the install record
-                      and the chip's chip file with it
+                      and the chip's chip file with it; full_name is
+                      the deck row's fullName (the install record's
+                      name, or local/<file stem> for a chip with no
+                      record)
   POST /api/chips/create {name, description, code, output, files}
                       -> Chip Studio: forges a .png chip into
                       chips/ and registers it as a local install;
@@ -140,7 +143,8 @@ Stdlib only. Endpoints:
                       chip beside code
   GET  /api/chips/source?name=<chip file> -> a chip's code
                       and full file set for the Studio editor
-                      (local chips)
+                      (local chips); ?full_name=<fullName> keys the
+                      same read on the deck row's identity
   POST /api/chips/save {file, name, description, code, output,
                       files} -> saves the edited file set back
                       into the chip
@@ -3553,9 +3557,18 @@ def dhd_chat_intent(text):
         return None
     if re.match(r"\s*(how|what|why|explain)\b", raw, re.I):
         return None
-    if re.search(r"\b(turn off|switch off|disable|stop|shut off)\b", low):
+    # The split form, with the DHD itself between the verb
+    # and the particle: "turn DHD on", "turn the DHD off", "switch
+    # DHD off", "turn DHD back on". The words in the gap must name
+    # the DHD (with at most a determiner before it or "back" after
+    # it), so "turn it off" or "switch tabs on the DHD page" does
+    # not trip the door.
+    split = r"(?:(?:the|my|our|your|this|that)\s+)?dhd(?:\s+back)?"
+    if re.search(r"\b(turn off|switch off|disable|stop|shut off)\b", low) \
+            or re.search(r"\b(?:turn|switch|shut)\s+" + split + r"\s+off\b", low):
         return "disable"
-    if re.search(r"\b(turn on|switch on|enable|start|open|activate|set up|setup)\b", low):
+    if re.search(r"\b(turn on|switch on|enable|start|open|activate|set up|setup)\b", low) \
+            or re.search(r"\b(?:turn|switch)\s+" + split + r"\s+on\b", low):
         return "enable"
     return None
 
@@ -16697,11 +16710,11 @@ def spellbook_entries():
          "man": "\"Make a musing about that\" — about the conversation, a subject, her day — is a deterministic binding, not a hope: with the Feed on, the reply she composes IS the musing, and the bridge posts it to her page (onlynavi.fans) through the one blob road. A failure is named in the reply itself and the text is kept as an unposted draft — never claimed as posted. With the Feed off, the words are ordinary conversation and nothing posts.",
          "probe": "Make a musing about that", "door": "rowsown_musing_ask_kind"},
         {"id": "dhd-toggle", "category": "Machine & desk",
-         "call": "turn on DHD · turn off DHD",
+         "call": "turn on DHD · turn DHD off",
          "title": "DHD, from chat",
          "summary": "Start or stop the DHD door as deterministic bridge work.",
-         "man": "A direct ask — \"turn on DHD\", \"turn off DHD\", \"enable DHD\" — is decided before any model or CLI route: enabling runs the same operation the DHD page runs, and the reply carries its live card — prerequisites, certificate, proxy, reachability — which stays in the thread when it finishes. No model generation happens while the operation runs. (The phrasing is the door's own: \"turn DHD on\" does not trip it — a narrowness the book records rather than papers over.)",
-         "probe": "turn on DHD", "door": "dhd_chat_intent"},
+         "man": "A direct ask — \"turn on DHD\", \"turn DHD off\", \"turn the DHD back on\", \"switch DHD off\", \"enable DHD\" — is decided before any model or CLI route: enabling runs the same operation the DHD page runs, and the reply carries its live card — prerequisites, certificate, proxy, reachability — which stays in the thread when it finishes. No model generation happens while the operation runs. The DHD can stand between the verb and \"on\"/\"off\" (with \"the\", \"my\" and the like before it, or \"back\" after it); a line that only mentions the DHD near some other \"turn … on\", such as \"turn it off\", does not trip the door.",
+         "probe": "turn DHD on", "door": "dhd_chat_intent"},
         {"id": "wire-sitch", "category": "Machine & desk",
          "call": "what's the sitch",
          "title": "The situation read",
@@ -27486,6 +27499,9 @@ def deck_contents(cfg):
             # "" for pictures forged before it was carried, and
             # the Deck shows nothing rather than a guess for them.
             "version": str(c.get("version") or ""),
+            # The row's identity, the same key delete and
+            # source accept; packs already carry theirs as fullName.
+            "fullName": c["fullName"],
             "source": c.get("source"), "sourceKey": c.get("sourceKey"),
             "locallyEdited": bool(c.get("locallyEdited")),
             "unreadable": bool(c.get("unreadable")),
@@ -27580,6 +27596,14 @@ def local_chips():
             continue
         rec = by_file.get(fn)
         full = (rec or {}).get("full_name") or ""
+        # Every chip carries a usable identity — the install
+        # record's full_name, or local/<file stem> for a chip with no
+        # record (dropped in by hand). It is the key /api/chips/delete
+        # and /api/chips/source accept, so a client never has to
+        # synthesize it. sourceKey keeps its meaning (the GitHub
+        # source, None for local chips) because the page reads it
+        # as "installed from GitHub".
+        full_name = full or "local/" + fn[:-4]
         try:
             with open(os.path.join(CHIPS_DIR, fn), "rb") as f:
                 payload = parse_cartridge_png(f.read())
@@ -27588,6 +27612,7 @@ def local_chips():
         if payload:
             payload["file"] = fn
             payload["slug"] = fn[:-4]
+            payload["fullName"] = full_name
             payload["source"] = "github" if full and not full.startswith("local/") else "local"
             payload["sourceKey"] = full if payload["source"] == "github" else None
             payload["locallyEdited"] = bool((rec or {}).get("locally_edited"))
@@ -27608,6 +27633,7 @@ def local_chips():
                 "files": [],
                 "file": fn,
                 "slug": fn[:-4],
+                "fullName": full_name,
                 "source": "github" if full and not full.startswith("local/") else "local",
                 "sourceKey": full if full and not full.startswith("local/") else None,
                 "locallyEdited": bool((rec or {}).get("locally_edited")),
@@ -27615,6 +27641,46 @@ def local_chips():
                 "requirements": list((rec or {}).get("requirements") or []),
             })
     return chips
+
+
+def chip_file_for_full_name(full):
+    # A chip's fullName resolved to its file in chips/, or ""
+    # when nothing on the shelf answers to it. A name an install
+    # record carries resolves to that record's local_file. A
+    # local/<stem> name with no record resolves to the chip file
+    # whose stem it is (as local_chips deals it), then, for clients
+    # that still synthesize the slug form, to <slugified stem>.png.
+    # A file that an install record owns is never resolved by stem:
+    # its identity is the record's name, and resolving it here would
+    # orphan that record.
+    full = str(full or "")
+    if not full:
+        return ""
+    rows = load_chip_installs()
+    for r in rows:
+        if r.get("full_name") == full and r.get("local_file"):
+            fn = os.path.basename(str(r["local_file"]))
+            if fn and os.path.isfile(os.path.join(CHIPS_DIR, fn)):
+                return fn
+    if not full.startswith("local/"):
+        return ""
+    stem = full[len("local/"):]
+    if not stem or "/" in stem or "\\" in stem or stem in (".", ".."):
+        return ""
+    owned = {os.path.basename(str(r.get("local_file") or "")) for r in rows}
+    try:
+        files = sorted(os.listdir(CHIPS_DIR))
+    except Exception:
+        files = []
+    shelf = [fn for fn in files if fn.lower().endswith(".png") and fn not in owned]
+    for fn in shelf:
+        if fn[:-4] == stem:
+            return fn
+    slug = re.sub(r"[^a-z0-9-]+", "-", stem.lower()).strip("-")
+    for fn in shelf:
+        if slug and fn == slug + ".png":
+            return fn
+    return ""
 
 
 def match_local_chip(query, chips):
@@ -36429,7 +36495,22 @@ def _sync_deck_collect(cfg):
             # outranks it, so the ghost cannot spread by deck.
             if _fed_departed(fed.get("id")):
                 continue
-            png = build_gateway_card_png(cfg, fed)
+            # Branch on the role the way the Federation
+            # page does. A gateway mints its own card fresh. A
+            # member re-shares the gateway's signed payload,
+            # re-drawn, and only when that payload still verifies;
+            # it never signs a card of its own under the fedinet's
+            # name, which would name the member as the gateway. A
+            # member with no verified payload on file deals no card.
+            png = None
+            if fed.get("role") == "gateway":
+                png = build_gateway_card_png(cfg, fed)
+            elif fed.get("role") == "member":
+                payload = fed.get("gatewayCardPayload")
+                if isinstance(payload, dict):
+                    card_peer, _err = _fed_verify_gateway_card(payload)
+                    if card_peer is not None:
+                        png = _mesh_card_png_render(payload, variant="gateway")
             fid = re.sub(r"[^A-Za-z0-9_-]", "", str(fed.get("id") or ""))[:16]
             if png and fid:
                 put("cards/gateway-" + fid + ".png", png, now)
@@ -59522,9 +59603,14 @@ class Handler(BaseHTTPRequestHandler):
             # full payload (name, description, code, output).
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             name = os.path.basename((qs.get("file") or qs.get("name") or [""])[0])
+            if not name:
+                # A client holding only the deck row can
+                # key the read on the row's fullName.
+                name = chip_file_for_full_name(
+                    (qs.get("full_name") or qs.get("fullName") or [""])[0])
             path = os.path.join(CHIPS_DIR, name)
             payload = None
-            if name.endswith(".png") and os.path.isfile(path):
+            if name.lower().endswith(".png") and os.path.isfile(path):
                 try:
                     with open(path, "rb") as f:
                         payload = parse_cartridge_png(f.read())
@@ -63822,7 +63908,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, {"ok": True, "updated": True, "error": None})
         elif self.path == "/api/chips/delete":
             data = self._body()
-            full = str(data.get("full_name") or "")
+            # The deck row's fullName is the key; the body
+            # may carry it under either spelling.
+            full = str(data.get("full_name") or data.get("fullName") or "")
             rows = load_chip_installs()
             target = next((r for r in rows if r.get("full_name") == full), None)
             rows = [r for r in rows if r.get("full_name") != full]
@@ -63841,11 +63929,14 @@ class Handler(BaseHTTPRequestHandler):
                 # delete above removed nothing while the UI said
                 # "Deleted" — the cartridge stayed on the shelf.
                 # A local/ delete names the file by its stem; take
-                # the picture with the (absent) record.
-                _stem = re.sub(r"[^a-z0-9-]+", "-", full[len("local/"):].lower()).strip("-")
-                if _stem:
+                # the picture with the (absent) record. The
+                # stem resolves exactly as the deck row's fullName
+                # was dealt, so a hand-dropped file whose name is not
+                # already a slug ("My_Chip.png") is found too.
+                _fn = chip_file_for_full_name(full)
+                if _fn:
                     try:
-                        os.remove(os.path.join(CHIPS_DIR, _stem + ".png"))
+                        os.remove(os.path.join(CHIPS_DIR, _fn))
                     except Exception:
                         pass
             self._send(200, {"ok": True, "error": None})

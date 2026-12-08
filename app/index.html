@@ -20538,7 +20538,11 @@ function wire() {
     if (mp) mp.onclick = function () { CONFIG.motion = CONFIG.motion === "potato" ? "full" : "potato"; saveCfg(); applyMotion(); render(); };
     mainEl.querySelectorAll("[data-uiscale]").forEach(function (b) { b.onclick = function () { CONFIG.uiScale = Number(b.getAttribute("data-uiscale")) || 1; saveCfg(); applyUiScale(); render(); }; });
     var opSave = document.getElementById("op-save");
-    if (opSave) opSave.onclick = function () { var inp = document.getElementById("op-name"); CONFIG.operatorName = inp ? inp.value.trim() : ""; saveCfg(); refreshSeedGreeting(); render(); };
+    // The save also pushes the seat state, the way persist()
+    // does, so /api/sync/seat writes cfg.operator_name and the seat
+    // chip (which reads the registry's seatName, off operator_name)
+    // follows the name the greeting already uses.
+    if (opSave) opSave.onclick = function () { var inp = document.getElementById("op-name"); CONFIG.operatorName = inp ? inp.value.trim() : ""; saveCfg(); seatWriteThrough(); refreshSeedGreeting(); render(); };
     // Issue #116: the operator's picture and Operator Badge.
     var opPicPick = document.getElementById("op-pic-pick");
     var opPicFile = document.getElementById("op-pic-file");
