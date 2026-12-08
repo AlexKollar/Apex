@@ -373,6 +373,7 @@ import atexit
 import base64
 import binascii
 import datetime
+import errno
 import gzip
 import hashlib
 import hmac
@@ -2740,6 +2741,10 @@ def dhd_start_proxy():
     https_port = ds["https_port"]
     if not os.path.exists(DHD_CERT_PATH):
         raise RuntimeError("DHD could not start at the TLS step: no certificate is on disk")
+    # Groups left to OpenSSL on purpose, as at the Mesh door (see
+    # mesh_start_listener): on 3.5+ a browser that offers the
+    # X25519MLKEM768 hybrid gets it, and every other browser gets
+    # the classical group it asked for.
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     try:
         ctx.load_cert_chain(DHD_CERT_PATH, DHD_KEY_PATH)
@@ -15178,6 +15183,50 @@ def _mesh_tunnel_wait(node_id, seconds):
         return st is None or bool(st.get("stop"))
 
 
+# Post-quantum key exchange for the backup route. The tunnel
+# carries the same Mesh traffic as the door, so a recording of it
+# today must not open to a quantum computer later. OpenSSH's own
+# default since 10.0 already leads with mlkem768x25519-sha256 —
+# the ML-KEM-768 (FIPS 203) + X25519 hybrid — but a machine's ssh
+# config can reorder that: macOS ships /etc/ssh/crypto/apple.conf
+# with "KexAlgorithms ^ecdh-sha2-nistp256", which puts classical
+# P-256 first, and the client's order is the one the server
+# honors. So the supervisor reads the list ssh would actually
+# offer to this host (ssh -G, which applies every config file and
+# Match block) and, only when the hybrid is already IN that list
+# but not at its head, moves it to the front. Nothing is ever
+# added or removed: a lender whose sshd predates the hybrid
+# (OpenSSH before 9.9) negotiates exactly what it did before, a
+# config that leaves the hybrid out (macOS's fips.conf) is
+# honored as written, and an ssh too old to know the hybrid, or
+# too old for -G, gets no option at all.
+_MESH_TUNNEL_PQ_KEX = "mlkem768x25519-sha256"
+
+
+def _mesh_tunnel_kex_option(user, host, ssh_port):
+    # The ["-o", "KexAlgorithms=..."] pair that puts the ML-KEM
+    # hybrid first for this host, or [] to leave ssh's own choice
+    # standing. Any doubt at all reads as [].
+    try:
+        r = subprocess.run(
+            ["ssh", "-G", "-p", str(ssh_port), user + "@" + host],
+            capture_output=True, timeout=5)
+    except Exception:
+        return []
+    if r.returncode != 0:
+        return []
+    offered = []
+    for line in (r.stdout or b"").decode("utf-8", "replace").splitlines():
+        parts = line.split(None, 1)
+        if len(parts) == 2 and parts[0].lower() == "kexalgorithms":
+            offered = [a for a in parts[1].strip().split(",") if a]
+            break
+    if _MESH_TUNNEL_PQ_KEX not in offered or offered[0] == _MESH_TUNNEL_PQ_KEX:
+        return []
+    rest = [a for a in offered if a != _MESH_TUNNEL_PQ_KEX]
+    return ["-o", "KexAlgorithms=" + ",".join([_MESH_TUNNEL_PQ_KEX] + rest)]
+
+
 def _mesh_tunnel_supervise(node_id):
     fails = 0
     while True:
@@ -15222,8 +15271,9 @@ def _mesh_tunnel_supervise(node_id):
                 "-o", "ExitOnForwardFailure=yes",
                 "-o", "ServerAliveInterval=30",
                 "-o", "ServerAliveCountMax=3",
-                "-o", "StrictHostKeyChecking=accept-new",
-                user + "@" + host]
+                "-o", "StrictHostKeyChecking=accept-new"]
+        argv += _mesh_tunnel_kex_option(user, host, tun["sshPort"])
+        argv.append(user + "@" + host)
         _mesh_tunnel_set_state(node_id, "starting", "")
         try:
             proc = subprocess.Popen(argv, stdout=subprocess.DEVNULL,
@@ -15405,6 +15455,15 @@ def mesh_start_listener():
     if not ok:
         return
     cert_path, key_path = mesh_active_cert()
+    # The key-exchange groups are deliberately left to OpenSSL.
+    # From OpenSSL 3.5 on, its default list leads with the
+    # X25519MLKEM768 hybrid (ML-KEM-768, FIPS 203, beside X25519),
+    # so two nodes on 3.5+ agree a post-quantum session key with no
+    # setting here, and a peer on an older OpenSSL is simply
+    # answered with X25519 or P-256 as before — the handshake
+    # negotiates, nothing is refused. Never call set_ecdh_curve on
+    # this context (or on the dial side's): it pins ONE classical
+    # group and silently ends the hybrid for every peer.
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(cert_path, key_path)
     servers = []
@@ -19325,6 +19384,112 @@ def github_rate_state():
     return {"core": _GITHUB_RATE.get("core"), "search": _GITHUB_RATE.get("search")}
 
 
+# GitHub read cache and rate-limit hold. The unauthenticated
+# allowance is 60 core requests an hour per network address,
+# shared with everything else on that address, and every catalog
+# load (chips, RAG, shards) used to spend two of them per repo.
+# Read-only GETs to api.github.com now go through this cache: an
+# answer is reused for up to GITHUB_READ_TTL seconds without
+# touching the network (the topic search's own five minutes, see
+# github_search_repositories), then revalidated with its ETag (a
+# 304 is free when signed in), and served stale rather than asked
+# again when GitHub says the allowance is spent. While a bucket is
+# known to be empty, no request to api.github.com leaves this
+# machine until the reset time GitHub itself announced. Callers
+# that must see a change at once (the Updater's release check)
+# pass max_age=0: they always ask, but conditionally. Other hosts
+# (raw.githubusercontent.com, a feed override) are never cached.
+GITHUB_READ_TTL = 300
+_GITHUB_CACHE = {}
+_GITHUB_CACHE_LOCK = threading.Lock()
+_GITHUB_CACHE_MAX = 400
+GITHUB_HELD_MESSAGE = ("API rate limit exceeded — Apex is holding its GitHub "
+                       "reads until the reset instead of asking again")
+
+
+def _github_cacheable(url):
+    return (url or "").startswith("https://api.github.com/")
+
+
+def _github_cache_get(key):
+    with _GITHUB_CACHE_LOCK:
+        return _GITHUB_CACHE.get(key)
+
+
+def _github_cache_put(key, entry):
+    with _GITHUB_CACHE_LOCK:
+        _GITHUB_CACHE[key] = entry
+        extra = len(_GITHUB_CACHE) - _GITHUB_CACHE_MAX
+        if extra > 0:
+            oldest = sorted(_GITHUB_CACHE.items(), key=lambda kv: kv[1].get("at", 0))
+            for k, _v in oldest[:extra]:
+                _GITHUB_CACHE.pop(k, None)
+
+
+def _github_cache_fresh(entry, max_age=None):
+    if max_age is None:
+        max_age = GITHUB_READ_TTL
+    return bool(entry) and time.time() - entry.get("at", 0) < max_age
+
+
+def _github_rate_hold(url, authed):
+    # The last rate state GitHub reported for the bucket this URL
+    # draws on, when that bucket is known to be empty and its reset
+    # is still ahead — else None. Signed-in and anonymous callers
+    # draw on separate buckets, told apart by the limit GitHub
+    # reported (60 core / 10 search is the anonymous allowance).
+    if not _github_cacheable(url):
+        return None
+    resource = "search" if "/search/" in url else "core"
+    state = _GITHUB_RATE.get(resource)
+    if not state or state.get("remaining") != 0 or not state.get("reset"):
+        return None
+    if state["reset"] <= time.time():
+        return None
+    anon_limit = 10 if resource == "search" else 60
+    if bool(authed) != (int(state.get("limit") or 0) > anon_limit):
+        return None
+    return state
+
+
+def _github_held_headers(state):
+    return {
+        "x-ratelimit-limit": str(state.get("limit") or ""),
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": str(state.get("reset") or ""),
+    }
+
+
+def _github_cached_body(entry, url):
+    if entry.get("status") == 404:
+        raise GithubHttpError(404, entry.get("message") or "Not Found", None, url)
+    return entry["body"]
+
+
+def _github_api_get_cached(url, token):
+    # github_api's read-only public GETs (the GitHub section's
+    # Overview and Issues) through the same cache and hold. Only
+    # 200 answers are kept; anything else passes through for the
+    # caller to word, except a rate refusal when an older answer
+    # is on hand — then the older answer is shown.
+    authed = bool(token)
+    key = ("api", url, authed)
+    cached = _github_cache_get(key)
+    if _github_cache_fresh(cached):
+        return 200, cached["data"]
+    held = _github_rate_hold(url, authed)
+    if held:
+        if cached:
+            return 200, cached["data"]
+        return 403, {"message": GITHUB_HELD_MESSAGE}
+    status, resp = github_api("GET", url, token)
+    if status == 200:
+        _github_cache_put(key, {"at": time.time(), "data": resp})
+    elif cached and (status == 429 or (status == 403 and "rate limit" in github_err_text(resp).lower())):
+        return 200, cached["data"]
+    return status, resp
+
+
 def _gh_reset_phrase(reset_epoch):
     if not reset_epoch:
         return ""
@@ -19443,7 +19608,7 @@ def _github_read_headers(accept=None):
     return headers, bool(token)
 
 
-def _github_read(url, accept=None):
+def _github_read(url, accept=None, max_age=None):
     # One app-runtime read (Updater / NUR), behind Build 11's
     # renewal wrapper (#197): the stored token is renewed
     # BEFORE the call when its recorded expiry says it is dead
@@ -19453,26 +19618,54 @@ def _github_read(url, accept=None):
     # named auth sentence, once.
     _auth, _attempted = github_ensure_fresh_token()
     try:
-        return _github_read_once(url, accept)
+        return _github_read_once(url, accept, max_age)
     except GithubHttpError as e:
         if e.code == 401 and not _attempted and github_refresh_auth():
-            return _github_read_once(url, accept)
+            return _github_read_once(url, accept, max_age)
         raise
 
 
-def _github_read_once(url, accept=None):
+def _github_read_once(url, accept=None, max_age=None):
     # The single attempt. Rides the operator's sign-in token;
     # failures raise GithubHttpError with the response's
     # headers attached, so the caller can classify instead of
     # guessing from a status code.
-    headers, _authed = _github_read_headers(accept)
+    # api.github.com answers are cached (see GITHUB_READ_TTL): one
+    # younger than max_age is returned without a request, an older
+    # one is revalidated by ETag, and an empty rate bucket is never
+    # asked again before its reset.
+    headers, authed = _github_read_headers(accept)
+    key = ("read", url, accept or "", authed) if _github_cacheable(url) else None
+    cached = _github_cache_get(key) if key else None
+    if _github_cache_fresh(cached, max_age):
+        return _github_cached_body(cached, url)
+    held = _github_rate_hold(url, authed)
+    if held:
+        if cached:
+            return _github_cached_body(cached, url)
+        raise GithubHttpError(403, GITHUB_HELD_MESSAGE, _github_held_headers(held), url)
+    if cached and cached.get("etag"):
+        headers["If-None-Match"] = cached["etag"]
+    elif cached and cached.get("lastModified"):
+        headers["If-Modified-Since"] = cached["lastModified"]
     req = urllib.request.Request(url, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=20) as resp:
             _github_note_rate(resp.headers, url)
-            return resp.read()
+            body = resp.read()
+            if key:
+                _github_cache_put(key, {
+                    "at": time.time(), "status": 200, "body": body,
+                    "etag": _gh_header(resp.headers, "etag"),
+                    "lastModified": _gh_header(resp.headers, "last-modified"),
+                })
+            return body
     except urllib.error.HTTPError as e:
         _github_note_rate(e.headers, url)
+        if e.code == 304 and cached:
+            cached = dict(cached, at=time.time())
+            _github_cache_put(key, cached)
+            return _github_cached_body(cached, url)
         msg = ""
         try:
             body = e.read()
@@ -19482,15 +19675,19 @@ def _github_read_once(url, accept=None):
                     msg = str(parsed.get("message") or "")
         except Exception:
             pass
+        if key and e.code == 404:
+            _github_cache_put(key, {"at": time.time(), "status": 404, "message": msg})
+        elif cached and github_classify_error(e.code, e.headers, msg)["kind"] in ("rate", "abuse"):
+            return _github_cached_body(cached, url)
         raise GithubHttpError(e.code, msg, e.headers, url)
 
 
-def github_json(url):
-    return json.loads(_github_read(url).decode())
+def github_json(url, max_age=None):
+    return json.loads(_github_read(url, max_age=max_age).decode())
 
 
-def github_text(url, accept):
-    return _github_read(url, accept).decode("utf-8", "replace")
+def github_text(url, accept, max_age=None):
+    return _github_read(url, accept, max_age).decode("utf-8", "replace")
 
 
 # Topic-search discipline (Build 2, #173): the NUR's two catalog
@@ -19512,7 +19709,10 @@ def github_search_repositories(query):
         hit = _GITHUB_SEARCH_CACHE.get(query)
         if hit and hit[0] > time.time():
             return hit[1]
-        data = github_json("https://api.github.com/search/repositories?q=" + query + "&per_page=30&sort=updated")
+        # max_age=0: this function's own cache owns the five
+        # minutes; past them GitHub is asked again (by ETag).
+        data = github_json("https://api.github.com/search/repositories?q=" + query + "&per_page=30&sort=updated",
+                           max_age=0)
         _GITHUB_SEARCH_CACHE[query] = (time.time() + _GITHUB_SEARCH_TTL, data)
         return data
 
@@ -19894,20 +20094,24 @@ def latest_release(channel="stable"):
     # the release list and takes the newest published entry,
     # pre-releases included — the dev branch's line, kept
     # separate from main, which is what an Edge build is.
+    # max_age=0 throughout: a check for updates always asks GitHub,
+    # so a release is seen the moment it is published. The ask is
+    # conditional (by ETag), and a spent allowance answers with the
+    # last release seen instead of an error.
     feed_url = os.environ.get("NAVI_UPDATE_FEED_URL") or ""
     if feed_url:
-        rel = github_json(feed_url)
+        rel = github_json(feed_url, max_age=0)
         if not isinstance(rel, dict):
             raise ValueError("GitHub's answer was not a release record.")
         return _shape_release(rel)
     if channel == "edge":
-        items = github_json(GITHUB_API_BASE + "/releases?per_page=10")
+        items = github_json(GITHUB_API_BASE + "/releases?per_page=10", max_age=0)
         if isinstance(items, list):
             for item in items:
                 if isinstance(item, dict) and not item.get("draft"):
                     return _shape_release(item)
         raise ValueError("GitHub's release list carried no published release.")
-    rel = github_json(GITHUB_API_BASE + "/releases/latest")
+    rel = github_json(GITHUB_API_BASE + "/releases/latest", max_age=0)
     if not isinstance(rel, dict):
         raise ValueError("GitHub's answer was not a release record.")
     return _shape_release(rel)
@@ -24971,8 +25175,7 @@ def github_issues_payload():
     # whose exhaustion presented as this tab's bare 403s (#172).
     # Pull requests ride the same endpoint and are filtered out.
     _rt = github_read_token()
-    st, resp = github_api(
-        "GET",
+    st, resp = _github_api_get_cached(
         GITHUB_API_BASE + "/issues?state=open&per_page=100&sort=updated&direction=desc",
         _rt,
     )
@@ -25019,7 +25222,7 @@ def github_pulse_payload():
     # GitHub API (on the operator's sign-in when one exists,
     # Build 6). Any failure is reported, never filled in with
     # invented numbers.
-    st, repo = github_api("GET", GITHUB_API_BASE, github_read_token())
+    st, repo = _github_api_get_cached(GITHUB_API_BASE, github_read_token())
     if st != 200 or not isinstance(repo, dict):
         _info = github_classify_error(st, None, github_err_text(repo), authed=bool(github_read_token()))
         return {
@@ -25031,7 +25234,7 @@ def github_pulse_payload():
             "repoUrl": GITHUB_REPO_URL,
         }
     latest_release = None
-    rst, rel = github_api("GET", GITHUB_API_BASE + "/releases/latest", github_read_token())
+    rst, rel = _github_api_get_cached(GITHUB_API_BASE + "/releases/latest", github_read_token())
     if rst == 200 and isinstance(rel, dict):
         latest_release = {
             "tag": str(rel.get("tag_name") or ""),
@@ -25041,7 +25244,7 @@ def github_pulse_payload():
         }
     commits = []
     commit_count = None
-    cst, crows = github_api("GET", GITHUB_API_BASE + "/commits?per_page=100", github_read_token())
+    cst, crows = _github_api_get_cached(GITHUB_API_BASE + "/commits?per_page=100", github_read_token())
     if cst == 200 and isinstance(crows, list):
         if len(crows) < 100:
             commit_count = len(crows)
@@ -25058,7 +25261,7 @@ def github_pulse_payload():
                 "url": str(c.get("html_url") or ""),
             })
     issues = []
-    ist, irows = github_api("GET", GITHUB_API_BASE + "/issues?state=open&per_page=8", github_read_token())
+    ist, irows = _github_api_get_cached(GITHUB_API_BASE + "/issues?state=open&per_page=8", github_read_token())
     if ist == 200 and isinstance(irows, list):
         for i in irows:
             if not isinstance(i, dict) or "pull_request" in i:
@@ -25946,10 +26149,14 @@ def save_chip_installs(rows):
         json.dump(rows, f, indent=2)
 
 
-def fetch_repo_chip(full_name):
+def fetch_repo_chip(full_name, repo=None):
     # One catalog entry for a repo: its GitHub metadata plus its
-    # latest release (None when the repo has never cut one).
-    repo = github_json("https://api.github.com/repos/" + full_name)
+    # latest release (None when the repo has never cut one). A
+    # caller that already holds the repo record — a topic search
+    # answer carries the full repository object — passes it in,
+    # and GitHub is not asked for it a second time.
+    if not isinstance(repo, dict) or not repo.get("full_name"):
+        repo = github_json("https://api.github.com/repos/" + full_name)
     latest = None
     try:
         rel = github_json(
@@ -26216,7 +26423,7 @@ def chip_catalog_view():
             if not full:
                 continue
             try:
-                repos.append(fetch_repo_chip(full))
+                repos.append(fetch_repo_chip(full, item))
             except Exception as fe:
                 failures += 1
                 last_err = fe
@@ -30281,7 +30488,7 @@ def shard_catalog_view():
         for item in data.get("items") or []:
             full = item.get("full_name")
             if full:
-                repos.append(fetch_repo_chip(full))
+                repos.append(fetch_repo_chip(full, item))
     except Exception as e:
         error = "GitHub search failed. " + github_error_text(e, authed=bool(github_read_token()))
     installs = {r.get("sourceRef"): r for r in load_shard_installs() if r.get("source") == "github"}
@@ -30607,7 +30814,7 @@ def rag_catalog_view():
             if not full:
                 continue
             try:
-                repos.append(fetch_repo_chip(full))
+                repos.append(fetch_repo_chip(full, item))
             except Exception as fe:
                 failures += 1
                 last_err = fe
@@ -33892,14 +34099,33 @@ def start_llamafile(cfg, endpoint):
         log = open(log_path, "ab")
     except Exception:
         log = subprocess.DEVNULL
+    # A llamafile is an Actually Portable Executable: Linux runs it
+    # directly, but macOS's kernel refuses it with ENOEXEC ("Exec
+    # format error") because it is neither Mach-O nor a #! script.
+    # Shells answer ENOEXEC by running the file as a shell script —
+    # which is how start.sh's ./navi.llamafile works on a Mac — but
+    # Python does not, so on ENOEXEC retry through /bin/sh. The
+    # script execs the real server, so the pid stays the server's.
+    launch = [binary] + llamafile_args(cfg)
     try:
-        _llamafile_proc = subprocess.Popen(
-            [binary] + llamafile_args(cfg),
-            cwd=os.path.dirname(binary),
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+        try:
+            _llamafile_proc = subprocess.Popen(
+                launch,
+                cwd=os.path.dirname(binary),
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        except OSError as e:
+            if e.errno != errno.ENOEXEC:
+                raise
+            _llamafile_proc = subprocess.Popen(
+                ["/bin/sh"] + launch,
+                cwd=os.path.dirname(binary),
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
     except Exception as e:
         systems_event_append("engine-failed",
                              "the spawn itself failed: " + str(e)[:160])
