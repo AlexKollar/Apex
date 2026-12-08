@@ -116,6 +116,73 @@ fn grant_media_permissions(window: &WebviewWindow) {
 #[cfg(not(target_os = "linux"))]
 fn grant_media_permissions(_window: &WebviewWindow) {}
 
+// macOS: Apex.app is the front door there, so the window starts the
+// backend itself when nothing answers yet: start.sh --headless (the
+// llamafile check-first, then the supervised bridge) from the
+// install root. The root is the folder beside this binary when it
+// holds start.sh (the installer's layout), else the path written in
+// the bundle's Resources/apex-home. It is spawned from this process,
+// not from a wrapper script, because macOS attributes a child's file
+// access to the app that spawned it: an install root in a protected
+// folder such as ~/Documents then gets the system's one-time "allow
+// access" prompt for Apex, where a script launcher (seen by macOS
+// as /bin/bash) is refused without one. Output goes to
+// ~/Library/Logs/Apex/backend.log; start.log keeps its own story.
+#[cfg(target_os = "macos")]
+fn start_backend_if_needed() {
+    use std::os::unix::process::CommandExt;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+    if bridge_answers() {
+        return;
+    }
+    let exe_dir = match std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    {
+        Some(d) => d,
+        None => return,
+    };
+    let home = if exe_dir.join("start.sh").is_file() {
+        exe_dir.clone()
+    } else {
+        match std::fs::read_to_string(exe_dir.join("../Resources/apex-home")) {
+            Ok(s) if !s.trim().is_empty() => PathBuf::from(s.trim()),
+            _ => return,
+        }
+    };
+    let log = std::env::var_os("HOME").and_then(|h| {
+        let dir = PathBuf::from(h).join("Library/Logs/Apex");
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("backend.log"))
+            .ok()
+    });
+    let (stdout, stderr) = match log.and_then(|f| f.try_clone().ok().map(|g| (f, g))) {
+        Some((f, g)) => (Stdio::from(f), Stdio::from(g)),
+        None => (Stdio::null(), Stdio::null()),
+    };
+    let path = format!(
+        "/opt/homebrew/bin:/usr/local/bin:{}",
+        std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin:/usr/sbin:/sbin".to_string())
+    );
+    let _ = Command::new("/bin/bash")
+        .arg("start.sh")
+        .arg("--headless")
+        .current_dir(&home)
+        .env("PATH", path)
+        .stdin(Stdio::null())
+        .stdout(stdout)
+        .stderr(stderr)
+        .process_group(0)
+        .spawn();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn start_backend_if_needed() {}
+
 fn show_main(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.unminimize();
@@ -245,6 +312,7 @@ fn open_external_url(url: String) -> Result<(), String> {
 }
 
 fn main() {
+    start_backend_if_needed();
     wait_for_bridge();
     tauri::Builder::default()
         // Registered first on purpose: when a second launch arrives,

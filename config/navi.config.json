@@ -123,8 +123,8 @@
     "tts": {
       "engine": "kokoro",
       "voice": "bf_isabella",
-      "rate": 1,
-      "pitch": 1
+      "rate": 1.0,
+      "pitch": 1.0
     }
   },
   "github": {
