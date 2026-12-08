@@ -4,6 +4,9 @@ local powers.
 
 Stdlib only. Endpoints:
   GET  /              the dashboard (app/index.html)
+  GET  /css/<name>.css, /js/<name>.js
+                      the dashboard's styles and scripts (app/css,
+                      app/js), which index.html links in order
   GET  /api/status    backend, model, version, llamafile reachability
   GET  /api/update/check -> the Updater's real check: the newest
                       GitHub release on the install's channel
@@ -17344,6 +17347,32 @@ _voice_cache = {}
 _voice_lock = threading.Lock()
 
 
+def _av_open_compat():
+    # faster-whisper (1.2.1, its newest release) opens every clip with
+    # av.open(..., metadata_errors="ignore"), and newer PyAV releases
+    # no longer take that argument: every transcription failed with
+    # "open() got an unexpected keyword argument 'metadata_errors'".
+    # This wraps av.open once so that, only when PyAV refuses that
+    # argument, the call is retried without it. A PyAV that still
+    # takes it never reaches the retry.
+    import av
+    if getattr(av.open, "_navi_compat", False):
+        return
+    orig = av.open
+
+    def open_compat(*args, **kwargs):
+        try:
+            return orig(*args, **kwargs)
+        except TypeError as e:
+            if "metadata_errors" not in kwargs or "metadata_errors" not in str(e):
+                raise
+            kwargs.pop("metadata_errors")
+            return orig(*args, **kwargs)
+
+    open_compat._navi_compat = True
+    av.open = open_compat
+
+
 def _stt_model(vc):
     # Loaded once, then kept warm: a Whisper load takes seconds and
     # a call shouldn't pay it per sentence. The download lands in
@@ -17353,6 +17382,7 @@ def _stt_model(vc):
         if key not in _voice_cache:
             try:
                 from faster_whisper import WhisperModel
+                _av_open_compat()
             except Exception as e:
                 raise VoiceUnavailable(_unavailable_message("faster-whisper", "faster_whisper", e))
             os.makedirs(VOICE_MODELS_DIR, exist_ok=True)
@@ -20405,6 +20435,26 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, _pdata, "image/jpeg")
             except OSError:
                 self._send(404, {"ok": False, "error": "portrait not found"})
+            return
+        if _path.startswith(("/css/", "/js/")):
+            # The dashboard's stylesheets and scripts (app/css and
+            # app/js), which index.html links in order. Plain app
+            # files behind the same public gate as every other
+            # dashboard byte. Only a bare lowercase name with its own
+            # folder's extension is served, so no request can name a
+            # file outside those two folders; anything else, or a
+            # missing file, answers 404.
+            _am = re.fullmatch(r"/(css|js)/([a-z0-9][a-z0-9-]*)\.(css|js)", _path)
+            if not _am or _am.group(1) != _am.group(3):
+                self._send(404, {"ok": False, "error": "not found"})
+                return
+            try:
+                with open(os.path.join(ROOT, "app", _am.group(1), _am.group(2) + "." + _am.group(3)), "rb") as _af:
+                    _adata = _af.read()
+            except OSError:
+                self._send(404, {"ok": False, "error": "not found"})
+                return
+            self._send(200, _adata, "text/css; charset=utf-8" if _am.group(1) == "css" else "text/javascript; charset=utf-8")
             return
         if self.path.split("?")[0] in ("/", "/index.html"):
             with open(os.path.join(ROOT, "app", "index.html"), "rb") as f:

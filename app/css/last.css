@@ -1,0 +1,111 @@
+/* Rules that must come last in the app layer: Potato mode, Quick Sync, the Federation page, and the 2026-12 design-review fixes.
+   Part of the app layer: index.html loads the app-layer files in
+   order, and that order is the cascade order. */
+@layer app {
+  /* Potato mode (0.1.9e Build 6, issue #109): the Appearance
+     switch for low-power machines. Every transition and
+     animation in the app collapses to effectively instant —
+     state changes stay honest, they just stop traveling —
+     stagger delays (set inline per nav child) are zeroed, the
+     functional loops stop and hold their static state, and
+     the Glass theme's backdrop blur is suspended (its colors
+     stay): on a potato the blur costs more than the motion
+     does. prefers-reduced-motion reaches the same place
+     through the tokens themselves, and wins over this switch
+     either way. */
+  body[data-motion="potato"] *, body[data-motion="potato"] *::before, body[data-motion="potato"] *::after { transition-duration:.01ms !important; transition-delay:0s !important; animation-duration:.01ms !important; animation-delay:0s !important; animation-iteration-count:1 !important; }
+  body[data-motion="potato"] .pdot, body[data-motion="potato"] .wave i, body[data-motion="potato"] .tdots i, body[data-motion="potato"] .glitching { animation:none !important; }
+  body[data-motion="potato"][data-theme="glass"] nav, body[data-motion="potato"][data-theme="glass"] aside, body[data-motion="potato"][data-theme="glass"] .ac, body[data-motion="potato"][data-theme="glass"] .acsearch { backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
+  /* Quick Sync card (0.2.0e Build 3, #176): an in-place overlay,
+     never a page — bottom-right on the desktop canvas, a bottom
+     sheet under the phone chrome. Essentials only: state, what
+     moved, the route, at most one action. No backdrop blur, per
+     the standing potato rule for animated surfaces. */
+  #syncShade { position:fixed; inset:0; z-index:120; background:transparent; }
+  #syncCard { position:fixed; right:16px; bottom:16px; z-index:121; width:min(360px, calc(100vw - 24px)); background:var(--panel2); border:1px solid var(--line); border-radius:12px; box-shadow:0 14px 40px rgba(0,0,0,.45); padding:12px 16px 14px; }
+  #syncCard .sc-head { display:flex; align-items:center; gap:8px; }
+  #syncCard .sc-title { font-weight:700; font-size:15px; flex:1; }
+  #syncCard .sc-x { min-width:44px; min-height:44px; margin:-6px -10px 0 0; background:none; border:0; color:var(--dim); font-size:20px; cursor:pointer; }
+  #syncCard .sc-state { font-size:14px; margin-top:2px; }
+  #syncCard .sc-moved { color:var(--dim); font-size:13px; margin-top:6px; line-height:1.5; }
+  #syncCard .sc-route { color:var(--dim); font-size:12px; margin-top:8px; }
+  #syncCard .sc-act { min-height:44px; margin-top:10px; padding:8px 16px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:13px; cursor:pointer; }
+  @media (max-width: 800px) {
+    #syncCard { left:12px; right:12px; bottom:12px; width:auto; }
+  }
+
+  /* Federation page (Build 8): the fedinet cards sit two-up on
+     the desktop canvas and stack in the dedicated phone
+     arrangement — one column, full-width cards, nothing squeezed. */
+  .fed-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
+  .fed-grid .card { margin-top:0; }
+  @media (max-width: 800px) { .fed-grid { grid-template-columns:1fr; } }
+  /* Clipping and padding pass (design review, 2026-12-07).
+     Chat's frame: the composer bleeds 16px (12px on phones) into
+     main's padding on both sides, but the frame only extended to
+     the bottom, so its overflow:hidden cut the bleed off and the
+     input sat flush against the visible edge. The frame now
+     reaches into main's side padding and pads itself back. */
+  #view-root.chat-view { margin:0 -16px -16px; padding:0 16px; }
+  /* Fields the type=text rule never reached (number, password,
+     search, untyped inputs) fell back to browser defaults: 1px
+     padding, a gray inset border, Arial. They get the same
+     surface; width stays their own. Every field and button
+     inherits the page font instead of the browser's 13.33px
+     Arial. */
+  input:not([type]), input[type=number], input[type=password], input[type=search], input[type=email], input[type=url] { background:var(--panel2); border:1px solid var(--field-line); color:var(--text); border-radius:4px; padding:8px; max-width:100%; }
+  input, select, textarea { font:inherit; }
+  /* Long unbroken text (paths, URLs, hashes) wraps instead of
+     pushing the status column or a chat message sideways. */
+  aside, .msg-body { overflow-wrap:anywhere; }
+  /* Docs topic list: long page titles wrap instead of being cut. */
+  .doc-topic-inner li > button { white-space:normal; }
+  /* Vault editor keeps a usable height when the link cards stack. */
+  #vault-ed, .vault-editor .vault-preview { min-height:160px; }
+  /* The Wire's Center grid needs about 730px of main column. It
+     used to stack only below an 800px window, so with the status
+     column open its right rail ran out of view. It now stacks by
+     the room main actually has: window minus nav (196px), minus
+     the status column (230px) when that is open. */
+  @media (max-width:1180px) { #app:not(.no-status) .tic-grid { display:flex; flex-direction:column; } }
+  @media (max-width:960px) { .tic-grid { display:flex; flex-direction:column; } }
+  /* Chip Studio: below about 520px of editor the 64px minimap
+     covered the code, so it steps aside on the same breakpoints. */
+  @media (max-width:1180px) { #app:not(.no-status) .ed-mini { display:none; } }
+  @media (max-width:960px) { .ed-mini { display:none; } }
+
+  /* Design review, accessibility pass.
+     Keyboard focus: one visible ring everywhere (there was none
+     at all). Filled buttons ring in the text color so the ring
+     doesn't vanish into their cyan. The code and markdown editors
+     ring their frame, because their textarea is a transparent
+     overlay. */
+  :focus-visible { outline:2px solid var(--cy); outline-offset:2px; }
+  nav button.on:focus-visible, button.act:focus-visible, a.act:focus-visible { outline-color:var(--text); }
+  .ed-code:focus-within, .mded:focus-within { outline:2px solid var(--cy); outline-offset:-2px; }
+  /* Field and button edges: --line measured 1.3–2.7:1 against the
+     panels in every palette but High Contrast, under the 3:1 a
+     control's boundary needs (WCAG 1.4.11). --field-line mixes
+     each theme's own line and text colors, so every palette keeps
+     its character and clears 3:1 (Nord needs the stronger mix).
+     --line stays as it was for dividers and cards. */
+  body { --field-line:color-mix(in srgb, var(--line), var(--text) 35%); }
+  body[data-theme="nord"] { --field-line:color-mix(in srgb, var(--line), var(--text) 45%); }
+  /* A collapsed menu group that holds the open page says so. */
+  nav .nav-group-head.holds-on { box-shadow:inset 2px 0 0 var(--cy); color:var(--cy); }
+  /* Buttons use the page font, like the fields above. */
+  button { font:inherit; }
+  /* View titles were the smallest text on the page (11px, dim):
+     the first heading of a view now reads as its title; card
+     labels keep the small uppercase style. */
+  #view-root > h3:first-child { font-size:16px; color:var(--text); letter-spacing:.08em; }
+  /* Targets of at least 24px (WCAG 2.5.8): the composer's mode
+     latch and "This chat only", and the status column's
+     disclosure rows. */
+  .modehint button { min-height:26px; }
+  aside details > summary { padding:3px 0; }
+
+  @media (max-width:800px) {
+    #view-root.chat-view { margin:0 -12px -12px; padding:0 12px; }
+  }
+}

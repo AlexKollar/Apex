@@ -1,0 +1,208 @@
+/* Phone and narrow-window rules (one breakpoint-scoped block).
+   Part of the app layer: index.html loads the app-layer files in
+   order, and that order is the cascade order. */
+@layer app {
+  /* Small screens — everything in this block is breakpoint-scoped;
+     the desktop frame above it is untouched. Build .61 removed the
+     fixed 100dvh grid (the cause of the old STATUS-over-chips
+     overlap) for a normal-flow column. Build .64 (the mobile chrome
+     round, #46's remaining scope) finishes the phone frame Alex
+     directed: the nav is a slim PERSISTENT top bar — pinned by
+     position:sticky, always on screen — carrying the center line
+     "Apex | powered by Navi" between two toggles: the hamburger
+     (#nav-toggle, the existing collapse state) on the left and the
+     dock toggle (#dock-toggle) on the right. The menu overlay
+     slides in from the left and the status dock from the right,
+     each from its own toggle's side. The
+     destinations live in #nav-menu as a full-phone-width overlay
+     under the bar (on desktop that container is display:contents
+     and nothing changes); the status column leaves the page flow
+     entirely and opens from the dock toggle as a full-phone-width
+     overlay in its locked order. Choosing a destination, following
+     a link out of the dock, or tapping back into the content closes
+     whichever overlay is open — the resting state on any page is
+     content only, under the bar. Chat keeps its own frame — thread
+     scrolling, composer pinned — sized to the viewport under the
+     bar. Touch targets are finger-sized, and wide children wrap or
+     scroll inside themselves, so nothing scrolls sideways at
+     360–430px. Build .65 (Alex's Build 6 field test on his
+     iPhone): the hamburger wraps only its icon — flex:0 0 auto,
+     a square ≥44px target exactly like the dock toggle's, never
+     flex-growing (the base nav-button width:100% is overridden
+     here) — keeps the ☰ glyph whether the menu is open or
+     closed (the ✕ swap is gone), and while the menu is open it
+     takes the dock toggle's own open-state highlight (accent
+     border, accent glyph), so the two bar buttons read as a
+     pair. With the button compact, the one-line title beside it
+     shows in full at 360–430px. */
+  @media (max-width:800px) {
+    html, body { height:auto; overflow:auto; }
+    #app, #app.closed { display:flex; flex-direction:column; height:auto; min-height:calc(100dvh / var(--uiscale, 1)); overflow:visible; padding-top:60px; }
+    nav { position:fixed; left:0; right:0; top:0; z-index:90; flex-direction:row; flex-wrap:nowrap; align-items:center; gap:6px; height:60px; overflow:visible; padding:6px 10px; border-right:0; border-bottom:1px solid var(--line); background:var(--panel2); }
+    nav .logo, nav .tagline { display:none; }
+    .bar-title { display:block; flex:1 1 auto; min-width:0; text-align:left; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:var(--text); font-size:13px; letter-spacing:.04em; }
+    #nav-toggle { order:-1; flex:0 0 auto; width:auto; margin:0; min-width:44px; min-height:44px; padding:8px 10px; font-size:16px; justify-content:center; }
+    #app:not(.closed) #nav-toggle { color:var(--cy); border-color:var(--cy); }
+    #dock-toggle { display:flex; align-items:center; justify-content:center; width:auto; flex:0 0 auto; margin-left:auto; min-width:44px; min-height:44px; padding:8px 10px; color:var(--dim); border:1px solid var(--line); background:none; border-radius:4px; cursor:pointer; }
+    #app.dock-open #dock-toggle { color:var(--cy); border-color:var(--cy); }
+    nav button { min-height:44px; }
+    #nav-menu { position:fixed; top:60px; left:0; right:0; bottom:0; z-index:85; display:flex; flex-direction:column; gap:4px; padding:10px; overflow-y:auto; background:var(--panel2); transform:translateX(-104%); visibility:hidden; transition:transform var(--motion-med) ease, visibility 0s linear var(--motion-med); }
+    #app:not(.closed) #nav-menu { transform:translateX(0); visibility:visible; transition:transform var(--motion-med) ease; }
+    #nav-menu button[id^="nav-"] { flex:0 0 auto; width:100%; min-height:48px; justify-content:flex-start; }
+    /* Grouped menu on phones (Build 4): groups expand inline in
+       the full-width overlay — no flyouts — children and headers
+       alike meet the 48px row the other destinations get, and the
+       Utilities children open upward within the same panel,
+       never off-screen (the panel itself scrolls). */
+    #nav-menu .nav-children-inner > button { min-height:48px; }
+    #nav-menu .nav-group-sec { gap:4px; }
+    #nav-menu .nav-group-head { min-height:48px; }
+    #nav-menu .nav-util { margin-top:auto; }
+    #nav-menu .nav-break { margin:6px 2px; }
+    #app.closed nav button .lbl { display:inline; }
+    #app.closed .nav-tip { display:none; }
+    .nav-tip { display:none; }
+    #nav-version { width:100%; }
+    #app.closed #nav-version { text-align:center; padding:9px 8px 0; }
+    #app.closed #nav-version .nv-pre { display:inline; }
+    main { height:auto; min-height:0; overflow:visible; padding:12px; }
+    /* The presence bar's button keeps its 44px sizing (the
+       base rule above) on phones too. */
+    #view-root.chat-view { height:calc(100dvh / var(--uiscale, 1) - 60px); min-height:0; overflow:hidden; }
+    #view-root.docs-view { height:calc(100dvh / var(--uiscale, 1) - 60px); min-height:0; overflow:hidden; }
+    /* Chat's frame, height-bound (Build 10, issue #131): the
+       height above reckons the chat view as the viewport minus
+       the 60px top bar alone — but the view does not start
+       under the bar; it starts under the presence bar too, and
+       the frame carries main's own padding above and below.
+       Those heights were never in the sum, so the frame stood
+       taller than the screen by exactly them (78px at the
+       field's geometry: 12 + 44 + 10 + 12), the composer's
+       foot sat that far BELOW the screen's edge, and the page
+       scroll — the phone model's own — was what carried it in
+       and out of view. While Chat is up (render() marks the
+       frame .in-chat), the frame takes the viewport's height
+       exactly and the centre column and the view flex inside
+       it: main is height-bound with the presence bar as its
+       fixed head, the chat view flexes in what remains, and
+       #msgs — already flex:1 with its own overflow — is the
+       only scroll region. The composer's bottom is then the
+       frame's rendered bottom by construction, whatever rides
+       above it (the bar, a warning card), and the page has
+       nothing left to scroll. Other views keep the page-flow
+       model above; the composer's width is untouched. */
+    #app.in-chat { height:calc(100dvh / var(--uiscale, 1)); }
+    #app.in-chat main { flex:1 1 0; min-height:0; overflow:hidden; }
+    #app.in-chat #view-root.chat-view { flex:1 1 auto; height:auto; min-height:0; }
+    /* The frame's reach at the phone padding (issue #133,
+       the base rule above restated): main pads 12px here. */
+    #view-root.chat-view { margin-bottom:-12px; }
+    /* The Vault's frame at phone widths takes the same height
+       the Docs and Chat frames take in this model (issue
+       #134): the viewport under the 60px top bar, so the view
+       ends at the viewport's foot instead of standing one
+       padding taller than the visible screen on the page's
+       scroll. (Its base height is the flex share on desktop;
+       this restates it for the page-flow phone model.) */
+    #view-root.vault-view { height:calc(100dvh / var(--uiscale, 1) - 60px); min-height:0; }
+    /* Her presence on a phone (0.1.9e Build 11, issue #140):
+       the bar retires — the status pane's own head row has
+       always carried the same line from the same painter, so
+       the phone showed her twice. The pane row becomes her
+       phone home: portrait and name beside the line, shown
+       only in this block. The bar's pane button retires with
+       the bar — the top bar's dock toggle is the phone's one
+       door (the desktop keeps both of its doors, and #130's
+       accent keying is untouched). The reclaimed height goes
+       back to the content by the frame's own flex geometry:
+       the in-chat bound never reckoned the bar as a term, so
+       no sum anywhere changes. The bar element stays in the
+       DOM and its painter keeps painting it — invisible, and
+       the pane's line updates from the same source either
+       way. */
+    #presence-bar { display:none; }
+    .presence-stat { display:flex; align-items:center; gap:10px; }
+    .pane-presence-id { display:inline-flex; align-items:center; gap:8px; flex:0 0 auto; }
+    aside { position:fixed; top:60px; left:0; right:0; bottom:0; z-index:85; border-left:0; border-top:1px solid var(--line); background:var(--panel2); height:auto; max-height:none; min-height:0; overflow-y:auto; overscroll-behavior:contain; padding:12px; transform:translateX(104%); visibility:hidden; transition:transform var(--motion-med) ease, visibility 0s linear var(--motion-med); }
+    #app.dock-open aside { transform:translateX(0); visibility:visible; transition:transform var(--motion-med) ease; }
+    .status-tabs { top:-12px; margin-top:-12px; }
+    .status-tab { min-height:48px; }
+    button.act, button.ghost, a.act, a.ghost, .chipbtn { min-height:40px; }
+    /* Vault at phone widths (build .73, kept in .80): the pair
+       restacks to one column, the files card full-width above the
+       editor, and every control in it meets the 44px touch floor. */
+    .vault-pair { grid-template-columns:minmax(0,1fr); }
+    .vault-pair .vault-files { grid-column:1; grid-row:1; }
+    .vault-pair .vault-editor { grid-column:1; grid-row:2; }
+    /* The Vault's frame at phone widths (0.1.9e Build 11,
+       issue #134): the view takes the same height Docs and
+       Chat take in this model — the viewport under the 60px
+       top bar — and the stacked pair fills it: the tree in a
+       capped band with its own scroll, the editor flexing
+       below it, so neither is trapped in a sliver and the
+       page itself has nothing to scroll. Moving a note by
+       touch goes through the tree's Move picker, as shipped;
+       the drag is not the touch path. Focus mode (#135) on a
+       phone puts the fixed top bar away too, collapses the
+       pair's rows to the editor alone, and its exit button
+       meets the 44px floor. */
+    #view-root.vault-view { height:calc(100dvh / var(--uiscale, 1) - 60px); min-height:0; }
+    .vault-pair { grid-template-rows:minmax(120px, 38%) minmax(0, 1fr); }
+    #app.vault-focus { padding-top:0; }
+    #app.vault-focus .vault-pair { grid-template-rows:minmax(0, 1fr); }
+    #app.vault-focus .vault-pair .vault-editor { grid-row:1; }
+    #vault-focus-btn { min-width:44px; min-height:44px; }
+    .vault-files button, .vault-files select, .vault-files input { min-height:44px; }
+    .tabbar { flex-wrap:wrap; }
+    .tabbar > * { flex:1 1 30%; min-height:40px; }
+    .nur-grid { grid-template-columns:repeat(auto-fill, minmax(min(290px, 100%), 1fr)); }
+    .flip-main, .lchip-main { flex-basis:7.5rem; }
+    pre, .md-code, pre.out { max-width:100%; overflow-x:auto; }
+    table { max-width:100%; }
+    input, select, textarea { max-width:100%; }
+    /* Composer cleanup at phone widths (build .66): the dock
+       bleeds to the smaller main padding; the chip pills keep
+       their slim 32px against the 40px floor the other buttons
+       get; and Call goes icon-only — the word returns above
+       800px — handing the bar back its ~55px so the placeholder
+       fits at 360–430px. */
+    .composer { margin:10px -12px -12px; padding:10px 12px calc(10px + env(safe-area-inset-bottom, 0px)); }
+    .chipbtn.chippill { height:32px; min-height:32px; }
+    #chat-call { width:44px; padding:0; }
+    #chat-call .call-label { display:none; }
+    /* Docs picker at phone widths (build .66): the topic list
+       and its cards never render here — one grouped select picks
+       the page, the page renders full-width beneath it. */
+    .docs-picker { display:block; width:100%; min-height:44px; margin:0 0 12px; font-size:14px; }
+    .docs-wiki-nav { display:none; }
+    .docs-wiki-body { min-width:0; }
+    /* Guardian's dedicated phone interface (0.1.9e Build 14,
+       issue #156): its own interface, not the desktop squeezed —
+       cards stack full-width, the watch table drops the PID
+       column and breathes at the 44px row floor, and the
+       settings controls meet the touch floor stated WITH the
+       Guardian class named, so the shared phone button floor
+       (button.act / button.ghost at 40px) cannot override them
+       at equal specificity (the Build 13 lesson). Nothing in
+       the view can scroll sideways at 360–430px: the table
+       wrapper clips instead of scrolling, and long process
+       names wrap inside their cell. */
+    .guardian-view .guardian-card { width:100%; box-sizing:border-box; }
+    .guardian-view .guardian-stats { flex-direction:column; gap:8px; }
+    .guardian-view .guardian-stat { min-width:0; }
+    .guardian-view .guardian-table-wrap { overflow-x:hidden; }
+    .guardian-view .guardian-table .guardian-pid-col { display:none; }
+    .guardian-view .guardian-table tbody tr { height:44px; }
+    .guardian-view .guardian-table td { overflow-wrap:anywhere; padding:10px 6px; }
+    .guardian-view .guardian-table th { padding:6px; }
+    .guardian-view .guardian-fields { flex-direction:column; gap:10px; }
+    .guardian-view .guardian-settings input.guardian-in { min-height:44px; box-sizing:border-box; width:100%; }
+    .guardian-view .guardian-settings .guardian-check { min-height:44px; }
+    .guardian-view .guardian-settings textarea.guardian-expendable { width:100%; box-sizing:border-box; min-height:96px; }
+    .guardian-view .guardian-settings button.guardian-save { min-height:44px; width:100%; }
+    .guardian-view .guardian-log li { padding:10px 0; }
+    .boot-action-btn { width:100%; }
+    .boot-linger-cmd .mono { word-break:break-all; }
+  }
+  @media (max-width:800px) and (prefers-reduced-motion: reduce) { #nav-menu, aside { transition:none; } }
+}

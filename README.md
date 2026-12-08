@@ -145,7 +145,9 @@ fallback, served by the bridge at the same address.
   Apex | Systems group — Node, Mesh, DHD; the Apex | Navi group —
   Chips, ChipDeck, RAG; then Vault; and at the foot the
   Apex | Utilities group — Settings, Updater, GitHub, Docs; central
-  panel; right status column). Pure static file, no build step. Its
+  panel; right status column). Static files, no build step:
+  index.html links its styles from app/css and its scripts from
+  app/js, and the bridge serves them as they are. Its
   header reads "Apex"; the side menu collapses to a rail; the status
   column starts hidden behind its Status toggle, and its Chats tab
   switches between saved chats. Every menu option carries its own icon beside its label (and
@@ -374,10 +376,12 @@ state, her settings (which Whisper model hears you — tiny.en /
 base.en / small.en — which engine and voice she speaks with, her
 speed and pitch; saved in config/navi.config.json's "voice"
 section), a "Hear her voice" test, and the call itself — a Call
-button, push-to-talk through your real microphone, an elapsed timer,
-and a live transcript. A mic beside the chat composer does
-push-to-talk for one-off spoken messages, and typed chat can speak
-its replies aloud too (a toggle in the Voice tab; the bridge plays
+button, an elapsed timer, a live transcript, and hands-free listening
+through your real microphone: talk, and she answers when you pause.
+Hold Space to cut in while she speaks, and Mute stops her listening.
+In chat, hold Space (or the mic beside the composer) to talk and let
+go to send; a tap on the mic listens until you pause. Typed chat can
+speak its replies aloud too (a toggle in the Voice tab; the bridge plays
 them on this machine). A call is not a separate mode: its turns go
 through the same chat as typing, they land in the conversation, and
 when the call ends it is archived to voice/calls.json.
@@ -566,6 +570,7 @@ preserved.
     ~/.local/share/navi-apex/   (the Linux install root)
       navi.llamafile        the model (downloaded by the installer)
       app/index.html        the dashboard
+      app/css/, app/js/     its styles and scripts
       bridge.py             the local bridge
       config/navi.config.json
       chips/                her chips + installs (kept across installs)

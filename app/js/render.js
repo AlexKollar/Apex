@@ -1,0 +1,697 @@
+"use strict";
+// render.js: render(): every view's markup; sendChat().
+// One of the app's classic scripts; index.html loads them in order
+// and they share one global scope.
+
+function render() {
+  settingsTabValid();
+  // The Guardian's poll lives only while its view does (Build
+  // 14, #156): leaving the view stops the timer here, in the
+  // one place every view change passes through.
+  if (view !== "Guardian") guardianStopPolling();
+  // A popped docs window is docs-only: no nav, no status column,
+  // no polling behind the wiki.
+  if (DOCS_POP) { renderDocsPop(); return; }
+  // The Memory view retired in Build 4: any state still naming it
+  // (an old deep link, a saved view) lands on Chat, where its
+  // chats now live as the Chats tab.
+  if (view === "Memory") view = "Chat";
+  // The Voice view retired in Build 6 (#113) the same way: a
+  // stale state naming it lands on Chat; her voice lives in
+  // Settings → Voice now.
+  if (view === "Voice") view = "Chat";
+  // The Updater view folded into Settings → System in Build 10
+  // (#196): a stale state naming it lands on the System tab
+  // with the updater fold open.
+  if (view === "Updater") { view = "Settings"; settingsTab = "system"; updaterFoldOpen = true; }
+  // A portaled article reader from the previous render is
+  // taken down before the new view paints — it lives at <body>
+  // level, outside the view root's HTML (Build 10, #196).
+  document.querySelectorAll("body > #wire-reader, body > #wire-reader-shade").forEach(function (n) { n.remove(); });
+  if (!wireReader) document.body.classList.remove("reader-open");
+  // Focus return for the chat composer: render() rebuilds the whole
+  // view, which would strand the operator's cursor after every send.
+  // If the composer held focus — or a send just asked for it back —
+  // the rebuilt composer takes focus again at the end of render.
+  var keepChatFocus = view === "Chat" && (chatFocusWanted || (document.activeElement && document.activeElement.id === "chat-in"));
+  // If the operator closed the popped docs window directly, take
+  // back the page it was left on and dock the wiki again.
+  if (docsPopWin && docsPopWin.closed) {
+    docsPopWin = null;
+    try { var p = localStorage.getItem("navi.docs.page"); if (p) docsPage = p; } catch (e) {}
+  }
+  appEl.classList.toggle("closed", navClosed);
+  appEl.classList.toggle("no-status", statusHidden);
+  appEl.classList.toggle("dock-open", dockOpen);
+  // Build 10 (#131): while Chat is up, the frame carries the
+  // in-chat class — at phone widths that is what height-bounds
+  // the frame (see the small-screen block), so the composer's
+  // foot is the frame's rendered bottom, not a page position.
+  appEl.classList.toggle("in-chat", view === "Chat");
+  // Build 11 (#135): focus mode's class is render()'s
+  // reflection of the one vaultFocus flag — cleared by any
+  // view switch, so the frame can never stay collapsed
+  // around another view.
+  if (view !== "Vault") vaultFocus = false;
+  appEl.classList.toggle("vault-focus", vaultFocus);
+  // Build 13 (#146): Studio focus mode's class is the same
+  // kind of reflection of the one studioFocus flag — cleared
+  // by any move away from the Studio, so the collapsed frame
+  // can never strand around another tab or view.
+  if (!(view === "Chips" && chipsTab === "studio")) studioFocus = false;
+  appEl.classList.toggle("studio-focus", studioFocus);
+  var smallScreen = window.innerWidth <= 800;
+  toggleBtn.textContent = navClosed ? (smallScreen ? "☰" : "»") : (smallScreen ? "☰" : "« Menu");
+  toggleBtn.title = smallScreen ? (navClosed ? "Open the main menu" : "Close the main menu") : (navClosed ? "Expand the side menu" : "Collapse the side menu");
+  toggleBtn.setAttribute("aria-label", smallScreen ? (navClosed ? "Open the main menu" : "Close the main menu") : "Collapse or expand the side menu");
+  toggleBtn.setAttribute("aria-expanded", navClosed ? "false" : "true");
+  dockBtn.setAttribute("aria-expanded", dockOpen ? "true" : "false");
+  // Her presence bar repaints with every render (Build 8): the
+  // persistent element keeps its identity; only its contents —
+  // the live presence state and the pane button's pressed
+  // state — are refreshed, on every view.
+  renderPresenceBar();
+  dockBtn.setAttribute("aria-label", dockOpen ? "Close the status dock" : "Open the status dock");
+  syncNav();
+  ensureLiveCommands();
+  // While she is generating, the dashboard does no background
+  // polling: the status fetch (and its llamafile probe on the
+  // bridge) waits for the reply, so nothing competes with the
+  // model for the machine's cores mid-answer.
+  if (CONFIG.backend === "live" && !naviThinking && !(call && callState === "thinking")) { fetch("/api/status").then(gateGuard).then(function (r) { return r.json(); }).then(function (j) { bridgeStale = !!j && j.bridge !== BRIDGE_BUILD; pageStale = !!j && typeof j.buildSeq === "number" && j.buildSeq > SHIPPED_BUILD_SEQ; if (j && typeof j.buildSeq === "number") bridgeBuildSeq = j.buildSeq; publicReportLive = !!(j && j.publicServer); if (j && j.publicServer) publicState = j.publicServer; if (j && j.dhd) dhdState = j.dhd; if (j && j.mesh) meshState = j.mesh; if (j && "openCase" in j) openCaseState = j.openCase; if (j && j.root) bridgeRoot = j.root; if (j && j.updaterChannel) { if (typeof j.updaterChannelExplicit === "boolean") updaterChannelExplicit = j.updaterChannelExplicit; if (j.updaterChannel !== updater.channel && updater.state !== "checking" && updater.state !== "applying") { updater.channel = j.updaterChannel; CONFIG.updaterChannel = j.updaterChannel; if (view === "Settings") render(); } } if (j && "update" in j) applyBackgroundUpdate(j.update); if (j && j.version) { CONFIG.version = j.version; if (j.versionStatus) CONFIG.versionStatus = j.versionStatus; var nv = document.getElementById("nav-version-val"); if (nv) nv.textContent = j.version + verTag(j.versionStatus); var nvv = document.getElementById("nav-version"); if (nvv) { nvv.setAttribute("aria-label", "Apex version " + j.version + (j.versionStatus && j.versionStatus !== "stable" ? " (" + j.versionStatus + ")" : "")); nvv.classList.remove("st-alpha", "st-edge", "st-beta", "st-stable"); nvv.classList.add("st-" + (j.versionStatus || "stable")); } } renderStatus(j); }).catch(function () { bridgeStale = false; pageStale = false; publicReportLive = false; renderStatus(null); }); }
+  else renderStatus(null);
+  var h = "";
+  if (view === "Chat") {
+    // Her presence lives in the persistent bar above every
+    // view now (Build 8) — the Chat view carries no header of
+    // its own; the thread simply starts below the bar.
+    var cliMode = llama.status !== "running";
+    // No header bar over the thread (build .52, issue #15): the
+    // strip that read "Chat · <session> · navi.llamafile
+    // connected · CLI-first chat" is gone entirely, at the
+    // operator's ruling — the connection state already lives in
+    // the status column and the mode in the composer's pills and
+    // hint, so the thread simply starts at the top now.
+    if (cliMode) h += "<div class='card danger'>Command-line mode — navi.llamafile is disconnected, so there's no model to answer. What you type runs as a shell command and you get the system output. Connect from the status column to bring the model back." + (CONFIG.sudo ? " Sudo mode is on — commands run as root." : "") + "</div>";
+    // No Navi status line over the thread — the operator asked for
+    // it gone. Her typing shows as the in-thread typing indicator,
+    // and her presence line lives in the status column.
+    h += "<div id='msgs'>";
+    var lastYouIdx = -1;
+    messages.forEach(function (mm, ii) { if (mm.who === "YOU") lastYouIdx = ii; });
+    messages.forEach(function (m, idx) {
+      var isCurrent = idx >= lastYouIdx;
+      var foldKey = String(activeChatId) + ":" + idx;
+      h += "<div class='msg'><div class='msg-row'>" + msgAvatarHtml(m) + "<div class='msg-body'><div class='who'>" + msgWhoHtml(m) + "</div>";
+      if (m.who === "YOU" && m.text) {
+        var nxt = messages[idx + 1];
+        var isCliYou = routeOfLine(m.text).kind === "cli" || (nxt && nxt.exec && (nxt.exec.command === m.text || nxt.exec.command === String(m.text).replace(/^\$\s*/, "")));
+        h += isCliYou ? "<div class='mono'>" + cmdTokensHtml(String(m.text).replace(/^\$\s*/, "")) + "</div>" : "<div>" + esc(m.text) + "</div>";
+        // Save to memory (build .81, #72): the tap-driven door
+        // beside the spoken trigger — files this exact message
+        // through the same secret screen and receipt as any
+        // other chat save.
+        h += "<div class='mt-4'><button class='ghost text-sm' data-memsg='" + idx + "' aria-label='Save this message to memory' style='padding:3px 10px;min-height:24px;border-radius:999px'>Save to memory</button></div>";
+      } else if (m.who === "NAVI" && m.text) {
+        if (!isCurrent && isLongNavi(m.text)) {
+          var openAttr = chatFoldState[foldKey] ? " open" : "";
+          var lineCount = String(m.text).split("\n").length;
+          h += "<details class='foldcard' data-fold='" + esc(foldKey) + "'" + openAttr + "><summary>Navi reply · " + esc(firstHintLine(m.text, true)) + " · " + lineCount + " lines · " + String(m.text).length + " chars</summary><div class='md'>" + mdToHtml(stripCite(m.text)) + "</div>" + pillRow(m.mesh, m.sources) + "</details>";
+        } else { h += "<div class='md'>" + mdToHtml(stripCite(m.text)) + "</div>"; if (m.who === "NAVI") h += pillRow(m.mesh, m.sources); }
+      } else if (m.text) h += "<div>" + esc(m.text) + "</div>";
+      if (m.exec) {
+        if (!isCurrent) {
+          var info = execExitInfo(m.exec);
+          var openAttr2 = chatFoldState[foldKey + ":exec"] ? " open" : "";
+          h += "<details class='foldcard' data-fold='" + esc(foldKey + ":exec") + "'" + openAttr2 + "><summary>" + cmdTokensHtml(m.exec.command) + " · " + esc(info.label) + " · " + esc(firstHintLine(execOutputClean(m.exec), false)) + "</summary>" + execChatHtml(m.exec) + "</details>";
+        } else h += execChatHtml(m.exec);
+      }
+      if (m.operation) h += operationCardHtml(m.operation);
+      if (m.meshFirst && m.mesh) h += "<div class='card mt-6 text-sm'><b>Apex | Mesh</b> — this reply was written by <b>" + esc(m.mesh.node || "a paired machine") + "</b>, a machine you paired. Borrowing is automatic for paired machines: hold a chat home with “This chat only” beside the composer, or turn borrowing off on the Mesh page.</div>";
+      if (m.who === "NAVI" && !(m.mesh && m.mesh.servedBy === "mesh")) h += meshLineHtml(m.mesh);
+      if (m.who === "NAVI") h += memoryReceiptHtml(m, idx);
+      if (m.who === "NAVI") h += caseFilingsHtml(m);
+      h += "</div></div></div>";
+    });
+    if (naviThinking) h += "<div class='msg' aria-live='polite'><div class='msg-row'>" + msgAvatarHtml({ who: "NAVI" }) + "<div class='msg-body'><div class='who'>Navi</div><div><span class='tdots'><i></i><i></i><i></i></span> <span class='note'>thinking…</span></div></div></div></div>";
+    h += "</div>";
+    // No pill rows above the composer at all (0.1.9e, issue
+    // #97): the quick-action suggestions went first, and now the
+    // installed-chips pill shelf retires with them — chips run
+    // from the keyboard instead (./<name> in chat, bare ./ for
+    // the shelf), and their browsable home is ChipDeck. Clear
+    // chat rides the hint row under the chat bar (build .52,
+    // issue #13).
+    // The composer dock (build .66): everything under the thread —
+    // the bar, the toggle row — renders inside one .composer zone
+    // so it reads as a single docked unit.
+    h += "<div class='composer'>";
+    if (voiceMsg) h += "<div class='t-warn text-sm' style='margin:4px 0'>" + esc(voiceMsg) + "</div>";
+    // The call, in the chat window: a call started here (or in
+    // the Voice view) runs in place — meter, timer, state, Mute
+    // and End above the composer, with the thread itself as the
+    // live transcript and the composer talking to the call.
+    if (call) {
+      h += "<div class='card mt-8'>" + callPanelHtml(CONFIG.backend === "live"
+        ? "Just talk — she answers when you pause, and you can hold Space to cut in. This thread is the call's transcript, and the composer below talks to the call too. Ending the call files it here, the same filing a call from Settings → Voice gets."
+        : "Mock mode — type what you'd say; the live bridge does the real listening. This thread is the call's transcript, and ending the call files it here.") + "</div>";
+    } else if (callStarting) {
+      h += "<div class='card warn mt-8'>Calling Navi — warming her voice…</div>";
+    }
+    if (pendingUpload) h += "<div class='mt-6'><span class='srcpill'>Attached: " + esc(pendingUpload.name) + (pendingUpload.kind === "text" ? " — its contents ride with your next message" : " — image, stored for reference by name") + "</span> <button class='ghost' id='chat-upload-clear' aria-label='Remove the pending attachment' style='padding:1px 8px'>Remove</button></div>";
+    // Clearing the chat is a command now (0.1.9e Build 11,
+    // issue #133): the Clear chat button that rode this row
+    // since build .52 (issue #13) is retired — /cls, typed in
+    // the composer and intercepted in sendChat(), does its
+    // work identically, and the row keeps the same members in
+    // an empty thread as in a full one. What remains of the
+    // old construction is the history note the row carries.
+    var clearChatBtn = "<span id='hist-note'></span>";
+    // Navi Mesh (build .85): the per-chat local-only escape rides
+    // the hint row beside the mode latch — a pressed state, kept
+    // per chat session like the latch itself.
+    var meshLocalBtn = "<button type='button' id='chat-mesh-local' aria-pressed='" + (meshLocal ? "true" : "false") + "' aria-label='This chat only: keep it on this machine — while on, this chat never borrows a paired machine' title='This chat only: keep it on this machine' style='" + (meshLocal ? "border-color:var(--cy);color:var(--cy)" : "") + "'>This chat only" + (meshLocal ? " ●" : "") + "</button>";
+    h += "<div class='row'><span class='grow ac-wrap" + (chatMode === "cli" ? " cli-mode" : "") + (talkTake && talkTake.how !== "auto" ? " talking" : "") + "'><input id='chat-in' type='text' placeholder='" + chatPlaceholder() + "' aria-label='Chat message'></span><button class='ghost' id='chat-upload' aria-label='Attach a picture or a text file to this chat' title='Attach a file'>" + uploadSvg() + "</button><input id='chat-file' type='file' accept='image/*,.txt,.md,.json,.csv,.log,.py,.js,.ts,.sh,text/*' style='display:none' aria-label='Choose a file to attach'>" + (CONFIG.backend === "live" ? micButtonHtml() : "") + (!call && !callStarting ? "<button class='ghost' id='chat-call' aria-label='Call Navi — start a voice call here in the chat'>" + phoneSvg() + "<span class='call-label'>Call</span></button>" : "") + "</div>" +
+    (call ? "<div class='modehint' id='chat-hint'><span>On a call — Enter sends what you type to the call. Attachments wait until the call ends.</span>" + clearChatBtn + "</div>"
+      : cliMode ? "<div class='modehint' id='chat-hint'><span class='modegroup' role='group' aria-label='Composer mode'><button type='button' data-mode='cli' aria-pressed='false' aria-label='CLI mode — press once to latch: lines run as system commands until switched'>CLI</button><button type='button' data-mode='navi' aria-pressed='true' aria-label='Navi mode — press once to latch: lines go to Navi until switched'>Navi</button></span><span class='press-hint'>| Press enter to run.</span>" + meshLocalBtn + clearChatBtn + "</div>"
+      : "<div class='modehint' id='chat-hint'><span class='modegroup' role='group' aria-label='Composer mode'><button type='button' data-mode='cli' aria-pressed='false' aria-label='CLI mode — press once to latch: lines run as system commands until switched'>CLI</button><button type='button' data-mode='navi' aria-pressed='true' aria-label='Navi mode — press once to latch: lines go to Navi until switched'>Navi</button></span><span class='press-hint' data-latch>" + pressHint() + "</span>" + meshLocalBtn + clearChatBtn + "</div>") + "</div>";
+  } else if (view === "Chips") {
+    h += "<h3>Chips</h3>";
+    h += "<div class='tabbar mb-10' role='tablist' aria-label='Chips sections'><button class='" + (chipsTab === "management" ? "act" : "ghost") + "' data-ctab='management' aria-label='Navi User Repo tab'>Navi User Repo (NUR)</button><button class='" + (chipsTab === "studio" ? "act" : "ghost") + "' data-ctab='studio' aria-label='Chip studio tab'>Chip Studio</button><button class='" + (chipsTab === "workflows" ? "act" : "ghost") + "' data-ctab='workflows' aria-label='Chip workflows tab'>Workflows</button></div>";
+    if (chipsTab === "studio") {
+      var d = studioDraft || (studioDraft = defaultStudioDraft());
+      h += "<div class='studio-root'><div class='studio-head'>";
+      h += "<p class='t-dim'>Write a chip in a real code editor — Python, the way the published navi-chips are written. Saving packs the whole thing into a .png chip — code inside the image — in the chips folder, ready to run from the folder, from chat (<span class='mono'>/chip &lt;name&gt;</span>), and chained in Workflows.</p>";
+      if (studioMsg) h += "<p>" + esc(studioMsg) + "</p>";
+      if (chipMsg) h += "<p>" + esc(chipMsg) + "</p>";
+      if (CONFIG.backend === "live") {
+        h += "<div class='row'><select id='st-open' class='grow' aria-label='Open a chip from the chips folder'><option value=''>Open a chip from the folder…</option>" + (wfData ? wfData.chips.map(function (c) { return "<option value='" + esc(c.file) + "'" + (d.file === c.file ? " selected" : "") + ">" + esc(c.name) + " (" + esc(c.file) + ")" + (c.locallyEdited ? " · edited locally" : "") + "</option>"; }).join("") : "") + "</select><button class='ghost' id='st-open-btn'>Open in editor</button><button class='ghost' id='st-new'>New chip</button></div>";
+        var stChip = wfData ? (wfData.chips.filter(function (c) { return c.file === d.file; })[0] || null) : null;
+        if (stChip && stChip.sourceKey) h += "<p class='mono' style='color:" + (stChip.locallyEdited ? "var(--warn)" : "var(--dim)") + ";font-size:11px;margin-top:6px'>INSTALLED FROM " + esc(stChip.sourceKey) + (stChip.locallyEdited ? " · EDITED LOCALLY — this copy no longer matches the published source; export it from Navi User Repo (NUR) to publish your version" : " · saving edits re-forges the chip here and marks the chip edited locally") + "</p>";
+      } else {
+        h += "<div class='card'>Mock mode: the editor and templates all work — forging and saving chips happens through the live bridge (switch the backend to Live in Settings).</div>";
+      }
+      h += "<div class='row mt-8'><input class='grow' id='st-name' type='text' placeholder='Chip name — e.g. Port Sweep' aria-label='Chip name' value='" + esc(d.name) + "'></div>";
+      h += "<div class='row mt-8'><input class='grow' id='st-desc' type='text' placeholder='Description — what the chip does, in one line' aria-label='Chip description' value='" + esc(d.description) + "'></div>";
+      // Build 13 (#146): the face art renders below, as the collapsible strip (.studio-face) — not as a head row.
+      h += "<div class='row mt-8'><select id='st-template' class='grow' aria-label='Apply a chip template'><option value=''>Apply a template…</option>" + CHIP_TEMPLATES.map(function (t) { return "<option value='" + t.id + "'>" + esc(t.label) + "</option>"; }).join("") + "</select></div>";
+      h += "</div>"; // .studio-head
+      h += "<div class='studio-face" + (studioFaceOpen ? " open" : "") + "'><button class='studio-face-toggle' id='st-face-toggle' aria-expanded='" + (studioFaceOpen ? "true" : "false") + "'>Face art — the chip's picture, a 20×20 grid</button><div class='row studio-face-row mt-8'><textarea class='grow mono' id='st-icon' rows='6' placeholder='Face art (optional) — 20 rows of 20 characters: # accent, o shade, . empty. Your art outranks the built-in glyph.' aria-label='Chip face art, 20 rows of 20 characters'>" + esc(d.icon || "") + "</textarea></div></div>";
+      h += "<div class='studio-switch' role='tablist' aria-label='Studio panes — one at a time on a phone'><button class='" + (studioFaceOpen ? "act" : "ghost") + "' data-stpane='face' aria-pressed='" + studioFaceOpen + "'>Face</button><button class='" + (studioPane === "code" ? "act" : "ghost") + "' data-stpane='code' aria-pressed='" + (studioPane === "code") + "'>Code</button><button class='" + (studioPane === "test" ? "act" : "ghost") + "' data-stpane='test' aria-pressed='" + (studioPane === "test") + "'>Test</button></div>";
+      h += "<div class='studio-panes'><div class='studio-pane studio-pane-code" + (studioPane === "code" ? " act" : "") + "' data-spane='code'>";
+      h += "<div class='studio-snips' aria-label='Snippet shelf — tap to insert at the caret'>" + [["run", "def run()"], ["import", "import navi_internal"], ["header", "command / use"], ["print", "print_message()"], ["llm", "llm_chat()"], ["user", "get_user()"]].map(function (sn) { return "<button class='ghost' data-stsnip='" + sn[0] + "'>" + sn[1] + "</button>"; }).join("") + "</div>";
+      var edLines = d.code.split("\n");
+      var edSymbols = [];
+      edLines.forEach(function (ln, i) { var m = /^(\s*)(def|class)\s+(\w+)/.exec(ln); if (m) edSymbols.push({ line: i + 1, label: (m[1] ? "· " : "") + m[2] + " " + m[3] }); });
+      var filesOf = studioFilesOf(d);
+      var rootCode = studioRootCode(d);
+      h += "<div class='flex items-start mt-8 wrap' style='gap:10px'>"
+        + "<div class='card m-0' style='flex:0 0 205px;min-width:180px'><b class='mono text-2xs t-dim' style='letter-spacing:.16em'>FILES · ROOT.PY RUNS FIRST</b>"
+        + filesOf.map(function (f) {
+            var depth = f.path.split("/").length - 1;
+            return "<div style='display:flex;align-items:center;gap:2px;margin-top:2px;padding-left:" + depth * 12 + "px'>"
+              + "<button class='ghost' style='flex:1;text-align:left;" + (d.active === f.path ? "border-color:var(--cy);color:var(--cy)" : "") + "' data-stfile='" + esc(f.path) + "' aria-label='Open file " + esc(f.path) + "'>" + (studioFileDirty(d, f.path) ? "● " : "") + esc(f.path.split("/").pop()) + "</button>"
+              + (f.path !== "root.py" ? "<button class='ghost' data-strename='" + esc(f.path) + "' aria-label='Rename file " + esc(f.path) + "'>✎</button><button class='ghost t-danger' data-stdelete='" + esc(f.path) + "' aria-label='Delete file " + esc(f.path) + "'>✕</button>" : "")
+              + "</div>"
+              + (studioRename === f.path ? "<div class='row mt-2'><input class='grow' id='st-rename-in' type='text' value='" + esc(studioRenameText) + "' aria-label='New name for " + esc(f.path) + "'><button class='ghost' id='st-rename-go'>Rename</button></div>" : "");
+          }).join("")
+        + "<div class='row mt-6'><input class='grow' id='st-newfile' type='text' placeholder='helpers.py' aria-label='New file path'><button class='ghost' id='st-addfile'>Add file</button></div>"
+        + "<p class='note-sm' style='margin:6px 0 0'>Other files are modules: <span class='mono'>import helpers</span> in root.py. They travel with the chip — its picture, the GitHub export, and installs.</p></div>"
+        + "<div class='flex-1' style='min-width:300px'>"
+        + "<div class='flex gap-4 wrap'>" + filesOf.map(function (f) { return "<button class='" + (d.active === f.path ? "act" : "ghost") + "' data-stfile='" + esc(f.path) + "' aria-label='Switch to file " + esc(f.path) + "'>" + (studioFileDirty(d, f.path) ? "● " : "") + esc(f.path) + "</button>"; }).join("") + "</div>"
+        + "<div class='ed-wrap mt-6'><div class='ed-bar'>"
+        + "<button class='ghost' id='ed-undo' aria-label='Undo'>↩ Undo</button><button class='ghost' id='ed-redo' aria-label='Redo'>↪ Redo</button>"
+        + "<input id='ed-find' type='text' placeholder='Find in code' aria-label='Find in code' value='" + esc(studioFind) + "' style='width:130px'>"
+        + "<button class='ghost' id='ed-find-next' aria-label='Find next match'>↓ Next</button>"
+        + "<select id='ed-outline' aria-label='Outline — jump to a function or class' style='max-width:170px'><option value=''>Outline…</option>" + edSymbols.map(function (s) { return "<option value='" + s.line + "'>" + esc(s.label) + " · " + s.line + "</option>"; }).join("") + "</select>"
+        + "<input id='ed-goto' type='text' placeholder='Line #' aria-label='Go to line number' style='width:64px'><button class='ghost' id='ed-goto-btn' aria-label='Go to the typed line'>Go</button>"
+        + "<button class='ghost' id='ed-zoom-out' aria-label='Zoom the editor out'>A−</button><button class='ghost' id='ed-zoom-in' aria-label='Zoom the editor in'>A+</button>"
+        + "<button class='ghost' id='ed-wrap' aria-label='Toggle word wrap'>" + (studioWrap ? "Wrap on" : "Wrap off") + "</button>"
+        + "<button class='ghost' id='ed-pal' aria-label='Open the editor command palette'>⌘ Commands</button>"
+        + "<button class='ghost' id='ed-fs' aria-pressed='" + studioFocus + "' aria-label='" + (studioFocus ? "Exit focus mode" : "Enter focus mode — the app's one expand idiom") + "'>" + (studioFocus ? "⤡ Exit focus" : "⤢ Focus") + "</button>"
+        + "<span class='mono note-sm ml-auto' id='ed-status'></span></div>"
+        + (studioPal ? "<div class='ed-pal'><input id='ed-pal-q' type='text' placeholder='Type a command…' aria-label='Command palette — type to filter commands' value='" + esc(studioPalQuery) + "' class='w-full'>" + STUDIO_COMMANDS.filter(function (c) { return !studioPalQuery || c[1].toLowerCase().indexOf(studioPalQuery.toLowerCase()) >= 0; }).map(function (c) { return "<button class='ghost block w-full text-left mt-4' data-pal='" + c[0] + "'>" + esc(c[1]) + "</button>"; }).join("") + "</div>" : "")
+        + "<div class='ed-scroll'><div class='ed-inner'><div class='ed-gutter' id='ed-gutter'>" + edLines.map(function (ln, i) {
+            var btn = "";
+            if (studioIsFoldLine(ln)) btn = "<button data-unfold='" + i + "' aria-label='Unfold the block at line " + (i + 1) + "'>▸</button>";
+            else if (studioBlockStart(edLines, i) > i) btn = "<button data-fold='" + i + "' aria-label='Fold the block at line " + (i + 1) + "'>▾</button>";
+            return "<div>" + btn + (i + 1) + "</div>";
+          }).join("") + "</div>"
+        + "<div class='ed-code'><div class='ed-guides' id='ed-guides' aria-hidden='true'></div><div class='ed-squigs' id='ed-squigs' aria-hidden='true'></div><div class='ed-extras' id='ed-extras' aria-hidden='true'></div><pre id='ed-pre' aria-hidden='true' style='font-size:" + studioZoom + "px" + (studioWrap ? ";white-space:pre-wrap" : "") + "'>" + highlightPy(d.code) + "\n</pre><textarea id='st-code' aria-label='Chip code editor — " + esc(d.active) + "' spellcheck='false' wrap='" + (studioWrap ? "soft" : "off") + "' style='font-size:" + studioZoom + "px" + (studioWrap ? ";white-space:pre-wrap" : "") + "'>" + esc(d.code) + "</textarea></div>"
+        + "<div class='ed-mini' id='ed-mini' aria-hidden='true'><pre id='ed-mini-pre'>" + esc(d.code) + "</pre></div></div></div></div>"
+        + "<div class='row mt-6'><input class='grow' id='st-findall-q' type='text' placeholder='Find in all files of this chip' aria-label='Find text in all files of this chip' value='" + esc(studioFindAll) + "'><button class='ghost' id='st-findall-btn'>Find in files</button></div>"
+        + (studioFindAllResults ? (studioFindAllResults.length ? "<div class='mt-4'>" + studioFindAllResults.map(function (r) { return "<button class='ghost block w-full text-left mt-2' data-findall-jump='" + esc(r.path) + "|" + r.line + "' aria-label='Go to " + esc(r.path) + " line " + r.line + "'><span class='mono t-accent'>" + esc(r.path) + ":" + r.line + "</span> " + esc(r.text) + "</button>"; }).join("") + "</div>" : "<p class='note'>No matches in this chip's files.</p>") : "")
+        + "</div></div>";
+      var chk = [["imports navi_internal", /^\s*import\s+navi_internal/m.test(rootCode)], ["declares command", /^\s*command\s*[:=]/m.test(rootCode)], ["declares use (one-line description)", /^\s*use\s*[:=]/m.test(rootCode)], ["defines run(arguments) — the entry point Navi calls", /^\s*def\s+run\s*\(/m.test(rootCode)]];
+      h += "</div><div class='studio-pane studio-pane-test" + (studioPane === "test" ? " act" : "") + "' data-spane='test'>";
+      h += "<div class='card mt-8'><b class='mono note-sm' style='letter-spacing:.14em'>STRUCTURE CHECK — THE SHAPE NAVI LOADS</b><br>" + chk.map(function (c) { return "<span class='mono' style='font-size:11px;color:" + (c[1] ? "var(--ok)" : "var(--danger)") + "'>" + (c[1] ? "✓" : "✗") + " " + c[0] + "</span>"; }).join(" · ") + "</div>";
+      h += "<textarea id='st-output' rows='3' class='mono mt-8' placeholder='Declared run output — shown when the chip runs and its code defines no run(); in Workflows this output flows into the next chip (optional)' aria-label='Declared run output'>" + esc(d.output) + "</textarea>";
+      if (studioRunOut) h += "<pre class='out mono studio-run-out text-xs pre-wrap mt-8' id='st-run-out'>" + esc(studioRunOut) + "</pre>";
+      h += "<button class='act mt-8' id='st-forge'>" + (d.file ? "Save changes · re-forge chip" : "Forge chip") + "</button>";
+      if (studioMade) h += "<div class='card studio-made mt-10'>Forged <b>" + esc(studioMade) + "</b> — find it on the Local Chips tab of Navi User Repo (NUR), under Forged. <a class='ghost' href='/api/chips/file?name=" + encodeURIComponent(studioMade) + "' download='" + esc(studioMade) + "'>Download the chip .png</a></div>";
+      h += "</div>"; // .studio-pane-test
+      h += "<div class='studio-tail'><h3 class='mt-12'>The chip API, in full</h3><div class='api-m'><span class='note'>Every function a chip can call — what it takes, what it gives back, and when to reach for it — is written up on the wiki's <b>Navi Chip Functions</b> page. Open it beside the editor and read while you write:</span><br><button class='ghost mt-4' id='studio-api-docs' aria-label='Open the documentation at Navi Chip Functions page'>Open the chip API docs ⧉</button></div>";
+      h += "<h3 class='mt-16'>Publish it to GitHub</h3><ol class='t-dim'><li>Forge the chip here.</li><li>On its card under Navi User Repo (NUR) → Local Chips, press <b>Edit README</b> if you want your own words on its GitHub page — your edited README is kept inside the chip and ships in the export and the upload alike (Restore generated README undoes it).</li><li>Signed in to GitHub? Press <b>Publish to GitHub</b> on the chip's card, check the repo name (pre-filled from the chip's name, editable), and confirm: Navi creates the public repo if it is new, sets the <span class='mono'>navi-chips</span> topic on its own, and uploads root.py and every module file at the root, a navi-chip.json manifest, the chip .png, and the README. An existing repo is updated, and she says so.</li><li>Not signed in? Use <b>Export for GitHub</b> instead: it builds the same file set as a repo-ready ZIP — create a public GitHub repo and unzip the export at its root, then add the <span class='mono'>navi-chips</span> topic yourself.</li><li>With the ZIP route, the last step is yours: publish the release on GitHub — the version tag is created with that publish, so use the version in the manifest. With Publish to GitHub there is no last step: the release is published for you, picture attached. A newer release later offers every install an update, and installs download the whole file set.</li><li>Navi User Repo (NUR) finds it on the next search.</li></ol></div>";
+      h += "</div>"; // .studio-panes
+      h += "<div class='studio-ac' id='st-ac-row' aria-label='Autocomplete suggestions'></div>";
+      h += "<div class='studio-actions'><button class='act' id='st-act-run'" + (d.file ? "" : " disabled title='Forge the chip first — Run tests the forged chip'") + ">Run</button><button class='" + (d.file ? "ghost" : "act") + "' id='st-act-forge'" + (d.file ? " disabled title='Already forged — Save re-forges your changes'" : "") + ">Forge</button><button class='" + (d.file ? "act" : "ghost") + "' id='st-act-save'" + (d.file ? "" : " disabled title='Nothing to save yet — forge the chip first'") + ">Save</button></div>";
+      h += "</div>"; // .studio-root
+    } else if (chipsTab === "workflows") {
+      h += "<p class='t-dim'>A workflow chains chips together: the first chip runs, its output becomes the next chip's input, and so on — the last chip's output is the result.</p>";
+      if (chipMsg) h += "<p>" + esc(chipMsg) + "</p>";
+      var wfNameOf = function (key) {
+        if (CONFIG.backend === "live") { var hit = (wfData ? wfData.chips : []).filter(function (c) { return c.file === key; })[0]; return hit ? hit.name : key; }
+        var def = CHIP_DEFS.filter(function (c) { return c.id === key; })[0]; return def ? def.name : key;
+      };
+      var wfResult = function (result) {
+        if (!result) return "";
+        var r = "";
+        if (result.error) r += "<p class='t-danger'>" + esc(result.error) + "</p>";
+        r += result.steps.map(function (s, i) {
+          return (i > 0 ? "<p class='mono center t-accent' style='margin:2px 0'>↓ output flows down ↓</p>" : "") +
+            "<div class='wf-step'><b class='mono text-xs'>STEP " + (i + 1) + " · " + esc(s.name) + "</b>" +
+            (s.input ? "<div class='mono t-dim text-2xs mt-4'>IN · FROM STEP " + i + "</div><pre class='out mono text-xs'>" + esc(s.input) + "</pre>" : "<div class='mono t-dim text-2xs mt-4'>IN · — (first step)</div>") +
+            "<div class='mono t-dim text-2xs mt-4'>OUT</div><pre class='out mono text-xs'>" + esc(s.output) + "</pre></div>";
+        }).join("");
+        if (result.finalOutput) r += "<div class='card b-ok'><b class='mono text-2xs t-dim' style='letter-spacing:.16em'>FINAL OUTPUT</b><pre class='mono pre-wrap' style='margin:4px 0 0'>" + esc(result.finalOutput) + "</pre></div>";
+        return r;
+      };
+      if (CONFIG.backend !== "live") {
+        h += "<div class='card'><b>New workflow</b><div class='row mt-8'><input class='grow' id='wf-name' type='text' placeholder='Workflow name — e.g. Morning sweep' aria-label='Workflow name'></div>";
+        h += "<div class='row mt-8'><input class='grow' id='wf-desc' type='text' placeholder='Description (optional)' aria-label='Workflow description'></div>";
+        h += "<div class='mt-8'>" + (mockWfSteps.length ? mockWfSteps.map(function (sid, i) { return "<div class='wf-step'><b class='mono text-xs'>" + (i + 1) + ". " + esc(wfNameOf(sid)) + "</b> <span class='note-sm'>" + (i === 0 ? "runs first" : "← takes step " + i + "'s output") + "</span> <button class='ghost' data-wf-up='" + i + "'>↑</button> <button class='ghost' data-wf-down='" + i + "'>↓</button> <button class='ghost' data-wf-rm='" + i + "'>Remove</button></div>"; }).join("") : "<p class='t-dim'>No steps yet — add chips below. A workflow needs at least two.</p>") + "</div>";
+        h += "<div class='row'><select id='wf-add' class='grow' aria-label='Choose a chip to add as a workflow step'><option value=''>Pick a chip…</option>" + CHIP_DEFS.map(function (c) { return "<option value='" + c.id + "'>" + esc(c.name) + "</option>"; }).join("") + "</select><button class='ghost' id='wf-add-btn'>Add step</button></div>";
+        h += "<button class='act mt-8' id='wf-save'>Save workflow</button></div>";
+        h += "<h3 class='mt-16'>Saved workflows</h3>";
+        h += mockWorkflows.length ? mockWorkflows.map(function (w) {
+          return "<div class='card'><b>" + esc(w.name) + "</b>" + (w.description ? " <span class='t-dim'>" + esc(w.description) + "</span>" : "") + " <button class='act' data-wfrun='" + w.id + "'>Run workflow</button> <button class='ghost' data-wfdel='" + w.id + "'>Delete</button><br><span class='mono note-sm'>" + w.steps.map(function (sid) { return esc(wfNameOf(sid)); }).join(" → ") + "</span>" + wfResult(mockWfRuns[w.id]) + "</div>";
+        }).join("") : "<p class='t-dim'>None yet — build the first chain above. (Mock mode keeps workflows in this browser; Live mode saves them on the machine, beside the chips.)</p>";
+      } else {
+        h += "<div class='card'><b>New workflow</b><div class='row mt-8'><input class='grow' id='wf-name' type='text' placeholder='Workflow name — e.g. Morning sweep' aria-label='Workflow name'></div>";
+        h += "<div class='row mt-8'><input class='grow' id='wf-desc' type='text' placeholder='Description (optional)' aria-label='Workflow description'></div>";
+        h += "<div class='mt-8'>" + (wfDraftSteps.length ? wfDraftSteps.map(function (fn, i) { return "<div class='wf-step'><b class='mono text-xs'>" + (i + 1) + ". " + esc(wfNameOf(fn)) + "</b> <span class='note-sm'>" + (i === 0 ? "runs first" : "← takes step " + i + "'s output") + "</span> <button class='ghost' data-wf-up='" + i + "'>↑</button> <button class='ghost' data-wf-down='" + i + "'>↓</button> <button class='ghost' data-wf-rm='" + i + "'>Remove</button></div>"; }).join("") : "<p class='t-dim'>No steps yet — add chips below. A workflow needs at least two.</p>") + "</div>";
+        h += "<div class='row'><select id='wf-add' class='grow' aria-label='Choose a chip to add as a workflow step'><option value=''>Pick a chip…</option>" + (wfData ? wfData.chips.map(function (c) { return "<option value='" + esc(c.file) + "'>" + esc(c.name) + " (" + esc(c.file) + ")</option>"; }).join("") : "") + "</select><button class='ghost' id='wf-add-btn'>Add step</button></div>";
+        h += "<button class='act mt-8' id='wf-save'>Save workflow</button></div>";
+        h += "<h3 class='mt-16'>Saved workflows</h3>";
+        if (!wfData) h += "<p class='t-dim'>Loading workflows from the bridge…</p>";
+        else h += wfData.workflows.length ? wfData.workflows.map(function (w) {
+          return "<div class='card'><b>" + esc(w.name) + "</b>" + (w.description ? " <span class='t-dim'>" + esc(w.description) + "</span>" : "") + " <button class='act' data-wfrun='" + w.id + "'>Run workflow</button> <button class='ghost' data-wfdel='" + w.id + "'>Delete</button><br><span class='mono note-sm'>" + w.steps.map(function (fn) { return esc(wfNameOf(fn)); }).join(" → ") + "</span>" + wfResult(wfRuns[w.id]) + "</div>";
+        }).join("") : "<p class='t-dim'>None yet — build the first chain above.</p>";
+      }
+    } else if (CONFIG.backend !== "live") {
+      h += "<div class='card'>GitHub chip management runs through the live bridge — switch the backend to Live in Settings and this tab searches GitHub for the navi-chips topic, with install, delete, and update. Mock mode's shelf is empty too: Navi ships with no pre-installed chips in any mode.</div>";
+    } else {
+      h += "<div class='row'><b>Powered by GitHub · topic: navi-chips</b><span class='t-dim'>" + (chipCatalog && chipCatalog.fetchedAt ? "searched " + esc(String(chipCatalog.fetchedAt).slice(0, 10)) : chipCatalogBusy ? "searching…" : "not searched yet") + "</span><button class='ghost' id='cat-refresh'>Search NUR</button></div>";
+      h += "<p class='t-dim'>Every public repo tagged navi-chips is a Navi chip. Install one to track it here; when the repo cuts a newer release, the chip offers an update.</p>";
+      if (chipMsg) h += "<p>" + esc(chipMsg) + "</p>";
+      var nurAll = (chipCatalog && chipCatalog.chips ? chipCatalog.chips : []).filter(function (c) { return c.inCatalog; });
+      var nurSaintsN = nurAll.filter(nurIsSaints).length;
+      h += "<div class='tabbar' role='tablist' aria-label='NUR chip sources' style='margin:10px 0 8px'><button class='" + (nurTab === "saintssec" ? "act" : "ghost") + "' data-nurtab='saintssec' aria-label='Saints Sec Chips tab'>Saints Sec Chips (" + nurSaintsN + ")</button><button class='" + (nurTab === "community" ? "act" : "ghost") + "' data-nurtab='community' aria-label='Community Chips tab'>Community Chips (" + (nurAll.length - nurSaintsN) + ")</button><button class='" + (nurTab === "local" ? "act" : "ghost") + "' data-nurtab='local' aria-label='Local Chips tab'>Local Chips (" + (wfData ? wfData.chips.length : 0) + ")</button></div>";
+      if (nurTab === "community") {
+        h += "<div class='row' style='margin-bottom:4px'><label for='nur-search' class='note'>SEARCH NUR</label><input class='grow' id='nur-search' type='search' value='" + esc(nurQuery) + "' placeholder='Filter community chips by name or description…' aria-label='Search NUR community chips'><button class='ghost' id='nur-clear' style='" + (nurQuery ? "" : "display:none") + "'>Clear</button></div>";
+        h += "<p class='mono note-sm' id='nur-meta' style='margin:2px 0 6px'>" + esc(nurMetaText()) + "</p>";
+      }
+      if (nurTab === "local") h += "<div id='nur-list'>" + nurCardsHtml() + "</div>";
+      else if (chipCatalogBusy) h += "<p class='t-dim'>Searching GitHub for navi-chips…</p>";
+      else if (chipCatalog && chipCatalog.error) h += "<div class='card danger'>" + esc(chipCatalog.error) + "</div>";
+      else if (chipCatalog) {
+        if (chipCatalog.warning) h += "<div class='card warn'>" + esc(chipCatalog.warning) + "</div>";
+        h += "<div id='nur-list'>" + nurCardsHtml() + "</div>";
+      }
+    }
+  } else if (view === "Vault") {
+    h += vaultHtml();
+  } else if (view === "CaseFiles") {
+    h += caseFilesHtml();
+  } else if (view === "ThreatIntel") {
+    h += threatIntelHtml();
+  } else if (view === "CTFBoard") {
+    h += threatIntelHtml();
+  } else if (view === "DHD") {
+    h += dhdHtml();
+  } else if (view === "Mesh") {
+    // The Mesh page (0.2.0e Build 10, #196): one calm column —
+    // posture sentence, Your door, Lending & borrowing, one
+    // card per peer, Roads, Health at the foot (meshPageHtml).
+    h += meshPageHtml();
+  } else if (view === "Federation") {
+    h += federationHtml();
+  } else if (view === "RAG") {
+    h += "<h3>RAG · knowledge packs</h3>";
+    h += "<div class='tabbar mb-10' role='tablist' aria-label='RAG sections'><button class='" + (ragTab === "packs" ? "act" : "ghost") + "' data-ragtab='packs' aria-label='Knowledge packs tab'>Packs</button><button class='" + (ragTab === "studio" ? "act" : "ghost") + "' data-ragtab='studio' aria-label='RAG Studio tab'>RAG Studio</button></div>";
+    if (CONFIG.backend === "live" && !ragPacksState && !ragPacksFetching) refreshRagPacks(false);
+    if (ragTab === "studio") {
+      h += "<p class='t-dim'>Package documents into a knowledge pack: drag .md/.txt/.pdf files into the drop zone (or click it to upload) — or name a folder on this machine — name and describe the pack, and the Studio lays it down in <span class='mono'>rag-packs/</span> with its documents, its built index, and its metadata, active and ready to use immediately. A PDF contributes its extracted text — the binary itself is never stored. Her answers can draw on it the moment it lands; toggle it off here in the list or in Packs whenever you like.</p>";
+      if (CONFIG.backend !== "live") h += "<div class='card'>RAG Studio packages through the live bridge — switch the backend to Live in Settings. The form below is the shape of it.</div>";
+      if (ragForgeMsg) h += "<p>" + esc(ragForgeMsg) + "</p>";
+      if (ragEdit) h += "<div class='card b-accent'><b>Editing · " + esc(ragEditPrefill ? ragEditPrefill.name : ragEdit.slug) + "</b>" + (ragEdit.sourceKey ? " <span class='mono t-warn text-xs'>INSTALLED FROM " + esc(ragEdit.sourceKey) + " — SAVING MARKS IT EDITED LOCALLY</span>" : "") + "<br><span class='note'>Remove documents, add more below, adjust the name and description — saving writes the new set into this pack's folder and rebuilds its index. Export it from the Packs list to publish your version.</span> <button class='ghost' id='rf-new' aria-label='Stop editing and start a new pack'>New pack instead</button></div>";
+      h += "<div class='row'><input class='grow' id='rf-name' type='text' placeholder='Pack name — e.g. Home Notes' aria-label='Pack name'" + (ragEditPrefill ? " value='" + esc(ragEditPrefill.name) + "'" : "") + "></div>";
+      h += "<div class='row mt-8'><input class='grow' id='rf-desc' type='text' placeholder='Description — what this pack knows, in one line' aria-label='Pack description'" + (ragEditPrefill ? " value='" + esc(ragEditPrefill.description) + "'" : "") + "></div>";
+      h += "<div class='row mt-8'><textarea class='grow mono' id='rf-icon' rows='6' placeholder='Cartridge art (optional) — 20 rows of 20 characters: # accent, o shade, . empty. Your art outranks the book glyph.' aria-label='Pack cartridge art, 20 rows of 20 characters'>" + esc(ragEditPrefill && ragEditPrefill.icon ? ragEditPrefill.icon : "") + "</textarea></div>";
+      h += "<div id='rf-drop' tabindex='0' role='button' aria-label='Drop documents here or activate to upload' style='margin-top:10px;border:1px dashed " + (ragDragOver ? "var(--accent)" : "var(--line)") + ";border-radius:8px;padding:18px 12px;text-align:center;cursor:pointer;background:" + (ragDragOver ? "rgba(88,166,255,.12)" : "transparent") + "'><b>" + (ragDragOver ? "Drop the documents to add them" : "Drag documents here") + "</b><br><span class='note'>.md / .txt / .pdf, as many as you like — or click to upload</span><input id='rf-files' type='file' accept='.md,.txt,.pdf,text/markdown,text/plain,application/pdf' multiple style='display:none' aria-label='Upload documents'></div>";
+      if (ragForgeDocs.length && ragEdit) h += ragForgeDocs.map(function (d, i) { return "<div class='card mt-6' style='padding:8px'><div class='row'><b class='mono grow text-sm'>" + esc(d.title) + "</b><span class='note-sm'>" + (d.pdf_base64 ? "PDF — text extracted on save" : (d.body ? d.body.length + " chars" : "")) + "</span><button class='ghost' data-rfremove='" + i + "' aria-label='Remove document " + esc(d.title) + "'>Remove</button></div>" + (d.pdf_base64 ? "" : "<textarea class='rf-doc-body mono' data-rfdoc='" + i + "' rows='4' style='margin-top:6px;font-size:12px' aria-label='Document text for " + esc(d.title) + "'>" + esc(d.body || "") + "</textarea>") + "</div>"; }).join("");
+      else if (ragForgeDocs.length) h += "<p class='note'>" + ragForgeDocs.length + " selected: " + ragForgeDocs.map(function (d) { return esc(d.title); }).join(", ") + "</p>";
+      if (!ragEdit) h += "<div class='row mt-8'><input class='grow' id='rf-dir' type='text' placeholder='…or a folder on this machine (.md, .txt, .pdf; subfolders too)' aria-label='Folder of documents on this machine'></div>";
+      h += "<button class='act mt-8' id='rf-forge'>" + (ragEdit ? "Save changes · re-index pack" : "Package pack") + "</button>";
+      h += "<div class='card mt-14'><b>Publishing a pack</b><ol class='t-dim' style='margin:8px 0 8px 18px;padding:0'><li>Forge the pack here in RAG Studio.</li><li>On its card in the Packs list, press <b>Edit README</b> if you want your own words on its GitHub page — your edited README is kept with the pack and ships in the export and the upload alike (Restore generated README undoes it).</li><li>Signed in to GitHub? Press <b>Publish to GitHub</b> on the pack's card, check the repo name (pre-filled from the pack's name, editable), and confirm: Navi creates the public repo if it is new, sets the <span class='mono'>navi-rag</span> topic on its own, and uploads the files. An existing repo is updated, and she says so.</li><li>Not signed in? Press <b>Export for GitHub</b> instead and download the ZIP, then create a <b>public GitHub repo</b> yourself, unzip the export at its root, and add the <span class='mono'>navi-rag</span> topic.</li><li>With the ZIP route, the last step is yours: on GitHub, <b>publish the release</b> — the version tag is created with that publish, so use the pack version from the manifest. With Publish to GitHub the release is published for you, knowledge cartridge attached (a pack too big for a picture releases without one, and says so). The Packs catalog finds the repo by its topic, and a newer release is what offers everyone an update.</li></ol><span class='t-dim'>What's in the export and the upload — the same file set both ways: a <span class='mono'>README.md</span> (the pack's GitHub page; installing skips a root README, so it is never indexed as a document), a <span class='mono'>navi-rag.json</span> manifest (name, version, document list), the built <span class='mono'>index.json</span> as a reference copy (installing Navi rebuilds it locally from the documents), the documents under <span class='mono'>documents/</span>, and a <span class='mono'>.gitignore</span>. The ZIP lands in <span class='mono'>rag-exports/</span>.</span></div>";
+    } else if (CONFIG.backend !== "live") {
+      h += "<div class='card'>Knowledge packs run through the live bridge — switch the backend to Live in Settings and this tab searches GitHub for the navi-rag topic, with install, delete, update, and per-pack active toggles. The packs folder starts empty in every mode: Navi ships with no pre-installed packs.</div>";
+    } else {
+      if (!ragCatalog && !ragCatalogBusy) loadRagCatalog();
+      h += "<div class='row'><b>On GitHub · topic: navi-rag</b><span class='t-dim'>" + (ragCatalog && ragCatalog.fetchedAt ? "searched " + esc(String(ragCatalog.fetchedAt).slice(0, 10)) : ragCatalogBusy ? "searching…" : "not searched yet") + "</span><button class='ghost' id='rag-refresh'>Search GitHub</button></div>";
+      h += "<p class='t-dim'>Every public repo tagged navi-rag is a knowledge pack — its .md/.txt/.pdf documents, indexed on this machine at install time. Only <b>active</b> packs feed her answers, and when a pack informs an answer, its pack and document show as a pill under that message — never spoken, and never carried onto messages that did not draw on a pack. Ask her in chat; a bare <span class='mono'>/rag</span> lists what's installed and what's active.</p>";
+      h += "<div class='row'><span class='note'>Have a pack as a picture? A knowledge cartridge installs from the picture alone — its index is built here, on this machine.</span><button class='ghost' id='rag-cart-pick'>Install from a picture…</button><input id='rag-cart-file' type='file' accept='image/png' style='display:none' aria-label='Choose a knowledge cartridge PNG'></div>";
+      if (ragMsg) h += "<p>" + esc(ragMsg) + "</p>";
+      if (ragCatalogBusy) h += "<p class='t-dim'>Searching GitHub for navi-rag…</p>";
+      else if (ragCatalog && ragCatalog.error) h += "<div class='card danger'>" + esc(ragCatalog.error) + "</div>";
+      else if (ragCatalog) {
+        if (ragCatalog.warning) h += "<div class='card warn'>" + esc(ragCatalog.warning) + "</div>";
+        // Issue #18: the upper list is the GitHub catalog and
+        // nothing else. The payload also carries one summary
+        // entry per installed pack the search did not return
+        // (inCatalog false — e.g. a forged pack's local/…
+        // record), and those rendered the same pack a second
+        // time up here, with its own Active toggle and Delete,
+        // on top of its full card under "On this machine".
+        // They no longer render here — the local card below is
+        // the one management surface, and it carries the
+        // provenance the summary card used to state.
+        // Issue #23: the catalog packs wear the chips' flip
+        // cards now (ragCardHtml) — same grid, same frame.
+        var catPacks = ragCatalog.packs.filter(function (c) { return c.inCatalog; });
+        h += catPacks.length ? "<div class='nur-grid'>" + catPacks.map(ragCardHtml).join("") + "</div>" : "<p class='t-dim'>No repos carry the navi-rag topic right now.</p>";
+      }
+      if (ragPacksState && ragPacksState.length) {
+        // Issue #23: the local cards sit in the same grid and
+        // frame as the catalog flip cards — full-width rows of
+        // it, since their editors and publish panels need the
+        // room. Presentation only: every control below is the
+        // same one, bound the same way, as before the makeover.
+        h += "<h3 class='mt-16'>On this machine · rag-packs/</h3><div class='nur-grid'>" + ragPacksState.map(function (p) {
+          var exp = ragExp[p.slug];
+          var pub = ragPub[p.slug];
+          var red = ragReadmeEd[p.slug];
+          var expHtml = exp ? (exp.error ? "<br><span class='t-warn text-sm'>" + esc(exp.error) + "</span>" : "<br><span class='text-sm'>Repo ZIP ready: <a class='ghost' href='/api/rag/export-file?name=" + encodeURIComponent(exp.file) + "' download='" + esc(exp.file) + "'>" + esc(exp.file) + "</a></span><br><span class='mono note-sm'>" + exp.files.map(function (f) { return esc(f); }).join(" · ") + "</span>") : "";
+          var cart = ragCart[p.slug];
+          var cartHtml = cart ? (cart.error ? "<br><span class='t-warn text-sm'>" + esc(cart.error) + "</span>" : "<br><span class='text-sm'>Knowledge cartridge ready: <a class='ghost' href='/api/rag/export-file?name=" + encodeURIComponent(cart.file) + "' download='" + esc(cart.file) + "'>" + esc(cart.file) + "</a></span> <span class='mono note-sm'>" + cart.size + " bytes — one picture; send it inside a .zip so nothing recompresses it</span>") : "";
+          return "<div class='card' style='grid-column:1/-1;border-radius:8px;margin-bottom:0'><b>" + esc(p.name) + "</b> <span class='mono note-sm'>" + esc(p.slug) + "/ · " + (p.source === "github" ? esc(p.fullName) : "local pack" + (p.installedRef && p.installedRef !== "local pack" ? " · " + esc(p.installedRef) : "")) + "</span>" + (p.locallyEdited ? " <span class='mono t-warn text-xs'>EDITED LOCALLY" + (p.source === "github" ? " · DIVERGES FROM " + esc(p.fullName) : "") + "</span>" : "") + (p.description ? "<br><span class='t-dim'>" + esc(p.description) + "</span>" : "") + "<br><span class='note'>" + p.docCount + " documents · " + p.chunkCount + " indexed chunks · " + (p.active ? "active" : "off") + "</span><br><span class='mono note-sm'>" + p.documents.map(function (d) { return esc(d); }).join(" · ") + "</span><br><label class='text-sm'><input type='checkbox' data-ragtoggle='" + esc(p.fullName) + "'" + (p.active ? " checked" : "") + "> Active — feeds her answers</label> <button class='ghost' data-ragedit='" + esc(p.slug) + "' aria-label='Edit pack " + esc(p.name) + " in RAG Studio'>Edit in RAG Studio</button> <button class='ghost' data-ragdelete='" + esc(p.fullName) + "'>Delete</button><br><label class='text-sm'>Version <input id='ragver-" + esc(p.slug) + "' class='mono' value='0.1.0' style='width:70px' aria-label='Export version for " + esc(p.name) + "'></label> <button class='ghost' data-ragexport='" + esc(p.slug) + "'>Export for GitHub</button> <button class='ghost' data-ragcartridge='" + esc(p.slug) + "' aria-label='Export pack " + esc(p.name) + " as a PNG knowledge cartridge'>Export as PNG</button> <button class='ghost' data-ragpub='" + esc(p.slug) + "' aria-label='Publish pack " + esc(p.name) + " to GitHub'>Publish to GitHub</button> <button class='ghost' data-ragreadme='" + esc(p.slug) + "' aria-label='Edit README for pack " + esc(p.name) + "'>Edit README</button>" + expHtml + cartHtml + pubPanelHtml(pub, "rag", p.slug) + readmeEdHtml(red, "rag", p.slug) + "</div>";
+        }).join("") + "</div>";
+      } else {
+        h += "<h3 class='mt-16'>On this machine · rag-packs/</h3><p class='t-dim'>No packs yet — the folder starts empty. Install one from the catalog above or forge your own in RAG Studio.</p>";
+      }
+    }
+  } else if (view === "ChipDeck") {
+    h += deckHtml();
+  } else if (view === "Guardian") {
+    h += guardianHtml();
+  } else if (view === "GitHub") {
+    h += githubViewHtml();
+  } else if (view === "Docs") {
+    h += "<h3>Documentation</h3>";
+    h += docsHomeHtml();
+  } else if (view === "Settings") {
+    h += "<h3>Settings</h3>";
+    // Topic tabs: every setting lives under exactly one.
+    h += "<div role='tablist' aria-label='Settings topics' class='tabbar mb-10'>" +
+      [["operator", "Operator"], ["persona", "Persona"], ["appearance", "Appearance"], ["voice", "Voice"], ["github", "GitHub & Backup"], ["system", "System"]].map(function (t) {
+        return "<button type='button' role='tab' aria-selected='" + (settingsTab === t[0]) + "' class='" + (settingsTab === t[0] ? "act" : "ghost") + "' data-settab='" + t[0] + "'>" + t[1] + "</button>";
+      }).join("") + "</div>";
+    if (settingsTab === "appearance") h += "<div class='card'><label>Theme<br><select id='th' aria-label='Interface theme'><option value='nord'" + (CONFIG.theme === "nord" ? " selected" : "") + ">Nordic dark — Polar Night surfaces, Snow Storm text, Aurora accents, color-coded icons</option><option value='glass'" + (CONFIG.theme === "glass" ? " selected" : "") + ">Dark Liquid Glass — frosted dark glass, cheap blur on the big surfaces</option><option value='terminal'" + (CONFIG.theme === "terminal" ? " selected" : "") + ">Terminal — green on black, the classic console</option><option value='dark'" + (CONFIG.theme === "dark" ? " selected" : "") + ">Signature dark — her console, cyan on near-black</option><option value='light'" + (CONFIG.theme === "light" ? " selected" : "") + ">Light — the same console on pale slate</option><option value='contrast'" + (CONFIG.theme === "contrast" ? " selected" : "") + ">High contrast — pure black, white text, bright signals</option><option value='nocturne'" + (CONFIG.theme === "nocturne" ? " selected" : "") + ">Nocturne Row — rain-slick Rockport night, neon cyan and magenta</option><option value='abyss'" + (CONFIG.theme === "abyss" ? " selected" : "") + ">Abyss — deep-sea black, one bioluminescent lure cyan</option><option value='casefile'" + (CONFIG.theme === "casefile" ? " selected" : "") + ">Case File — warm paper, ink text, evidence-red accents</option><option value='bloodmoon'" + (CONFIG.theme === "bloodmoon" ? " selected" : "") + ">Blood Moon — Sanguinari crimson over black, gold thread</option><option value='phosphor'" + (CONFIG.theme === "phosphor" ? " selected" : "") + ">Phosphor Amber — amber on black, Terminal's warmer sibling</option></select></label><p class='t-dim'>Eleven palettes over the same style variables — every view, select, and input follows the choice, and it persists in your config like the other settings. Nocturne Row is the default. Nordic dark is the dark Nord family: Polar Night backgrounds, Snow Storm text, Frost and Aurora accents — and every menu icon carries its own color from the palette, in the full menu and the collapsed rail alike. Terminal is green on black. Her markdown answers follow the same palette in Nordic and Terminal too.</p></div>";
+    if (settingsTab === "appearance") h += "<div class='card'><h3>Interface motion</h3><div class='flex items-center gap-8'><button class='switch' id='motion-potato' role='switch' aria-checked='" + (CONFIG.motion === "potato" ? "true" : "false") + "' aria-label='Potato mode'><span class='knob'></span></button><span><b>Potato mode</b></span></div><p class='t-dim'>For low-power machines — turns off decorative animation across Apex. Menus, panes and views change instantly instead of traveling, and the Dark Liquid Glass theme's backdrop blur is suspended too (its colors stay). Off by default: the full motion language. The choice persists in your config like the theme, and rides the settings backup beside it." + ((window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ? " Your system asks for reduced motion — Apex honors that over this switch, either way." : "") + "</p></div>";
+    if (settingsTab === "appearance") h += "<div class='card'><h3>Interface size</h3><p class='t-dim'>One scale for the whole interface — words and layout together, the way an operating system's display scale works, so nothing outgrows its row or its rail. (A separate text-size knob would multiply against this one and squeeze fixed rows at the big end; there is deliberately just the one.) Applies the moment you pick it, persists in your config beside the theme, and rides the settings backup with it.</p><div class='row' role='group' aria-label='UI scale'>" + [[1, "100%"], [1.1, "110%"], [1.25, "125%"], [1.5, "150%"]].map(function (o) { return "<button class='" + (Number(CONFIG.uiScale) === o[0] ? "act" : "ghost") + "' data-uiscale='" + o[0] + "' aria-pressed='" + (Number(CONFIG.uiScale) === o[0] ? "true" : "false") + "'>" + o[1] + "</button>"; }).join("") + "</div></div>";
+    if (settingsTab === "system") (function () {
+      var b = bootStateCache;
+      h += "<div class='card'><h3>Startup \u2014 at boot</h3>";
+      if (!b) {
+        h += "<p class='t-dim'>Reading the boot state from the system\u2026</p>";
+      } else {
+        var line = b.armed ? "Armed \u2014 Apex comes up headless at boot" : "Not armed \u2014 Apex starts when you open it";
+        h += "<p class='t-dim'><b class='t-text'>" + esc(line) + "</b><br>Bridge service " + bootUnitWord(b.bridgeUnit) + " \u00b7 llamafile service " + bootUnitWord(b.llamafileUnit) + " \u00b7 linger " + (b.linger === true ? "on" : b.linger === false ? "off" : "unknown") + " \u2014 read from this system, never assumed.</p>";
+        h += bootButtonHtml("boot-action-settings");
+        h += bootMsgHtml();
+      }
+      h += "</div>";
+    })();
+    // The Door (Build 2, #173): the trusted-device list lives
+    // here in Settings → System AND on the DHD page — one shared
+    // renderer (doorDevicesCardHtml), one registry behind it.
+    if (settingsTab === "system") h += doorDevicesCardHtml();
+    // Hardware profile (build .34): what the installer detected on
+    // this machine and the runtime settings it chose from it.
+    if (settingsTab === "system") (function () {
+      var hp = hardwareState && hardwareState.profile ? hardwareState.profile : null;
+      h += "<div class='card'><h3>Hardware profile — her runtime settings</h3>";
+      if (!hardwareState && CONFIG.backend === "live") {
+        h += "<p class='t-dim'>Loading the profile the installer wrote…</p>";
+      } else if (!hp || !hp.detected) {
+        h += "<p class='t-dim'>" + esc((hardwareState && hardwareState.error) || (hp && hp.note) || "No hardware profile is stored yet. Re-detect to profile this machine.") + "</p>";
+      } else {
+        var d = hp.detected, st = hp.settings || {};
+        h += "<p class='t-dim'>Profiled at install from this machine — not copied from the developer's. Every launch path (this app, the bridge's Connect, the boot service) reads these flags from <span class='mono'>config/navi.config.json</span>; the full detection log is <span class='mono'>hardware-profile.log</span> beside the app. Changes apply the next time the model server starts.</p>";
+        h += "<p class='mono text-sm'>DETECTED<br>CPU: " + esc(d.cpuModel) + " — " + d.cpuCores + " logical cores" + (d.performanceCores ? ", " + d.performanceCores + " performance" : "") + "<br>RAM: " + Number(d.totalRamGB).toFixed(1) + " GiB<br>GPU: " + (d.gpuPresent ? esc(d.gpuName) + " (" + esc(d.gpuKind) + (d.gpuVramGB != null ? ", " + d.gpuVramGB + " GiB VRAM" : "") + ")" : "none detected") + "<br>OS: " + esc(d.osLabel) + "</p>";
+        h += "<p class='mono text-sm'>CHOSEN (" + esc(hp.source === "manual" ? "manual override" : "auto — derived at install") + (hp.tierLabel ? " · " + esc(hp.tierLabel) : "") + ")<br>--ctx-size " + st.ctxSize + " · --threads " + st.threads + " · --batch-size " + st.batchSize + (st.gpuLayers > 0 ? " · --n-gpu-layers " + st.gpuLayers : " · GPU layers 0 (CPU only)") + "</p>";
+        if (hp.reasoning && hp.reasoning.length) h += "<ul class='note' style='margin:6px 0 0 16px'>" + hp.reasoning.map(function (r) { return "<li>" + esc(r) + "</li>"; }).join("") + "</ul>";
+        if (hp.autoSettings && hp.source === "manual") h += "<p class='note'>Auto-derived for this hardware was: ctx " + hp.autoSettings.ctxSize + " · threads " + hp.autoSettings.threads + " · batch " + hp.autoSettings.batchSize + " · GPU layers " + hp.autoSettings.gpuLayers + ". Re-detect returns to auto.</p>";
+      }
+      h += "<div class='row wrap gap-6 mt-8'><label class='text-sm'>Threads <input id='hw-thr' type='number' min='1' max='32' style='width:64px' aria-label='Threads override'></label><label class='text-sm'>Context <input id='hw-ctx' type='number' min='512' max='65536' step='512' style='width:84px' aria-label='Context size override'></label><label class='text-sm'>Batch <input id='hw-bat' type='number' min='32' max='4096' step='32' style='width:72px' aria-label='Batch size override'></label><label class='text-sm'>GPU layers <input id='hw-gpu' type='number' min='0' max='99' style='width:64px' aria-label='GPU layers override'></label></div>";
+      h += "<div class='mt-8'><button class='act' id='hw-save'>Save override</button> <button class='ghost' id='hw-redetect'>Re-detect hardware</button></div>";
+      if (CONFIG.backend !== "live") h += "<p class='note'>Mock mode: the override and re-detect buttons need the live bridge — in the bench in the Apex space they work against simulated machines. Here, switch to Live to manage the real profile.</p>";
+      if (hardwareMsg) h += "<p class='text-sm'>" + esc(hardwareMsg) + "</p>";
+      h += "</div>";
+    })();
+    if (settingsTab === "operator") {
+      var opBadgePayload = CONFIG.operatorBadge ? badgeParse(CONFIG.operatorBadge) : null;
+      h += "<div class='card'><h3>Your picture &amp; badge</h3>"
+        + "<div class='flex gap-14 items-start wrap'>"
+        + "<img class='m-av' style='width:64px;height:64px' src='" + esc(operatorPictureSrc()) + "' alt='Your chat picture'>"
+        + "<div class='flex-1' style='min-width:220px'><p class='t-dim mt-0'>Your picture rides beside your messages in chat, the way hers rides beside hers. Upload one and it is kept with your profile on this machine and carried in the settings backup. Until you do, a picture generated from your name stands in.</p>"
+        + "<div class='row'><button class='ghost' id='op-pic-pick'>Upload a picture…</button><input id='op-pic-file' type='file' accept='image/*' style='display:none' aria-label='Choose your profile picture'>" + (CONFIG.operatorPicture ? " <button class='ghost' id='op-pic-clear'>Use the generated picture</button>" : "") + "</div>"
+        + "<p class='note'>Uploads are trimmed to a 256&times;256 square on this machine before they are kept — the full original never lands in the profile.</p></div></div>"
+        + "<h4 style='margin:14px 0 6px'>Operator Badge</h4>"
+        + "<p class='t-dim'>A badge is your self-portrait in the cartridge format — your face in a card-grade frame, with your name (and this node's name) carried inside the picture itself. It is <b>not</b> a credential: nothing anywhere reads a badge to prove who you are, and a damaged payload simply reads as no badge at all. Pick the face — your uploaded picture, or art generated from your name — and mint it. With a badge minted and no picture uploaded, chat wears the badge's face for you.</p>"
+        + (CONFIG.operatorBadge ? "<div class='flex gap-14 items-start wrap'><img src='" + esc(CONFIG.operatorBadge) + "' alt='Your Operator Badge' style='width:132px;border-radius:8px'><div class='flex-1' style='min-width:200px'><p class='t-dim mt-0'>" + (opBadgePayload ? "This badge says: <b>" + esc(opBadgePayload.name || "") + "</b>" + (opBadgePayload.node ? " · node <b>" + esc(opBadgePayload.node) + "</b>" : "") + " — self-asserted, as every badge is." : "This badge's payload doesn't parse — it reads as no badge at all, and it harms nothing.") + "</p><div class='row'><button class='ghost' id='op-badge-export'>Export the badge picture</button> <button class='ghost' id='op-badge-clear'>Remove the badge</button></div></div></div>" : "<p class='t-dim'>No badge yet — mint one below, or slot a badge picture from a file.</p>")
+        + "<div class='row mt-8'><button class='ghost' id='op-badge-slot'>Slot a badge from a file…</button><input id='op-badge-file' type='file' accept='image/png' style='display:none' aria-label='Choose an operator badge picture'><span class='note'>Minted on another machine? Its badge picture alone slots it here — the same single badge the account sync uses. This node: <b>" + esc(badgeNodeName || "…") + "</b></span></div>"
+        + "<div class='row mt-8'><span class='note'>Face:</span> <button class='ghost' id='op-badge-face-photo' aria-pressed='" + (badgeFaceChoice === "photo") + "'>My picture</button> <button class='ghost' id='op-badge-face-art' aria-pressed='" + (badgeFaceChoice === "art") + "'>Generated art</button> <button class='act' id='op-badge-mint'>Mint my badge</button></div>"
+        + (badgeMsg ? "<p class='text-sm'>" + esc(badgeMsg) + "</p>" : "")
+        + "</div>";
+    }
+    if (settingsTab === "operator") h += "<div class='card'><h3>What Navi calls you</h3><p class='t-dim'>The name or form of address Navi uses whenever she talks to you — stored in the app config, used by her persona and her greetings every time she addresses you. Blank = Operator, the default on a fresh install.</p><div class='row'><input class='grow' id='op-name' type='text' value='" + esc(CONFIG.operatorName || "") + "' placeholder='e.g. Alex — blank means Operator' aria-label='Name Navi uses for the operator'><button class='act' id='op-save'>Save</button></div></div>";
+    // About you — memories for Navi (Build 6, #110): the
+    // operator's own file — the entries that exist because the
+    // operator put them there (added by hand, or saved from
+    // chat at the operator's ask). A view over the one memory
+    // list, partitioned by the origin every entry already
+    // carries; her side of the partition lives under Persona
+    // as "Her file — what she keeps".
+    if (settingsTab === "operator") {
+      var opMem = memory.map(function (m, i) { return { m: m, i: i }; }).filter(function (x) { return x.m.o === "manual" || x.m.o === "trigger"; });
+      h += "<div class='card'><h3>About you — memories for Navi</h3><p class='t-dim'>Facts you handed Navi about you — added by hand here, or saved from chat because you asked. Yours, in your words: true by your say-so, and forgetting one takes it out. What Navi keeps on her own judgment lives in her file, under Persona — together the two files are everything she remembers from chat.</p><div id='memlist'>"
+        + (opMem.length ? opMem.map(function (x) { return "<div class='card'>" + esc(x.m.t) + " <span class='mono note-sm'>" + esc(MEMORY_ORIGIN_LABELS[x.m.o] || "Added by hand") + "</span> <button class='ghost' data-del='" + x.i + "'>Forget</button></div>"; }).join("") : "<p class='note'>Nothing here yet — add the first fact below.</p>")
+        + "</div><div class='row'><input class='grow' id='mem-in' type='text' placeholder='Something Navi should remember…' aria-label='New memory'><button class='act' id='mem-add'>Remember</button></div></div>";
+    }
+    // Soul and Memory live on the Persona tab, and on
+    // no other Settings tab — the editors have exactly one home.
+    // (The operator's name moved to the Operator tab in Build 6,
+    // #110, with the operator's own memory file.)
+    if (settingsTab === "persona") {
+      h += "<div class='card'><h3>Persona — Soul</h3><p class='t-dim'>Who Navi is — her identity and voice. Lives in config/soul.md; the bridge feeds it to the model as her system prompt.</p><textarea id='soul-doc' rows='12' class='mono text-sm' aria-label='Soul document — who Navi is'>" + esc(CONFIG.soul || "") + "</textarea><button class='act mt-8' id='soul-save'>Save Soul</button></div>";
+      h += "<div class='card'><h3>Persona — Memory</h3><p class='t-dim'>What Navi carries between sessions. Lives in config/memory.md, beside the Soul.</p><textarea id='mem-doc' rows='9' class='mono text-sm' aria-label='Memory document — what Navi carries'>" + esc(CONFIG.memory || "") + "</textarea><button class='act mt-8' id='memdoc-save'>Save Memory</button></div>";
+    }
+    if (settingsTab === "voice") {
+      h += voiceHomeHtml();
+    }
+    if (settingsTab === "persona") {
+    // What she remembers from chat (Build 6, #110): the leash and
+    // the proposal queue moved here from Build 4's short-lived
+    // Memories tab, beside the Soul and Memory document editors
+    // they govern. The Build 4 pointer card is retired — the
+    // document editor is on this very tab now, so there is
+    // nothing left to point at.
+    // How she remembers from chat (build .81, #72): the mode
+    // selector, the receipt promise, and anything waiting on
+    // the operator's word in Ask first mode.
+    h += "<div class='card'><b>How she remembers from chat</b><br><span class='t-dim'>Tell her to remember something — or tap <b>Save to memory</b> under any message in Chat — and she writes it down and shows you the receipt, word for word. In the default mode she also saves durable facts on her own judgment, in the same reply, with the same receipt and a one-tap Undo. A save that corrects an existing entry replaces it. Secrets are never saved, on any path.</span><div class='mt-8 flex gap-6 wrap'>" + [["autonomous", "She saves on her own"], ["ask", "Ask first"], ["trigger", "Only when I say"]].map(function (o) { var on = (CONFIG.memoryMode || "autonomous") === o[0]; return "<button class='tap " + (on ? "act" : "ghost") + "' data-memmode='" + o[0] + "' aria-pressed='" + on + "'>" + o[1] + "</button>"; }).join("") + "</div>";
+    if (memoryProposals.length) {
+      h += "<div class='mt-10'><b>Waiting for your word</b>" + memoryProposals.map(function (p) { return "<div class='card mt-6'>“" + esc(p.text) + "”<div class='mt-6'><button class='act' data-memprop='" + p.id + "' aria-label='Save this proposed memory' style='padding:2px 10px'>Save it</button> <button class='ghost' data-mempropno='" + p.id + "' aria-label='Dismiss this proposed memory' style='padding:2px 10px'>Dismiss</button></div></div>"; }).join("") + "</div>";
+    }
+    h += "</div>";
+    // Her file — what she keeps: the entries that exist by her
+    // judgment (saved on her own call, and her corrections) —
+    // the other half of the origin partition. No add row: she
+    // authors these, in chat, under the leash above.
+    var herMem = memory.map(function (m, i) { return { m: m, i: i }; }).filter(function (x) { return x.m.o === "autonomous" || x.m.o === "correction"; });
+    h += "<h3 class='mt-16'>Her file — what she keeps</h3><p class='t-dim'>Entries that exist because Navi judged them worth keeping — saved on her own call in chat, or corrections she made to an earlier line. Facts you handed her live in your file, under Operator.</p>";
+    h += "<div id='memlist'>" + (herMem.length ? herMem.map(function (x) { return "<div class='card'>" + esc(x.m.t) + " <span class='mono note-sm'>" + esc(MEMORY_ORIGIN_LABELS[x.m.o] || "From chat — her call") + "</span> <button class='ghost' data-del='" + x.i + "'>Forget</button></div>"; }).join("") : "<p class='note'>Nothing here yet — what she saves on her own call in chat will land here.</p>") + "</div>";
+    }
+    if (settingsTab === "github") {
+      if (!githubState && !githubFetching) fetchGithub(true);
+      h += githubSettingsHtml();
+    }
+    if (settingsTab === "system") h += "<div class='card'><h3>Installed commands · autocomplete</h3>";
+    if (CONFIG.backend === "live") {
+      h += "<p class='t-dim'>Live mode: autocomplete comes from bridge.py's scan of this machine's real PATH — " + (liveCommands ? liveCommands.length + " commands found." : "scanning…") + " The built-in default set is always offered too.</p>";
+    } else {
+      h += "<p class='t-dim'>Mock mode: autocomplete = the built-in default set plus these installed commands. Install one and it starts completing in the chat composer.</p>";
+      h += "<div>" + (CONFIG.installed || []).map(function (n) { return "<span class='chipbtn' style='cursor:default'>" + esc(n) + " <button class='ghost' style='padding:0 4px' data-uninst='" + esc(n) + "' aria-label='Uninstall " + esc(n) + "'>×</button></span>"; }).join("") + "</div>";
+      var avail = CATALOG.filter(function (c) { return (CONFIG.installed || []).indexOf(c.name) < 0; });
+      if (avail.length) h += "<div class='mt-8'>" + avail.map(function (c) { return "<button class='ghost' data-inst='" + c.name + "' style='margin:0 4px 4px 0'>Install " + c.name + "</button>"; }).join("") + "</div>";
+      h += "<div class='row mt-8'><input class='grow' id='cmd-custom' type='text' placeholder='Register your own — e.g. theharvester' aria-label='Custom command name'><button class='act' id='cmd-add'>Install custom</button></div>";
+    }
+    h += "</div>";
+    // 0.2.0e Build 10 (#196): the Updater folds into System as
+    // its own dropdown, and the Current Version Notes are the
+    // final block at the bottom of the System menu.
+    if (settingsTab === "system") h += settingsUpdaterHtml();
+    if (settingsTab === "system" && CONFIG.backend === "live") h += updaterCurrentHtml();
+  }
+  if (view === "Docs") docsCaptureNav();
+  mainEl.innerHTML = h;
+  // Portal the article reader to <body> while it is open
+  // (Build 10, #196): outside the view root's scroll and
+  // animation ancestry, its fixed sheet anchors to the
+  // viewport on every door. The Build 9 shape rendered it
+  // inside the page-flow column — on a phone the shade
+  // painted the screen while the panel sat mid-document,
+  // off-screen: gray, and no article.
+  var _wrp = document.getElementById("wire-reader");
+  if (_wrp && _wrp.parentNode !== document.body) {
+    var _wrs = document.getElementById("wire-reader-shade");
+    if (_wrs) document.body.appendChild(_wrs);
+    document.body.appendChild(_wrp);
+    bindWireReaderClose();
+  }
+  document.body.classList.toggle("reader-open", !!_wrp);
+  // Replay the view-entrance motion on every render so switching
+  // views (and tabs) glides instead of snapping.
+  mainEl.classList.remove("view-in");
+  void mainEl.offsetWidth;
+  mainEl.classList.add("view-in");
+  // Chat view: the sidebars stay fixed and only the thread scrolls —
+  // main becomes a flex frame and #msgs is its scrolling region.
+  mainEl.classList.toggle("chat-view", view === "Chat");
+  mainEl.classList.toggle("docs-view", view === "Docs");
+  mainEl.classList.toggle("vault-view", view === "Vault");
+  wire();
+  if (view === "Docs") docsRestoreNav();
+  if (view === "Chat") {
+    wireOperationCards(mainEl);
+    messages.forEach(function (m) { if (m.operation && (m.operation.state === "running" || m.operation.state === "waiting")) watchOperation(m.operation.id); });
+    var msgsEl = document.getElementById("msgs");
+    if (msgsEl) msgsEl.scrollTop = msgsEl.scrollHeight;
+    if (keepChatFocus) {
+      var chatIn = document.getElementById("chat-in");
+      if (chatIn) {
+        chatIn.focus();
+        try { chatIn.setSelectionRange(chatIn.value.length, chatIn.value.length); } catch (e) {}
+      }
+      chatFocusWanted = false;
+    }
+  }
+}
+function sendChat(text) {
+  if (!text && !pendingUpload) return;
+  if (pendingUpload) {
+    var up = pendingUpload;
+    pendingUpload = null;
+    uploads.push({ name: up.name, kind: up.kind, size: up.size, at: new Date().toISOString(), chat: activeChat().title });
+    persistUploads();
+    if (up.kind === "text") {
+      var body = up.text.length > 20000 ? up.text.slice(0, 20000) + "\n… (truncated at 20,000 characters)" : up.text;
+      text = (text ? text + "\n\n" : "") + "[Attached file: " + up.name + "]\n" + body;
+    } else {
+      text = (text ? text + " " : "") + "[Attached image: " + up.name + " — stored with this chat for reference. The local model is text-only, so it is referenced by name, not seen.]";
+    }
+  }
+  if (!text) return;
+  // Firing a line hands the composer its focus back (see render()):
+  // the operator keeps typing without clicking into the bar again.
+  chatFocusWanted = true;
+  // /cls (0.1.9e Build 11, issue #133): clearing the chat is a
+  // composer command now — the retired Clear chat button's work,
+  // done identically: the thread empties, this chat's fold state
+  // goes with it, the store persists, the view re-renders. It is
+  // intercepted here, before the latch flips and before the line
+  // is pushed, so a /cls never lands in the thread it clears,
+  // never reaches the model or the shell, and never enters the
+  // command history — and it works in either latch, model
+  // running or not. The whole line must be the command: a longer
+  // line that merely starts with it routes as it always has.
+  if (/^\s*\/cls\s*$/i.test(text)) {
+    messages.length = 0;
+    Object.keys(chatFoldState).forEach(function (k) { if (k.indexOf(String(activeChatId) + ":") === 0) delete chatFoldState[k]; });
+    persist(); render();
+    return;
+  }
+  // A $ / > prefix flips the latch to match, so the quick way to
+  // switch and the toggles never disagree afterwards.
+  if (text.charAt(0) === "$") chatMode = "cli";
+  else if (text === ">" || text.indexOf("> ") === 0) chatMode = "navi";
+  persistChatMode();
+  messages.push({ who: "YOU", text: text, exec: null, ts: Date.now() });
+  persist(); render();
+  try {
+    var _isChipLine = /^\s*\/(chip|rag)\b/i.test(text);
+    if (!_isChipLine) {
+      var _rr = routeOfLine(text, chatMode);
+      if (llama.status !== "running" || _rr.kind === "cli") cliHistoryAppend(_rr.command || String(text).replace(/^\$\s*/, ""));
+    }
+  } catch (e) {}
+  if (CONFIG.backend === "live" && isDhdChatIntent(text)) {
+    // DHD chat operations are bridge work, not model work: they
+    // route to /api/chat even while the model is disconnected, so
+    // command-line mode cannot swallow the request as a shell line.
+    naviThinking = true; render();
+    liveChat(text).then(function (r) { naviThinking = false; messages.push({ who: "NAVI", text: r.text, exec: r.exec, sources: r.sources || null, operation: r.operation || null, ts: Date.now() }); persist(); render(); })
+      .catch(function () { naviThinking = false; messages.push({ who: "NAVI", text: "The bridge could not be reached to run that DHD operation.", exec: null, ts: Date.now() }); persist(); render(); });
+    return;
+  }
+  if (llama.status !== "running") {
+    // Command-line mode: no model connected — the text IS the command.
+    // Chips are local code, though: an invocation still runs its chip,
+    // with or without the model.
+    if (CONFIG.backend === "live" && (/^\s*\/chip\b/i.test(text) || /^\s*run\b/i.test(text))) {
+      naviThinking = true; render();
+      liveChat(text).then(function (r) { naviThinking = false; messages.push({ who: "NAVI", text: r.text, exec: r.exec, ts: Date.now() }); persist(); render(); })
+        .catch(function () { naviThinking = false; messages.push({ who: "NAVI", text: "The bridge could not be reached to run that chip.", exec: null, ts: Date.now() }); persist(); render(); });
+      return;
+    }
+    var mockChip = CONFIG.backend === "mock" ? matchChipText(text, CHIP_DEFS) : null;
+    if (mockChip) {
+      naviThinking = true; render();
+      setTimeout(function () { naviThinking = false; messages.push({ who: "NAVI", text: "Slotted in " + mockChip.name + " and ran it — here's what it gave me:", exec: { command: "chip " + mockChip.id, output: mockChip.output, exit_code: 0 }, ts: Date.now() }); persist(); render(); }, 350);
+      return;
+    }
+    var cmd = text.replace(/^\$\s*/, "");
+    var eff = CONFIG.sudo && cmd.indexOf("sudo") !== 0 ? "sudo " + cmd : cmd;
+    if (CONFIG.backend === "live") liveShell(cmd).then(function (r) { messages.push({ who: "SHELL", text: "", exec: { command: r.command, output: r.output, exit_code: r.exit_code }, ts: Date.now() }); persist(); render(); });
+    else setTimeout(function () { messages.push({ who: "SHELL", text: "", exec: { command: eff, output: mockShell(cmd), exit_code: 0 }, ts: Date.now() }); persist(); render(); }, 100);
+    return;
+  }
+  naviThinking = true; render();
+  var done = function (r) {
+    naviThinking = false;
+    // A CLI-routed line files as a bare terminal block — the raw
+    // output, no model framing around it.
+    if (r.mode === "cli" || r.mode === "command-line") messages.push({ who: "SHELL", text: "", exec: r.exec, ts: Date.now() });
+    else {
+      var nm = { who: "NAVI", text: r.text, exec: r.exec, sources: r.sources || null, operation: r.operation || null, mesh: r.mesh || null };
+      // Navi Mesh (build .85): the first mesh-served reply of a
+      // session raises the notice card under the message — the
+      // operator should never learn borrowing happened only from
+      // a footnote.
+      if (r.mesh && r.mesh.servedBy === "mesh" && !meshBorrowNoticed) { nm.meshFirst = true; meshBorrowNoticed = true; }
+      // Memory from chat (build .81, #72): a reply can carry
+      // memory work as payload data — file it against the store
+      // and hang the receipts on this message.
+      if (r.memorySaves || r.memoryRefused) { var rcs = applyMemorySaves(r.memorySaves, r.memoryRefused); if (rcs.length) nm.memoryReceipts = rcs; }
+      // Her own case filings (Build 15, #161): the bridge filed
+      // them before answering; the receipt hangs on this message,
+      // in the thread where the filing happened.
+      if (r.caseFilings && r.caseFilings.length) nm.caseFilings = r.caseFilings;
+      messages.push(nm);
+    }
+    persist(); render(); if (CONFIG.backend !== "live" && CONFIG.speakReplies && r.text) mockSpeak(r.text);
+  };
+  if (CONFIG.backend === "live") liveChat(text, CONFIG.speakReplies).then(done).catch(function (e) { done({ text: "Live backend error: " + e.message + (bridgeStale ? " — the bridge answering on port " + BRIDGE_PORT + " is an older build than this dashboard (see BRIDGE OUT OF DATE in the status column): fully quit the app and relaunch it so the current bridge takes over." : " — is bridge.py and the llamafile server running?"), exec: null }); });
+  else setTimeout(function () { var mr = mockChat(text); if (!mr.exec && !mr.memorySaves && !mr.memoryRefused) { var cap = jsMemoryCapture(text); if (cap) { mr.memorySaves = cap.saves; mr.memoryRefused = cap.refused; } } done(mr); }, 450);
+}

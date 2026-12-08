@@ -57,7 +57,7 @@ docs window and all.
 
 ## Microphone in the shell
 
-Calls and push-to-talk need the webview's getUserMedia. On Linux,
+Calls and talking to her by voice need the webview's getUserMedia. On Linux,
 WebKitGTK denies permission requests by default and wry never
 answers them, which left the mic silently dead in the shell while
 the same dashboard worked in a browser. The shell answers the
