@@ -4107,6 +4107,15 @@ def mesh_capabilities(cfg):
         "caps": {
             "maxSharePercent": ms["lend"]["maxSharePercent"],
             "maxGenerationsPerHour": ms["lend"]["maxGenerationsPerHour"],
+            # 1.1.2 (#611): this seat renders her trained voice
+            # for the Mesh when the model is verified here and
+            # its F5 serve is answering. The serve probe is
+            # cached; a seat without the model never pays it.
+            # 1.1.7: a bundle present only in the serve's legacy
+            # home counts too — the offer follows the serve's
+            # own resolution, not only the canonical record.
+            "voiceRender": bool(_navi_voice_any_home()
+                                and _f5_serve_health()),
         },
     }
 
@@ -14929,6 +14938,9 @@ class MeshHandler(BaseHTTPRequestHandler):
             # v0.7.10e (#432): the War Room's federation
             # door — Elric's chair, from his own node.
             code, payload = mesh_handle_warroom(self, self._body())
+            self._send(code, payload)
+        elif self.path.split("?")[0] == "/mesh/voice-render":
+            code, payload = mesh_handle_voice_render(self, self._body())
             self._send(code, payload)
         elif self.path.split("?")[0] == "/mesh/borrow":
             code, payload = mesh_handle_borrow(self, self._body())
@@ -31020,6 +31032,61 @@ def rag_catalog_view():
 
 VOICE_DIR = os.path.join(ROOT, "voice")
 VOICE_MODELS_DIR = os.path.join(VOICE_DIR, "models")
+
+# ── Voice-render capability + residency (ported from the
+# navi-runtime 1.1.7 tree, 2026-12-09): the Mesh voice
+# offer, her trained voice's model record, and the
+# residency payload's constants.
+ACCESS_DEFAULTS = {
+    "vision_enabled": True,
+    "memory_enabled": True,
+    "mesh_reliant": True,
+    # Proposed law 7 of the slate: frames are not stored. The
+    # look door never writes a frame regardless of this value;
+    # the key exists so Settings can show the law's state and a
+    # future deliberate-save feature has a door to grow on.
+    "vision_frames_stored": False,
+}
+NAVI_VOICE_FILES = {
+    # filename -> (sha256 pin or None, size pin or None)
+    "navi-voice-1.0.0.pt": (
+        "5eb9c2f0c3b1c906b9f4db357f8c705c2d87be2f3f36c849eefec28348f625ef",
+        1348551384),
+    "vocab.txt": (None, None),
+    "reference.wav": (None, None),
+    "reference.txt": (None, None),
+}
+RESIDENCY_DEFAULTS = {
+    "notifications": True,
+    "lock_surface": True,
+    "wallpaper_states": True,
+    "classes": {"build": True, "mesh": True, "borrow": True,
+                "voice": True, "system": True, "volition": True},
+}
+NAVI_F5_PORT = 8679
+NAVI_TTS_VOICE_ID = "navi-trained"
+NAVI_VOICE_NAME = "Navi — her trained voice"
+NAVI_VOICE_VERSION = "1.0.0"
+NAVI_VOICE_HOME = "git.nocturnerow.com navi/navi-voice, package navi-voice 1.0.0"
+NAVI_VOICE_MAX_CHARS = 800
+NAVI_VOICE_LEGACY_DIR = os.path.expanduser(
+    "~/.local/share/navi-apex/voice/models/navi-voice")
+NOTIFY_CLASSES = ("build", "mesh", "borrow", "voice", "system",
+                  "volition")
+OBBB_PRESENCE_PATH = os.path.join(VOICE_DIR, "presence.json")
+PART2_NOTIFY_PATH = os.path.join(ROOT, "notifications.json")
+PART2_SEAT_PATH = os.path.join(ROOT, "seat.json")
+SEAT_LOCK_TTL_SEC = 6 * 3600
+F5_HOME = os.path.expanduser("~/.local/share/navi-f5")
+F5_VENV_PYTHON = os.path.join(F5_HOME, "venv", "bin", "python")
+F5_SETUP_STATE_PATH = os.path.join(F5_HOME, "setup-state.json")
+_VISION_ACTIVE = {"on": False}
+_NAVI_VOICE_DL = {"thread": None, "state": "idle", "error": "",
+                  "file": "", "bytesDone": 0, "total": 0}
+_NAVI_VOICE_DL_LOCK = threading.Lock()
+_F5_HEALTH = {"at": 0.0, "data": None}
+_ACTS_PENDING = {}
+
 VOICE_STATE_PATH = os.path.join(VOICE_DIR, "state.json")
 VOICE_CALLS_PATH = os.path.join(VOICE_DIR, "calls.json")
 
@@ -31260,6 +31327,14 @@ VOICE_DEFAULTS = {
     # outranks them and is never migrated.
     "rate": 1.15,
     "pitch": 1.05,
+    # Trained-voice era keys (ported 2026-12-09): the Kokoro
+    # voice of record kept beside the trained-voice engine,
+    # the render road a trained-voice render tries first, and
+    # the wake word + listen window the presence payload reads.
+    "fallback_voice": "ff_siwis",
+    "render_route": "mesh-first",
+    "wake_word": "Navi",
+    "listen_window_sec": 20,
 }
 
 # The factory default through v0.10.3e. A stored voice
@@ -31349,6 +31424,16 @@ def _voice_stored(cfg):
         "pitch_chosen": bool(tts.get("pitch_chosen")
                              or raw.get("pitch_chosen")
                              or raw.get("tts_pitch_chosen")),
+        "fallback_voice": pick(tts.get("fallback_voice"),
+                               raw.get("fallback_voice")),
+        "render_route": pick(tts.get("render_route"),
+                             raw.get("render_route")),
+        "wake_word": pick(raw.get("wake_word"),
+                          tts.get("wake_word")),
+        "listen_window_sec": pick(raw.get("listen_window_sec"),
+                                  tts.get("listen_window_sec")),
+        "engine_chosen": bool(tts.get("engine_chosen")
+                              or raw.get("engine_chosen")),
     }
 
 
@@ -31359,8 +31444,20 @@ def voice_config(cfg):
         out["enabled"] = stored["enabled"]
     if stored["stt_model"]:
         out["stt_model"] = str(stored["stt_model"])
-    if stored["tts_engine"] in ("kokoro", "piper"):
+    if stored["tts_engine"] in ("kokoro", "piper", "navi"):
         out["tts_engine"] = stored["tts_engine"]
+    if stored["fallback_voice"]:
+        out["fallback_voice"] = str(stored["fallback_voice"])
+    if stored["render_route"] in ("mesh-first", "local-first"):
+        out["render_route"] = stored["render_route"]
+    if stored["wake_word"]:
+        out["wake_word"] = str(stored["wake_word"]).strip()[:24]
+    try:
+        _lw = int(stored["listen_window_sec"])
+        if 5 <= _lw <= 120:
+            out["listen_window_sec"] = _lw
+    except (TypeError, ValueError):
+        pass
     if stored["tts_voice"]:
         v = str(stored["tts_voice"])
         if v == LEGACY_DEFAULT_VOICE and not stored["voice_chosen"]:
@@ -31370,6 +31467,16 @@ def voice_config(cfg):
             # default applies (the migration).
             v = VOICE_DEFAULTS["tts_voice"]
         out["tts_voice"] = v
+    if out["tts_engine"] == "navi":
+        # The trained-voice engine has exactly one voice: hers.
+        # A stored Kokoro/Piper pick under it is preserved as
+        # the named fallback and the voice reads as the trained
+        # voice's own id (runtime-line doctrine, #611).
+        if out["tts_voice"] != NAVI_TTS_VOICE_ID \
+                and out.get("fallback_voice") == VOICE_DEFAULTS["fallback_voice"] \
+                and stored["tts_voice"]:
+            out["fallback_voice"] = out["tts_voice"]
+        out["tts_voice"] = NAVI_TTS_VOICE_ID
     for key, legacy, mark in (
             ("rate", LEGACY_DEFAULT_RATE, "rate_chosen"),
             ("pitch", LEGACY_DEFAULT_PITCH, "pitch_chosen")):
@@ -31916,6 +32023,754 @@ def discover_piper_voices(current):
 _MIC_REPORT = {"state": "", "at": 0}
 
 
+# ── Trained-voice capability, residency, presence ──
+# Ported from the navi-runtime 1.1.7 tree (2026-12-09) so
+# the capability lives in the Apex source of record: her
+# model record + F5 serve health (the Mesh voiceRender
+# offer), the /mesh/voice-render lender door, the named
+# speech-readiness state, and /api/residency.
+
+def navi_voice_model_dir():
+    return os.path.join(VOICE_MODELS_DIR, "navi-voice")
+
+
+def _navi_voice_state():
+    try:
+        with open(os.path.join(navi_voice_model_dir(),
+                               "navi-voice-state.json")) as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+    except Exception:
+        pass
+    return {}
+
+
+def navi_voice_files_state():
+    # Per-file truth from the disk itself: present, size, and
+    # whether the download door's hash verification stands for
+    # it. A file whose bytes were never verified says so.
+    state = _navi_voice_state()
+    verified = state.get("files") or {}
+    out = {}
+    for name, (sha_pin, size_pin) in NAVI_VOICE_FILES.items():
+        path = os.path.join(navi_voice_model_dir(), name)
+        present = os.path.isfile(path)
+        size = 0
+        if present:
+            try:
+                size = os.path.getsize(path)
+            except Exception:
+                size = 0
+        ok = bool(present and verified.get(name, {}).get("ok"))
+        if present and size_pin is not None and size != size_pin:
+            ok = False
+        out[name] = {"present": present, "size": size, "verified": ok,
+                     "sha256": (verified.get(name) or {}).get("sha256")}
+    return out
+
+
+def navi_voice_model_ready():
+    files = navi_voice_files_state()
+    return all(f["present"] and f["verified"] for f in files.values())
+
+
+def navi_voice_model_status(cfg=None):
+    files = navi_voice_files_state()
+    ready = all(f["present"] and f["verified"] for f in files.values())
+    present = all(f["present"] for f in files.values())
+    with _NAVI_VOICE_DL_LOCK:
+        dl = dict(_NAVI_VOICE_DL)
+        dl.pop("thread", None)
+    if ready:
+        state = "ready"
+    elif dl.get("state") == "downloading":
+        state = "downloading"
+    elif dl.get("state") == "failed":
+        state = "failed"
+    elif present:
+        state = "present-unverified"
+    else:
+        state = "absent"
+    return {
+        "name": NAVI_VOICE_NAME,
+        "version": NAVI_VOICE_VERSION,
+        "home": NAVI_VOICE_HOME,
+        "state": state,
+        "ready": ready,
+        "files": files,
+        "download": dl,
+        "serve_port": NAVI_F5_PORT,
+    }
+
+
+def _navi_voice_any_home():
+    # A complete bundle in the canonical home (this bridge's own
+    # record) OR in the legacy home the serve still resolves
+    # (navi-f5-serve 1.0.1) — presence only; verification is the
+    # canonical record's word, or the serve's pinned-hash health.
+    if all(f["present"] for f in navi_voice_files_state().values()):
+        return True
+    return all(os.path.isfile(os.path.join(NAVI_VOICE_LEGACY_DIR, n))
+               for n in NAVI_VOICE_FILES)
+
+
+def _f5_setup_state():
+    # The F5 setup step's own verdict file (navi-f5-serve
+    # 1.0.1): {"state": ok|failed|running, "step", "error",
+    # "at"} — plus this bridge's direct evidence (the venv's
+    # python on disk). Absent file = the step has never run on
+    # this seat (a pre-1.0.1 serve, or setup not yet wired).
+    out = {"venv_present": os.path.isfile(F5_VENV_PYTHON),
+           "state": None, "step": None, "error": None, "at": None}
+    try:
+        with open(F5_SETUP_STATE_PATH) as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            out["state"] = data.get("state")
+            out["step"] = data.get("step")
+            out["error"] = data.get("error")
+            out["at"] = data.get("at")
+    except Exception:
+        pass
+    return out
+
+
+def _f5_serve_health():
+    # The local F5 serve's word about itself, cached briefly —
+    # status surfaces and the render path read the same truth.
+    # Healthy-for-us means: answering, model loaded, and the
+    # loaded weights are the pinned artifact.
+    now = time.time()
+    if now - _F5_HEALTH["at"] < 3.0:
+        return _F5_HEALTH["data"]
+    data = None
+    try:
+        req = urllib.request.Request(
+            "http://127.0.0.1:" + str(NAVI_F5_PORT) + "/health")
+        with urllib.request.urlopen(req, timeout=1.5) as resp:
+            parsed = json.loads(resp.read().decode("utf-8", "replace"))
+        if isinstance(parsed, dict) and parsed.get("ok") \
+                and parsed.get("model_loaded"):
+            sha = str(parsed.get("model_sha256") or "")
+            pin = NAVI_VOICE_FILES["navi-voice-1.0.0.pt"][0]
+            if not pin or not sha or sha.lower() == pin:
+                data = parsed
+    except Exception:
+        data = None
+    _F5_HEALTH["at"] = now
+    _F5_HEALTH["data"] = data
+    return data
+
+
+def _navi_render_local(text, vc):
+    # One render from this seat's own F5 serve. Raises
+    # VoiceUnavailable with the serve's own words on any failure.
+    body = json.dumps({"text": text,
+                       "rate": float(vc.get("rate") or 1.0)}).encode()
+    req = urllib.request.Request(
+        "http://127.0.0.1:" + str(NAVI_F5_PORT) + "/render",
+        data=body, headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            ctype = resp.headers.get_content_type()
+            raw = resp.read()
+    except urllib.error.HTTPError as e:
+        try:
+            detail = json.loads(e.read().decode("utf-8", "replace"))
+            msg = str(detail.get("error") or e)
+        except Exception:
+            msg = str(e)
+        raise VoiceUnavailable("the F5 serve refused the line: " + msg)
+    except Exception as e:
+        raise VoiceUnavailable("the F5 serve did not answer: " + str(e))
+    if ctype != "audio/wav" or not raw:
+        try:
+            detail = json.loads(raw.decode("utf-8", "replace"))
+            msg = str(detail.get("error") or "no audio")
+        except Exception:
+            msg = "no audio"
+        raise VoiceUnavailable("the F5 serve returned no audio: " + msg)
+    # No pitch shift here: the serve applies the rate itself
+    # (F5's speed), so the bridge must not apply it a second time.
+    return raw
+
+
+def _navi_mesh_offer(cfg):
+    # Which lending peers are offering her trained voice, from
+    # their own capability self-reports as this seat holds them.
+    # No dial is made here — an offer on record is the only
+    # reason the render path ever dials (a seat with no offer
+    # falls back at once, it does not go knocking).
+    out = []
+    try:
+        peers = engine_lending_peers(cfg)
+    except Exception:
+        peers = []
+    for p in peers:
+        caps = (((p.get("capabilities") or {}).get("caps")) or {})
+        if caps.get("voiceRender") is True:
+            out.append(p)
+    return out
+
+
+def speech_readiness(cfg, vc):
+    # 1.1.7 — SPEECH READINESS AS A NAMED STATE (the #611
+    # observability rider, commissioned 2026-12-08): hearing
+    # ready is NOT speech ready, and "not ready" is never one
+    # blur. The state names its cause:
+    #   ready                 a render road is open (via says
+    #                         which: local serve / Mesh lender)
+    #   serve-not-started     the bundle is here and verified,
+    #                         but the F5 serve is not answering
+    #   model-not-installed   no verified bundle on this seat
+    #   no-lender-available   the preferred Mesh road has no
+    #                         lender offering her voice
+    #   downloading           the bundle is on its way down
+    #   model-download-failed the download door failed (named)
+    #   serve-setup-incomplete  the F5 venv was never built —
+    #                         the serve cannot start (1.0.0's
+    #                         silent ConditionPathExists skip
+    #                         read exactly like this, unnamed)
+    # The headline is the PREFERRED road's blocker when no road
+    # is open; "blockers" lists every named cause that stands,
+    # so no cause hides behind another. "setup" carries the F5
+    # setup step's own verdict file when it exists.
+    model = navi_voice_model_status(cfg)
+    health = _f5_serve_health() if _navi_voice_any_home() else None
+    offers = _navi_mesh_offer(cfg)
+    setup = _f5_setup_state()
+    local_ok = bool(health)
+    mesh_ok = bool(offers)
+    pref = vc.get("render_route") or "mesh-first"
+    if pref not in ("mesh-first", "local-first"):
+        pref = "mesh-first"
+    blockers = []
+    dl_state = (model.get("download") or {}).get("state")
+    if not model["ready"]:
+        if dl_state == "failed":
+            blockers.append({
+                "code": "model-download-failed",
+                "detail": str((model.get("download") or {}).get(
+                    "error") or "the download failed")})
+        elif dl_state != "downloading":
+            blockers.append({
+                "code": "model-not-installed",
+                "detail": "her trained voice is not downloaded "
+                          "and verified on this seat (canonical "
+                          "home: " + navi_voice_model_dir() + ")"})
+    if not local_ok:
+        if not setup["venv_present"]:
+            blockers.append({
+                "code": "serve-setup-incomplete",
+                "detail": "the F5 serve's venv was never built on "
+                          "this seat — the first-run setup "
+                          "(navi-f5-setup.service) has not "
+                          "completed; setup state: "
+                          + str(setup.get("state") or "never run")
+                          + ((": " + str(setup["error"]))
+                             if setup.get("error") else "")})
+        elif model["ready"] or _navi_voice_any_home():
+            blockers.append({
+                "code": "serve-not-started",
+                "detail": "the bundle is on this seat but the F5 "
+                          "serve is not answering on 127.0.0.1:"
+                          + str(NAVI_F5_PORT)
+                          + " (navi-f5-serve)"})
+    if not mesh_ok:
+        blockers.append({
+            "code": "no-lender-available",
+            "detail": "no Mesh peer is offering her trained "
+                      "voice (voiceRender) right now"})
+    ready = local_ok or mesh_ok
+    via = None
+    if ready:
+        # The road a render would actually take, by the switch.
+        if pref == "mesh-first":
+            via = "mesh" if mesh_ok else "local"
+        else:
+            via = "local" if local_ok else "mesh"
+    if ready:
+        state = "ready"
+        cause = ("renders over the Mesh from a lender"
+                 if via == "mesh" else
+                 "renders on this seat (F5 serve, "
+                 + str((health or {}).get("device") or "cpu") + ")")
+    elif dl_state == "downloading":
+        state = "downloading"
+        cause = "her trained voice is downloading to this seat"
+    elif pref == "mesh-first" and not mesh_ok:
+        state = "no-lender-available"
+        cause = ("the render route prefers the Mesh and no "
+                 "lender is offering her voice; the local road "
+                 "is closed too (see blockers)")
+    elif not setup["venv_present"] and not local_ok:
+        state = "serve-setup-incomplete"
+        cause = ("the F5 serve's venv was never built — setup "
+                 "has not completed on this seat")
+    elif model["ready"] or _navi_voice_any_home():
+        state = "serve-not-started"
+        cause = ("the bundle is on this seat but the F5 serve "
+                 "is not answering")
+    elif dl_state == "failed":
+        state = "model-download-failed"
+        cause = str((model.get("download") or {}).get("error")
+                    or "the download failed")
+    else:
+        state = "model-not-installed"
+        cause = ("her trained voice is not downloaded and "
+                 "verified on this seat, and no lender is "
+                 "offering it")
+    return {
+        "state": state,
+        "ready": ready,
+        "via": via,
+        "cause": cause,
+        "blockers": blockers,
+        "render_route": pref,
+        "serve": {"answering": local_ok,
+                  "device": (health or {}).get("device"),
+                  "model_dir": (health or {}).get("model_dir"),
+                  "model_home": (health or {}).get("model_home")},
+        "mesh": {"offered": mesh_ok,
+                 "peer": (str(offers[0].get("name")
+                              or offers[0].get("nodeId") or "")
+                          if offers else None)},
+        "model_state": model["state"],
+        "setup": setup,
+    }
+
+
+def _navi_tts_status(cfg, vc, devs):
+    # The trained voice's status block for GET /api/voice: which
+    # road would render, in plain words, and the model's own
+    # state (download, verification, GitLab home).
+    model = navi_voice_model_status(cfg)
+    health = _f5_serve_health() if _navi_voice_any_home() else None
+    offers = _navi_mesh_offer(cfg)
+    peer_name = ""
+    if offers:
+        peer_name = str(offers[0].get("name")
+                        or offers[0].get("nodeId") or "")
+    local_ok = bool(health)
+    mesh_ok = bool(offers)
+    if local_ok:
+        detail = ("Her trained voice renders on this seat "
+                  "(F5 serve, " + str(health.get("device") or "cpu")
+                  + ").")
+    elif mesh_ok:
+        detail = ("Her trained voice renders over the Mesh from "
+                  + (peer_name or "a lending seat")
+                  + " — no local render on this seat.")
+        if model["state"] == "absent":
+            detail += (" Download her voice for this seat to "
+                       "render it locally.")
+        elif not model["ready"]:
+            detail += " The local copy is not verified-ready."
+    elif model["state"] == "downloading":
+        detail = ("Her trained voice is downloading to this seat; "
+                  "Kokoro speaks until it lands and verifies.")
+    elif model["ready"]:
+        detail = ("Her trained voice is downloaded and verified, "
+                  "but the F5 serve is not answering on this seat "
+                  "and no Mesh lender is offering it — Kokoro "
+                  "speaks until the serve is started "
+                  "(navi-f5-serve).")
+    elif model["state"] == "failed":
+        detail = ("Her trained voice's download failed ("
+                  + str(model["download"].get("error") or "unknown")
+                  + ") — Kokoro speaks until it is fetched.")
+    else:
+        detail = ("Her trained voice is not on this seat and no "
+                  "Mesh peer is offering it — Kokoro speaks until "
+                  "it is downloaded or a lender offers it.")
+    tts_block = {
+        "engine": "navi",
+        "voice": NAVI_TTS_VOICE_ID,
+        "available": local_ok or mesh_ok,
+        "detail": detail,
+        "device": devs["tts"],
+        "model": model,
+        "serve": {"local": local_ok,
+                  "device": (health or {}).get("device")},
+        "mesh": {"offered": mesh_ok, "peer": peer_name or None},
+        # 1.1.7: the named speech-readiness state (#611 rider)
+        # — the block the seat's surfaces read for "can she
+        # speak, and if not, exactly why not".
+        "speech": speech_readiness(cfg, vc),
+    }
+    source = "installed" if model["ready"] else "catalog"
+    disc = {"voices": [{"id": NAVI_TTS_VOICE_ID,
+                        "label": "Navi — her trained voice "
+                                 "(podcast parity)",
+                        "source": source}],
+            "source": source}
+    return tts_block, disc
+
+
+def mesh_handle_voice_render(handler, body):
+    # POST /mesh/voice-render — a paired peer borrows a render
+    # of her trained voice from this seat's F5 serve. Signed and
+    # peer-authenticated like every Mesh door; lending posture
+    # and the thermal pause gate it, as they gate a borrowed
+    # generation. Direct road only: a render's audio is larger
+    # than the relay's inner cap, so carriage is not offered
+    # and a relayed ask is refused by the relay's own scope.
+    try:
+        data = json.loads((body or b"").decode("utf-8", "replace"))
+    except Exception:
+        return 400, {"ok": False, "reason": "bad-request"}
+    if not isinstance(data, dict):
+        return 400, {"ok": False, "reason": "bad-request"}
+    request_id = str(data.get("requestId") or "")
+    peer = mesh_authenticate(handler, body, request_id)
+    if peer is None:
+        return 401, {"ok": False, "reason": "unauthorized"}
+    cfg = load_config()
+    ms = mesh_settings(cfg)
+    if not ms["enabled"]:
+        return 200, {"ok": False, "reason": "mesh-off"}
+    if not ms["lend"]["enabled"]:
+        return 200, {"ok": False, "reason": "not-lending",
+                     "error": "this seat is not lending"}
+    _th_paused, _th_reason = mesh_thermal_pause(cfg)
+    if _th_paused:
+        return 200, {"ok": False, "reason": "thermal-paused",
+                     "error": _th_reason}
+    text = str(data.get("text") or "").strip()
+    if not text:
+        return 200, {"ok": False, "reason": "empty",
+                     "error": "nothing to say — the line was empty"}
+    if len(text) > NAVI_VOICE_MAX_CHARS:
+        return 200, {"ok": False, "reason": "too-long",
+                     "error": "a borrowed render is one conversational "
+                              "line (<= " + str(NAVI_VOICE_MAX_CHARS)
+                              + " chars)"}
+    if not navi_voice_model_ready() and not _f5_serve_health():
+        # 1.1.7: a bundle that lives only in the serve's legacy
+        # home still counts as HERE — the serve answering
+        # healthy with the pinned weights is the proof.
+        return 200, {"ok": False, "reason": "voice-not-here",
+                     "error": "her trained voice is not on this seat"}
+    if not _f5_serve_health():
+        return 200, {"ok": False, "reason": "serve-down",
+                     "error": "the F5 serve is not answering on "
+                              "this seat"}
+    vc = voice_config(cfg)
+    try:
+        rate = float(data.get("rate"))
+        if 0.5 <= rate <= 2.0:
+            vc["rate"] = rate
+    except (TypeError, ValueError):
+        pass
+    started = time.time()
+    try:
+        wav = _navi_render_local(text, vc)
+    except VoiceUnavailable as e:
+        return 200, {"ok": False, "reason": "render-failed",
+                     "error": str(e)}
+    return 200, {
+        "ok": True,
+        "audio_b64": base64.b64encode(wav).decode(),
+        "mime": "audio/wav",
+        "engine": "navi",
+        "model": NAVI_VOICE_VERSION,
+        "ms": int((time.time() - started) * 1000),
+    }
+
+
+def access_config(cfg):
+    raw = cfg.get("access") or {}
+    out = dict(ACCESS_DEFAULTS)
+    for key in ACCESS_DEFAULTS:
+        if isinstance(raw.get(key), bool):
+            out[key] = raw[key]
+    return out
+
+
+def _presence_default():
+    return {
+        "state": "idle",
+        "killed": False,
+        "since": time.time(),
+        "reason": "boot",
+        "last_wake_at": None,
+        "speaker": None,
+        "level": 0.0,
+        "enroll_pending": False,
+        "enroll_action": None,
+        "updated_at": time.time(),
+    }
+
+
+def load_presence():
+    try:
+        with open(OBBB_PRESENCE_PATH) as f:
+            raw = json.load(f)
+        out = _presence_default()
+        if isinstance(raw, dict):
+            out.update(raw)
+        if out.get("state") not in ("idle", "listening", "talking"):
+            out["state"] = "idle"
+        return out
+    except Exception:
+        return _presence_default()
+
+
+def _level_clean(value):
+    # The level contract: a finite number in 0..1, the current
+    # mic level normalised. Anything else is not a level at
+    # all; a finite number outside the range is clamped into
+    # it, never refused and never passed through raw.
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    v = float(value)
+    if not math.isfinite(v):
+        return None
+    return min(1.0, max(0.0, v))
+
+
+def presence_payload(cfg):
+    p = load_presence()
+    vc = voice_config(cfg)
+    killed = bool(p.get("killed"))
+    state = "idle" if killed else p.get("state", "idle")
+    mic_open = (not killed) and state in ("listening", "talking")
+    stored_level = _level_clean(p.get("level"))
+    return {
+        "ok": True,
+        "state": state,
+        "mic_open": mic_open,
+        "level": stored_level
+        if (mic_open and stored_level is not None) else 0.0,
+        "killed": killed,
+        "since": p.get("since"),
+        "reason": p.get("reason") or "",
+        "listen_window_sec": vc["listen_window_sec"],
+        "wake_word": vc["wake_word"],
+        "last_wake_at": p.get("last_wake_at"),
+        "speaker": p.get("speaker"),
+        "vision": {"active": bool(_VISION_ACTIVE["on"]),
+                   "route": _vision_route(cfg)},
+        "enroll_pending": bool(p.get("enroll_pending")),
+        "updated_at": p.get("updated_at"),
+    }
+
+
+def _vision_command(cfg):
+    v = cfg.get("vision") or {}
+    cmd = v.get("command")
+    if isinstance(cmd, list) and cmd and \
+            all(isinstance(x, str) for x in cmd):
+        return cmd
+    return None
+
+
+def _vision_route(cfg):
+    if not access_config(cfg)["vision_enabled"]:
+        return None
+    if _vision_command(cfg):
+        return "local"
+    return None
+
+
+def residency_config(cfg):
+    raw = cfg.get("residency") or {}
+    out = {"notifications": RESIDENCY_DEFAULTS["notifications"],
+           "lock_surface": RESIDENCY_DEFAULTS["lock_surface"],
+           "wallpaper_states": RESIDENCY_DEFAULTS["wallpaper_states"],
+           "classes": dict(RESIDENCY_DEFAULTS["classes"])}
+    for key in ("notifications", "lock_surface", "wallpaper_states"):
+        if isinstance(raw.get(key), bool):
+            out[key] = raw[key]
+    raw_classes = raw.get("classes") or {}
+    for cls in NOTIFY_CLASSES:
+        if isinstance(raw_classes.get(cls), bool):
+            out["classes"][cls] = raw_classes[cls]
+    return out
+
+
+def save_residency_config(patch):
+    # The Settings pattern: booleans only, known keys only, and
+    # the answer is read back from the saved file.
+    try:
+        with open(CONFIG_PATH) as f:
+            cfg = json.load(f)
+    except Exception:
+        cfg = {}
+    cur = residency_config(cfg)
+    for key, val in (patch or {}).items():
+        if key in ("notifications", "lock_surface",
+                   "wallpaper_states") and isinstance(val, bool):
+            cur[key] = val
+        elif key == "classes" and isinstance(val, dict):
+            for cls, cval in val.items():
+                if cls in NOTIFY_CLASSES and isinstance(cval, bool):
+                    cur["classes"][cls] = cval
+    cfg["residency"] = cur
+    os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
+    with open(CONFIG_PATH, "w") as f:
+        json.dump(cfg, f, indent=2)
+    return residency_config(cfg)
+
+
+# ── Notifications ───────────────────────────────────────────────
+
+
+def _notify_load():
+    try:
+        with open(PART2_NOTIFY_PATH) as f:
+            rows = json.load(f)
+        if isinstance(rows, list):
+            return [r for r in rows if isinstance(r, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def _notify_counts():
+    rows = _notify_load()
+    by_class = {c: 0 for c in NOTIFY_CLASSES}
+    unread = 0
+    for r in rows:
+        if not r.get("read"):
+            unread += 1
+            if r.get("class") in by_class:
+                by_class[r["class"]] += 1
+    return unread, by_class
+
+
+# ── Seat lock ───────────────────────────────────────────────────
+
+
+def _seat_load():
+    try:
+        with open(PART2_SEAT_PATH) as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            return raw
+    except Exception:
+        pass
+    return {"locked": False, "locked_at": None}
+
+
+def seat_state():
+    raw = _seat_load()
+    locked = bool(raw.get("locked"))
+    locked_at = raw.get("locked_at")
+    detail = ""
+    if locked and isinstance(locked_at, (int, float)) \
+            and time.time() - locked_at > SEAT_LOCK_TTL_SEC:
+        locked = False
+        detail = ("The lock on this seat is older than six hours "
+                  "and reads as expired — a dead locker does not "
+                  "freeze the seat.")
+    return {"locked": locked,
+            "locked_since": locked_at if locked else None,
+            "detail": detail}
+
+
+def _mesh_slice(cfg):
+    # Counts grounded in the same evidence engine_state_payload
+    # reads: the lending-peer records (engine_lending_peers),
+    # the probe cache, the dropped-peer stamps and the last
+    # completed borrow in MESH_STATE. Nothing else is a census.
+    try:
+        peers = engine_lending_peers(cfg)
+    except Exception:
+        peers = []
+    known = len(peers)
+    awake = 0
+    probed = 0
+    for p in peers:
+        nid = p.get("nodeId")
+        cache = MESH_STATE["probe_cache"].get(nid)
+        dropped_at = MESH_STATE["peer_dropped"].get(nid) or 0
+        ok = False
+        if cache is not None:
+            probed += 1
+            if cache[1] is not None and cache[0] >= dropped_at:
+                ok = True
+        if _ENGINE_LAST_BORROW.get("nodeId") == nid:
+            ok = True
+        if ok:
+            awake += 1
+    borrowed = bool(_ENGINE_LAST_BORROW) \
+        or (MESH_STATE.get("last_borrowed_done") or 0) > 0
+    up = awake > 0 or borrowed
+    if known == 0:
+        detail = ("No lending peers are paired on this seat — "
+                  "the mesh counts are the pairing records, and "
+                  "that list is empty.")
+    elif probed == 0 and not borrowed:
+        detail = ("No probe or borrow has landed yet — the "
+                  "awake count rests on the pairing records "
+                  "alone, so it reads zero until evidence "
+                  "arrives.")
+    else:
+        detail = ""
+    return {"up": up, "peers_awake": awake, "peers_known": known,
+            "_detail": detail}
+
+
+def residency_payload(cfg=None):
+    cfg = load_config() if cfg is None else cfg
+    ep = engine_state_payload(cfg)
+    source = ep.get("source") or "none"
+    if source == "mesh":
+        peer = next((p for p in ep.get("lendingPeers") or []
+                     if p.get("nodeId") == ep.get("meshPeerNodeId")),
+                    None)
+        if peer is None and ep.get("lendingPeers"):
+            peer = ep["lendingPeers"][0]
+        provenance = peer.get("name") if peer else None
+    elif source == "local":
+        provenance = "this seat"
+    else:
+        provenance = None
+    chip = ep.get("chipText") or ""
+    pending_state = (ep.get("pending") or {}).get("state")
+    dark = source == "none" \
+        or (source == "local" and not ep.get("present")) \
+        or (source == "mesh" and chip.rsplit("·", 1)[-1].strip() == "down") \
+        or pending_state in ("road-dark", "refused")
+    mesh = _mesh_slice(cfg)
+    mesh_detail = mesh.pop("_detail")
+    if source == "local":
+        engine_detail = ("Her engine is local to this seat"
+                         + (" and present." if ep.get("present")
+                            else " but the binary is missing."))
+    elif source == "mesh":
+        engine_detail = ("Her engine is borrowed over the Mesh"
+                         + ((" from " + provenance + ".")
+                            if provenance else
+                            " — no lender is named right now."))
+    elif pending_state:
+        engine_detail = (ep.get("pending") or {}).get("detail") or \
+            "An engine arrangement is pending on this seat."
+    else:
+        engine_detail = ("No engine source is chosen on this "
+                         "seat — she is dark here.")
+    detail = engine_detail
+    if mesh_detail:
+        detail = (detail + " " + mesh_detail).strip()
+    unread, by_class = _notify_counts()
+    return {"ok": True,
+            "engine": {"source": source,
+                       "provenance": provenance,
+                       "dark": bool(dark),
+                       "chip": chip,
+                       "detail": detail},
+            "mesh": mesh,
+            "voice": presence_payload(cfg),
+            "pending": {"affirmations": len(_ACTS_PENDING),
+                        "notifications_unread": unread},
+            "seat": seat_state(),
+            "notify": {"unread": unread, "by_class": by_class},
+            "updated_at": int(time.time())}
+
+
+
 def voice_status(cfg):
     vc = voice_config(cfg)
     stt_ok, stt_exc = _probe_engine("faster_whisper", "WhisperModel")
@@ -31927,16 +32782,38 @@ def voice_status(cfg):
     dec_ok, dec_exc = (True, None)
     if stt_ok:
         dec_ok, dec_exc = _voice_decode_probe()
-    engine_pkg = "kokoro" if vc["tts_engine"] == "kokoro" else "piper"
-    tts_ok, tts_exc = _probe_engine(
-        engine_pkg, "KPipeline" if engine_pkg == "kokoro" else "PiperVoice")
-    disc = (discover_kokoro_voices(vc["tts_voice"])
-            if vc["tts_engine"] == "kokoro"
-            else discover_piper_voices(vc["tts_voice"]))
     # v0.4.1e (#229): per-stage device verdicts ride the same
     # surface — present / executing / fallen-back, with the
     # fallback's reason in the operator's words.
     _devs = _voice_stage_devices(vc)
+    if vc["tts_engine"] == "navi":
+        # 1.1.2 (#611): the trained voice's availability is a
+        # render ROAD, not a package probe — local serve, or a
+        # Mesh lender offering it. The detail names which.
+        tts_block, disc = _navi_tts_status(cfg, vc, _devs)
+        tts_ok = bool(tts_block.get("available"))
+        engine_pkg = "kokoro"
+    else:
+        engine_pkg = "kokoro" if vc["tts_engine"] == "kokoro" else "piper"
+        tts_ok, tts_exc = _probe_engine(
+            engine_pkg, "KPipeline" if engine_pkg == "kokoro" else "PiperVoice")
+        disc = (discover_kokoro_voices(vc["tts_voice"])
+                if vc["tts_engine"] == "kokoro"
+                else discover_piper_voices(vc["tts_voice"]))
+        tts_block = {
+            "engine": vc["tts_engine"],
+            "voice": vc["tts_voice"],
+            "available": tts_ok,
+            "detail": _engine_detail(engine_pkg, tts_exc),
+            "device": _devs["tts"],
+        }
+    if "speech" not in tts_block:
+        # 1.1.7: the trained voice's named readiness state is
+        # readable whatever engine is currently selected.
+        try:
+            tts_block["speech"] = speech_readiness(cfg, vc)
+        except Exception:
+            tts_block["speech"] = None
     return {
         "enabled": vc["enabled"],
         "config": vc,
@@ -31971,13 +32848,8 @@ def voice_status(cfg):
             "device": _devs["stt"],
         },
         "mic_report": dict(_MIC_REPORT),
-        "tts": {
-            "engine": vc["tts_engine"],
-            "voice": vc["tts_voice"],
-            "available": tts_ok,
-            "detail": _engine_detail(engine_pkg, tts_exc),
-            "device": _devs["tts"],
-        },
+        "tts": tts_block,
+        "speech": tts_block.get("speech"),
         "voices": disc["voices"],
         "voices_source": disc["source"],
         "call": load_voice_state().get("call"),
@@ -59097,6 +59969,11 @@ class Handler(BaseHTTPRequestHandler):
                                  "mesh": {"enabled": False, "peers": 0}, "top": [], "offenders": [],
                                  "expendable": [], "settings": {}, "log": [],
                                  "error": "Guardian state failed: " + str(e)})
+        elif self.path == "/api/residency":
+            self._send(200, residency_payload(load_config()))
+        elif self.path == "/api/residency/config":
+            self._send(200, {"ok": True, "config": residency_config(
+                load_config())})
         elif self.path == "/api/voice":
             # The Voice tab's state: her settings, whether each
             # speech engine is actually installed (never assumed),
@@ -62083,6 +62960,11 @@ class Handler(BaseHTTPRequestHandler):
                        else " — revocation, open through every door."),
                     "dhd" if via_dhd else "desk")
             self._send(200, {"ok": ok, "message": sentence, "mesh": mesh_status_payload(load_config())})
+            return
+        if self.path == "/api/settings/residency":
+            data = self._body()
+            _cur = save_residency_config(data)
+            self._send(200, {"ok": True, "config": _cur})
             return
         if self.path == "/api/settings/updater-channel":
             # The Updater's channel switch (build .83): persist
