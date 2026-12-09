@@ -1,4 +1,3 @@
-# Apex — Powered by [Navi](https://github.com/SaintsSec/Navi)
 # Apex — local app package
 
 Project home: https://github.com/AlexKollar/Apex — the fresh repo for this rebuild. (Navi was born at SaintsSec/Navi; that repo stays as the legacy archive of the original.)
@@ -7,13 +6,13 @@ Apex: a local UI for the Navi system, running on a single
 .llamafile. No Ollama, no cloud account, nothing leaves this machine
 unless you point it somewhere else.
 
-## Latest release — 0.2.0 — tag v0.2.0
+## Latest release — 0.10.6 — tag v0.10.6
 
-- **Apex 0.2.0 is a full release.** It carries the bare number everywhere — VERSION, tag v0.2.0 — and takes Latest. It graduates the 0.2.0e Edge line (Builds 1–12): the Edge line's final build with its identity flipped from Edge to stable. **A clean install is recommended for this release** — the in-app updater path out of the 0.2.0e builds is the line's one known rough edge (#205), and its bootstrap patch is the first work of the 0.3.0e line.
-- **The Mesh is a road now (#143, #154, #178).** Pairing cards carry only honest addresses, records speak per-address ports, one declared public endpoint works at home and away, the door listens on 8765/8443/2475 under one fingerprint and minds its knocks, the backup route's tunnel is held by the bridge itself, and the health check names every failure at its stage — and heals the records that point nowhere.
-- **Federation (#154).** Named fedinets with gateway-signed rosters; a green gateway card grants admission and introduction, never transitive trust; deep trust auto-pairs and auto-lends under per-member ticks, caps, and owner preemption; crown acts run the Operator Badge ceremony; and while any fedinet is kept, the headline reads **Mesh Online**. Rockport Mesh was founded in the field on this line.
-- **A third road, a container node, and The Wire (#154, #191, #188, #189).** A consented relay carries borrows when every direct road is dark; Apex ships as a Docker image that mints its identity at first boot; and the Threat Intelligence Center is the awareness home — Dashboard, News, CVEs, CTF and bounty boards — with the situation briefing in Navi's chat and articles in the in-app reader.
-- **One credential, sync over the Mesh, an apply that can't kill itself (#173, #176, #193, #198, #201).** Every GitHub read rides the operator's single device-flow sign-in, failures named as auth/rate/abuse; Quick Sync converges chats and Case Files over the Mesh or the backup repo, tombstones and all; the installer works from a manifest contract in the operator's own home — and no step of an apply may signal its own ancestry.
+- **Apex 0.10.6 is a full release.** It carries the bare number everywhere — VERSION, tag v0.10.6 — and takes Latest. It graduates the whole Edge line since v0.8.0 (Chapters 0.9 and 0.10, v0.9.0e–v0.10.6e): the Edge line's final build with its identity flipped from Edge to stable, re-stamped and otherwise unchanged. **A clean install is recommended for first-time installers**; a seat on v0.8.0 or on any 0.9/0.10 Edge build upgrades in place — through the in-app updater, or, on a package-managed seat, by the apt road the updater itself names.
+- **The decoupling (Chapter 0.9).** Apex ships with no engine in the box: the llamafile is a bridge-owned download, the engine source a switch-gated choice (Local / Mesh / None), and the Mesh stands loaded and enabled by default under the Founding Grant — a fresh seat is answered by a borrowed engine out of the gate. Persona Shards ride as markdown chips with a Persona Studio; Soul always outranks a shard; and Navi is herself by default — Row's Own retired as a layer because she was never wearing it. The Row Account stands beside GitHub at sign-in.
+- **The shell rebuilt, the package made whole (Chapter 0.10).** The window's shell re-founded in Python — no Rust, nothing to compile — and Apex ships as a .deb that declares its launcher relationship (#531), stages its payload at honest modes (#532), and carries the shell stamp computed over its own staged payload (#533). The complete-install guarantee is the installer's law: the whole closure, verified by doing, never by imports alone.
+- **Her voice, whole (#552, #547, #546, #543, #553, #554).** The voice install builds on a supported Python (a per-user CPython 3.12 past kokoro's horizon), verifies by an actual synthesis, and can no longer fail in silence; one resolver adopts the working voice install across both of a seat's trees; the Siwis 1.15× / 1.05× defaults land on the seats that stored the old ones; a .deb seat's updater hands off to apt in plain words; speech rides a managed worker, every line whole; and every call opens with a greeting she composes herself.
+- **The field verdict.** The line was checked build by build on the operator's seat, and its last gate was the seat itself: v0.10.6e pulled through apt, her voice working with no hand-fixes — no hand-built venv, no hand-made symlink, no hand-killed bridge. On that verdict this graduation runs.
 
 [Read the changelog](CHANGELOG.md)
 
@@ -145,9 +144,7 @@ fallback, served by the bridge at the same address.
   Apex | Systems group — Node, Mesh, DHD; the Apex | Navi group —
   Chips, ChipDeck, RAG; then Vault; and at the foot the
   Apex | Utilities group — Settings, Updater, GitHub, Docs; central
-  panel; right status column). Static files, no build step:
-  index.html links its styles from app/css and its scripts from
-  app/js, and the bridge serves them as they are. Its
+  panel; right status column). Pure static file, no build step. Its
   header reads "Apex"; the side menu collapses to a rail; the status
   column starts hidden behind its Status toggle, and its Chats tab
   switches between saved chats. Every menu option carries its own icon beside its label (and
@@ -376,12 +373,10 @@ state, her settings (which Whisper model hears you — tiny.en /
 base.en / small.en — which engine and voice she speaks with, her
 speed and pitch; saved in config/navi.config.json's "voice"
 section), a "Hear her voice" test, and the call itself — a Call
-button, an elapsed timer, a live transcript, and hands-free listening
-through your real microphone: talk, and she answers when you pause.
-Hold Space to cut in while she speaks, and Mute stops her listening.
-In chat, hold Space (or the mic beside the composer) to talk and let
-go to send; a tap on the mic listens until you pause. Typed chat can
-speak its replies aloud too (a toggle in the Voice tab; the bridge plays
+button, push-to-talk through your real microphone, an elapsed timer,
+and a live transcript. A mic beside the chat composer does
+push-to-talk for one-off spoken messages, and typed chat can speak
+its replies aloud too (a toggle in the Voice tab; the bridge plays
 them on this machine). A call is not a separate mode: its turns go
 through the same chat as typing, they land in the conversation, and
 when the call ends it is archived to voice/calls.json.
@@ -570,7 +565,6 @@ preserved.
     ~/.local/share/navi-apex/   (the Linux install root)
       navi.llamafile        the model (downloaded by the installer)
       app/index.html        the dashboard
-      app/css/, app/js/     its styles and scripts
       bridge.py             the local bridge
       config/navi.config.json
       chips/                her chips + installs (kept across installs)

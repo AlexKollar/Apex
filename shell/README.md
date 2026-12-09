@@ -1,9 +1,41 @@
 # The standalone window
 
-Apex opens in her own window — no web browser. The window is a
-small [Tauri](https://tauri.app) shell: Rust plus the operating
-system's own webview (WebKitGTK on Linux, WKWebView on macOS, WebView2
-on Windows), so no Chromium is bundled and the footprint stays small.
+Apex opens in her own window — no web browser. Since v0.10.0e
+(the unfucked build) the window is a **Python shell**: PyGObject
+driving the operating system's own WebKitGTK (WebKit 6.0 / GTK 4
+where the seat carries the newer stack, or WebKit2 4.1 / GTK 3).
+The backend loader probes the seat's typelib catalogue without
+pinning a Gtk version, then requires the chosen pair exactly
+once (v0.10.1e, #518) and loads each namespace by importing its
+submodule — importing the gi.repository package alone does not
+load them, and a bare getattr does not resolve them on real
+PyGObject (v0.10.2e, #523).
+No Chromium is bundled, no Rust is compiled, and there is no shell
+binary at all — the installer verifies the runtime, stamps these
+sources, and start.sh runs `shell/apex_shell.py` with python3.
+The verify-and-stamp runs on every install, headless included:
+the probe is display-free, and the stamp is the one contract
+every install path — a terminal install and the updater's apply
+path alike — leaves behind (v0.10.2e, #522).
+Where the two backends' APIs diverge, the shell resolves by
+capability, never by version guessing: the UserScript frames
+enum is read under whichever name the seat's typelib carries
+(WebKitGTK renamed it; v0.10.3e, #527), and the
+download-started signal is connected on whichever object
+carries it — the network session on 6.0, the web context on
+4.1. The pyshell bench's catalogue mode (section C) runs the
+whole view-construction path against fake namespaces built
+from the real GIR catalogues of both backends, so a rename
+upstream benches red here before it can crash a seat.
+
+The Tauri/Rust shell that stood here through v0.9.6e is retired.
+What it cost the house is the record: the ACL gate that made the
+dashboard a remote origin in its own house (v0.9.5e), the
+per-seat Rust toolchain and the 12-module development closure
+the installer carried only to compile it, and the stale-binary
+failure class (#233) that a stamp on a binary could never fully
+close. A stamp over sources, verified by the launcher, is the
+whole contract now.
 
 The shell changes nothing underneath it. The bridge and the
 llamafile run exactly as before, and the window simply loads the
@@ -15,94 +47,33 @@ dashboard the bridge serves at http://localhost:8675:
   behavior. The shell itself also waits up to ~60s for the bridge to
   answer before its window appears, so a cold start lands on the
   dashboard, not an error page.
-- **Single instance**: launching the app again while it is running
-  hands the launch to the existing instance instead of opening a
-  duplicate (tauri-plugin-single-instance).
-- **Name and icon**: the window is titled "Apex" and carries
-  the app icon (icons/icon.png; the package's .ico/.icns renditions
-  are carried for the planned Windows/macOS builds).
+- **Single instance**: Gtk.Application hands a second launch to
+  the running instance, which raises her window.
+- **The page's invoke door**: the injected `bridge_shim.js`
+  stands up `window.__TAURI__.core.invoke` over WebKit's script
+  message handler, so the dashboard's shell contract — the Docs
+  pop-out (`open_docs_window` / `close_docs_window` /
+  `docs_window_open`), the GitHub windows, the external-link
+  hand-off — works unchanged, with no ACL and no capability
+  files. A refused invoke rejects with the shell's own words,
+  and the page names them on the card.
+- **New windows** the page asks for on its own ride the
+  webview's "create" floor: http(s) goes to the operator's
+  browser, everything else is denied — the same floor the Rust
+  shell's `on_new_window` laid.
+- **The microphone**: the webview's permission requests are
+  answered and media capture is enabled in its settings. And
+  push-to-talk capture is the shell's own: `shell_ptt_start` /
+  `shell_ptt_stop` run `ptt_recorder.py`, a short-lived helper
+  that records the OS default source and is stopped by flag
+  file under a watchdog; the WAV goes to the bridge's
+  `/api/voice/stt` for transcription. Neither the webview's
+  MediaRecorder nor the bridge's recorder is on that road.
+- **Downloads** the webview itself starts land in ~/Downloads
+  under their suggested names; a failure is named in the page.
+  (Downloads the page routes deliberately ride the bridge's
+  downloads act, as before.)
 
-## Her window, and nothing else
+Verify the window can open on a seat without launching it:
 
-The shell is one window. Closing it quits the app; launching again
-while it is running focuses the existing window. There is no tray
-icon, no mini terminal, and no login autostart — a tray round was
-built and tested on the operator's machine, then reverted at his
-call; the idea is parked on the roadmap for later. (Installers
-from this build remove the tray login autostart earlier builds
-registered, so an upgraded machine starts nothing at login.) The
-launchers run the binary only when its build stamp covers the
-shipped shell sources, and a failed rebuild retires the previous
-binary to navi-apex-shell.stale, so an older shell can never be
-launched as if it were this build.
-
-## The documentation's own window
-
-One exception to "one window", made on purpose: the dashboard's
-Docs **Pop out** opens the documentation in another window
-entirely. A webview refuses the page's own `window.open`, so the
-shell does it natively — the dashboard invokes the shell's
-`open_docs_window` command (tauri.conf.json sets
-`withGlobalTauri` so the dashboard can reach the shell's own
-commands through `window.__TAURI__.core.invoke`), and the shell
-creates a second window labeled `docs`, titled "Apex —
-Documentation", loading the same bridge dashboard flagged
-`#popdocs`, which boots into the docs-only view. Popping out
-again raises that window instead of duplicating it;
-`close_docs_window` (Pop back in, from either window) closes it,
-and `docs_window_open` lets the main window notice when the
-operator closes the docs window directly so the wiki docks back
-into the Docs view. Closing the main window still quits the app,
-docs window and all.
-
-## Microphone in the shell
-
-Calls and talking to her by voice need the webview's getUserMedia. On Linux,
-WebKitGTK denies permission requests by default and wry never
-answers them, which left the mic silently dead in the shell while
-the same dashboard worked in a browser. The shell answers the
-webview's permission requests directly and allows them: the only
-page these webviews load is the operator's own local dashboard.
-The shell's code also covers the other platforms' permission
-models, ready for when their installers return (a macOS bundle
-carries the NSMicrophoneUsageDescription string the OS consent
-prompt needs; on Windows, WebView2 shows its standard prompt) —
-today only the Linux install ships.
-
-## Building
-
-The installer builds the shell during install — but only when it
-has to. A completed build is stamped: the installer records a hash
-of the shipped shell sources beside the binary
-(navi-apex-shell.stamp). On a later install, if the binary exists,
-passes a basic sanity check, and the stamp matches the sources this
-package ships, the cargo build is skipped and the installer says
-so. Changed sources, a missing or suspect binary, or --fresh
-always rebuild. If no Rust toolchain (cargo) is on the machine, the
-installer first installs one with [rustup](https://rustup.rs) — the
-official installer, per-user (no sudo/admin), non-interactive,
-minimal profile — refreshes PATH, and builds with that toolchain in
-the same run. An existing toolchain is used as-is. By hand it is
-just:
-
-    cd shell
-    cargo build --release
-    # binary: target/release/navi-apex-shell
-    # (navi-apex-shell.exe on Windows)
-
-and the installer copies the binary beside start.sh as
-`navi-apex-shell`. The
-launchers prefer it whenever it exists. Linux builds need the
-WebKitGTK development packages (e.g. libwebkit2gtk-4.1-dev plus
-libgtk-3-dev, librsvg2-dev, libayatana-appindicator3-dev on
-Debian/Ubuntu) — the install log (shell/shell-build.log, which also
-carries the rustup attempt) names
-whatever is missing.
-
-Only when Rust cannot be had at all — the rustup download or run
-failed, no network being the usual cause — does the install finish
-without the window: it says so plainly, and start.sh
-falls back to opening the dashboard in the default browser, as before.
-The plain web dashboard remains reachable at
-http://localhost:8675 at all times — it is a fallback
-surface, just no longer the front door.
+    python3 shell/apex_shell.py --verify

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Starts Navi: llamafile server (launch mode), the bridge, and her
-# window. Apex stands alone now: the front door is the Tauri
-# shell binary (navi-apex-shell, built by the installer from shell/)
-# opening her own window on the bridge's dashboard — no web browser
-# is opened. The browser openers survive only as the fallback for an
-# install where the shell was never built (no Rust toolchain).
+# window. Apex stands alone now: the front door is the Python
+# shell (shell/apex_shell.py, run with python3 — no binary, no
+# build) opening her own window on the bridge's dashboard — no
+# web browser is opened. The browser openers survive only as the
+# fallback for an install where the shell sources cannot be
+# verified against their stamp.
 # Launch command: ./navi.llamafile --server --v2 plus the runtime
 # flags from the hardware profile in config/navi.config.json
 # (HW_FLAGS below; the fluid floor when the config has no profile).
@@ -37,8 +38,37 @@ PY
 # nowhere there, and a window that failed to open used to fail
 # in total silence while the bridge ran fine. The log is how a
 # menu launch explains itself after the fact.
+#
+# The log's home (v0.10.4e, #532): beside the launcher when that
+# file can be opened for append — the zip layout, where the tree
+# is the operator's own. A system-wide tree is not writable by
+# the operator (the .deb's /opt tree is root-owned), and there
+# every log_line used to die on the same Permission denied, one
+# line of spam per decision, with the log itself never written.
+# The launcher now probes the beside-itself log ONCE: when the
+# probe fails, the log moves to the operator's state dir
+# (XDG_STATE_HOME, else ~/.local/state) and the move is said
+# once — on the terminal and as the fallback log's first line —
+# instead of bleeding on every line. If even the state dir
+# cannot be made, the log goes to /dev/null and that is said
+# once too: a launch never fails over its log, and it never
+# spams about it either.
 LOG_FILE="start.log"
+if ! ( >>"$LOG_FILE" ) 2>/dev/null; then
+  _log_home="${XDG_STATE_HOME:-$HOME/.local/state}/navi-apex"
+  if mkdir -p "$_log_home" 2>/dev/null && ( >>"$_log_home/start.log" ) 2>/dev/null; then
+    LOG_FILE="$_log_home/start.log"
+    echo "Apex: start.log beside the launcher is not writable — logging to $LOG_FILE instead." >&2
+  else
+    LOG_FILE="/dev/null"
+    echo "Apex: no writable home for start.log (beside the launcher, or the state dir under $HOME) — this launch keeps no log." >&2
+  fi
+  unset _log_home
+fi
 log_line() { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >> "$LOG_FILE" 2>/dev/null || true; }
+if [ "$LOG_FILE" != "start.log" ] && [ "$LOG_FILE" != "/dev/null" ]; then
+  log_line "log: start.log beside the launcher is not writable — the log lives here instead"
+fi
 log_line "launch: Apex starting (llamafile port $PORT, bridge port 8675)"
 
 # Headless server mode (Build 12, issue #142): --headless starts
@@ -54,6 +84,30 @@ if [ -n "$HEADLESS" ]; then
   log_line "launch mode: headless — services only, no window"
 fi
 
+# Single-start ownership (v0.7.0e, #363): navi-llamafile.service
+# (run-llamafile.sh) and this launcher start the same engine, and
+# on the 2026-11-21 boot both spawned her at once and lost the
+# 8080 bind — an owner mid-start (process alive, model still
+# loading, port not yet answering) was invisible to a port-only
+# check. The probes below name the other owner before any spawn:
+# a navi.llamafile process on the box, or the service unit live.
+# Both probes are guarded — a missing pgrep/systemctl or a failed
+# probe reads as "no other owner", never as a crash.
+llamafile_other_owner() {
+  if command -v pgrep >/dev/null 2>&1 && pgrep -f "navi.llamafile" >/dev/null 2>&1; then
+    return 0
+  fi
+  if command -v systemctl >/dev/null 2>&1; then
+    _llama_unit="$(systemctl --user is-active navi-llamafile.service 2>/dev/null || true)"
+    if [ "$_llama_unit" = "active" ] || [ "$_llama_unit" = "activating" ]; then
+      return 0
+    fi
+  fi
+  return 1
+}
+
+LLAMA_HANDLED=""
+LLAMA_MAY_SPAWN=1
 if curl -s --max-time 2 "http://localhost:$PORT/" >/dev/null 2>&1; then
   # Check first, always: a llamafile server is already answering —
   # started at boot, by an earlier launch, or by hand — so leave it
@@ -61,7 +115,39 @@ if curl -s --max-time 2 "http://localhost:$PORT/" >/dev/null 2>&1; then
   # fail to bind the port and litter the log with a dead start.
   echo "navi.llamafile is already running on port $PORT — leaving it alone."
   log_line "llamafile: already running on port $PORT — left alone"
-elif [ -x ./navi.llamafile ]; then
+  LLAMA_HANDLED=1
+else
+  if llamafile_other_owner; then
+    # The port is silent but another owner is starting her: wait
+    # for the port up to the same 120s, do not spawn. If she
+    # answers, this launcher proceeds exactly as the
+    # already-running path above does.
+    echo "llamafile: another owner is starting her — waiting for the port, not spawning"
+    log_line "llamafile: another owner is starting her — waiting for the port, not spawning"
+    LLAMA_MAY_SPAWN=""
+    for i in $(seq 1 120); do
+      if curl -s --max-time 2 "http://localhost:$PORT/" >/dev/null 2>&1; then LLAMA_HANDLED=1; break; fi
+      if ! llamafile_other_owner; then LLAMA_MAY_SPAWN=1; break; fi
+      sleep 1
+    done
+    if [ -n "$LLAMA_HANDLED" ]; then
+      echo "navi.llamafile is already running on port $PORT — leaving it alone."
+      log_line "llamafile: the other owner's server is answering on port $PORT — left alone"
+    elif [ -n "$LLAMA_MAY_SPAWN" ]; then
+      # The other owner vanished without answering: this launcher
+      # becomes the single owner and falls through to the spawn.
+      echo "llamafile: the other owner vanished without answering — this launcher becomes the single owner and starts her"
+      log_line "llamafile: the other owner vanished without answering — this launcher becomes the single owner and starts her"
+    else
+      # The other owner is still starting her after two minutes:
+      # name it and do not race it — the bridge can retry the
+      # start from the UI once the owner resolves, either way.
+      echo "llamafile: another owner is still starting her after two minutes — not spawning; the bridge can retry the start: open the UI and click Connect." >&2
+      log_line "llamafile: another owner still starting after 120s — not spawning"
+      LLAMA_HANDLED=1
+    fi
+  fi
+  if [ -z "$LLAMA_HANDLED" ] && [ -n "$LLAMA_MAY_SPAWN" ] && [ -x ./navi.llamafile ]; then
   echo "navi.llamafile is not running — starting it: ./navi.llamafile --server --v2 $HW_FLAGS (output: navi.llamafile.log) …"
   log_line "llamafile: not running — starting ./navi.llamafile --server --v2 $HW_FLAGS (hardware profile from config/navi.config.json)"
   # shellcheck disable=SC2086
@@ -77,8 +163,9 @@ elif [ -x ./navi.llamafile ]; then
     fi
     sleep 1
   done
-else
-  echo "navi.llamafile is not in $(pwd) — the model server cannot start until the installer downloads it." >&2
+  elif [ -z "$LLAMA_HANDLED" ] && [ -n "$LLAMA_MAY_SPAWN" ]; then
+  echo "navi.llamafile is not in $(pwd) — no local engine on this seat (Chapter 0.9: the installer ships zero engine bytes). The bridge runs at full strength; download the engine from Settings -> Persona, or choose a Mesh source in Settings -> Engine." >&2
+  fi
 fi
 
 # The bridge runs on the voice venv's Python when that venv exists:
@@ -86,8 +173,31 @@ fi
 # installed, so her voice works; without the venv, the system
 # python3 runs the same bridge, stdlib-only, voice unavailable
 # until the engines are installed for it.
+# v0.10.6e (#547): the search crosses the tree line, and the
+# verdict is by EXECUTION — a candidate Python must import
+# the engines before it is chosen, so an empty or broken
+# venv (the #552 shape) never wins the launch over a working
+# one. Her voice may stand in the sibling install tree (the
+# per-user zip tree beside a system .deb tree, or the other
+# way round); the bridge it launches runs on that Python
+# either way, so no hand-made symlink is needed to join them.
 PYTHON="python3"
-if [ -x "voice/venv/bin/python" ]; then
+voice_py_works() {
+  [ -x "$1" ] && "$1" -c "import faster_whisper, kokoro" >/dev/null 2>&1
+}
+for cand in "voice/venv/bin/python" \
+            "$HOME/.local/share/navi-apex/voice/venv/bin/python" \
+            "/opt/navi-apex/voice/venv/bin/python"; do
+  if voice_py_works "$cand"; then
+    PYTHON="$cand"
+    break
+  fi
+done
+if [ "$PYTHON" = "python3" ] && [ -x "voice/venv/bin/python" ]; then
+  # No candidate proved the engines, but this tree's venv
+  # stands: run on it anyway (its Python is the one the
+  # installer built for her voice; the bridge's own probes
+  # will name whatever is wrong with it).
   PYTHON="voice/venv/bin/python"
 fi
 
@@ -147,27 +257,31 @@ if [ -n "$HEADLESS" ]; then
   exit 0
 fi
 
-# Her own window — the standalone Tauri shell — is the front door.
-# It is single-instance (a second launch focuses the window that is
-# already open) and it loads the dashboard from the bridge, so the
-# bridge verification below still gates the open exactly as it did
-# for the browser. Only an install where the shell was never built
-# (no Rust toolchain at install time) falls back to a browser; the
-# dashboard itself stays reachable at the same URL regardless.
-# A shell binary is launched only when the stamp beside it covers
-# the shell sources beside it — the same hash the installer writes
-# after a successful build. A binary from an older build is a
-# different app wearing this one's name. Verdicts: 0 =
-# verified current, 1 = verified stale (or no binary), 2 = cannot
-# verify (no hashing tool) — unverifiable launches as before,
-# because a missing sha256sum must not strand the operator.
+# Her own window — the standalone Python shell (v0.10.0e) — is
+# the front door. It is single-instance (a second launch focuses
+# the window that is already open) and it loads the dashboard
+# from the bridge, so the bridge verification below still gates
+# the open exactly as it did for the browser. There is no shell
+# binary anymore: the shell is shell/apex_shell.py, run with
+# python3. Only an install where the shell sources cannot be
+# verified (or python3 cannot run them) falls back to a
+# browser; the dashboard itself stays reachable at the same URL
+# regardless.
+# The shell sources are launched only when the stamp beside
+# start.sh covers them — the same hash the installer writes
+# after verifying the runtime. Sources from another build are
+# a different app wearing this one's name. Verdicts: 0 =
+# verified current, 1 = verified stale (or no sources), 2 =
+# cannot verify (no hashing tool) — unverifiable launches as
+# before, because a missing sha256sum must not strand the
+# operator.
 shell_sources_hash() {
   local dir="shell"
   # Same rule as the installer's copy of this hash: the shell icon
   # is optional — a clone install has no binary icon files, and
   # hashing must not fail over a cosmetic file. With the icon
   # present it is hashed in its usual place, unchanged.
-  local files="Cargo.toml build.rs src/main.rs tauri.conf.json"
+  local files="apex_shell.py bridge_shim.js ptt_recorder.py"
   if [ -f "$dir/icons/icon.png" ]; then files="$files icons/icon.png"; fi
   files="$files README.md"
   local f
@@ -184,7 +298,7 @@ shell_sources_hash() {
 }
 
 shell_is_current() {
-  [ -x "./navi-apex-shell" ] || return 1
+  [ -f "./shell/apex_shell.py" ] || return 1
   local h s
   h="$(shell_sources_hash)"
   if [ -z "$h" ]; then return 2; fi
@@ -195,23 +309,47 @@ shell_is_current() {
 }
 
 open_window() {
-  if [ -x "./navi-apex-shell" ]; then
+  if [ -f "./shell/apex_shell.py" ] && command -v python3 >/dev/null 2>&1; then
     local verdict=0
     shell_is_current || verdict=$?
     if [ "$verdict" -eq 1 ]; then
-      log_line "window: the shell binary beside start.sh is STALE — built from older shell sources (its stamp does not cover shell/) — not launching it. Rebuild it (cd shell && cargo build --release) or re-run the installer."
-      log_line "window: falling back to the browser until the shell is rebuilt"
+      echo "Apex: the shell sources beside start.sh are STALE — their stamp does not cover shell/ — not launching them. Re-run the installer so it can verify and stamp them; the dashboard opens in the browser meanwhile." >&2
+      log_line "window: the shell sources beside start.sh are STALE — their stamp does not cover shell/ — not launching them. Re-run the installer so it can verify and stamp them."
+      log_line "window: falling back to the browser until the shell is stamped"
       open_browser_fallback
       return 0
     fi
     if [ "$verdict" -eq 2 ]; then
-      log_line "window: cannot verify the shell binary against its build stamp (no sha256sum/shasum) — launching it as-is"
+      log_line "window: cannot verify the shell sources against their stamp (no sha256sum/shasum) — launching them as-is"
     fi
-      log_line "window: opening the standalone Apex window (Tauri shell)"
-      ./navi-apex-shell >>"$LOG_FILE" 2>&1 &
+    # The shell step always speaks (#518): before the
+    # launch, the shell's own --verify probe gives its
+    # verdict in its own words — the same words a direct
+    # run of apex_shell.py prints. A refusal is echoed to
+    # this terminal AND the log, and the browser fallback
+    # follows it, exactly as a direct shell run leaves the
+    # dashboard in the browser. The failure this ends: a
+    # launcher that adopted the bridge, launched the shell
+    # into the log alone, and exited in silence when the
+    # shell refused — the window step's verdict known only
+    # to a log nobody had opened (Alex's seat, v0.10.0e).
+    local verify_out="" verify_code=0
+    verify_out="$(python3 ./shell/apex_shell.py --verify 2>&1)" || verify_code=$?
+    if [ "$verify_code" -ne 0 ]; then
+      echo "Apex: the shell's verify probe refused the window:" >&2
+      printf '%s\n' "$verify_out" >&2
+      log_line "window: the shell's verify probe refused the window: $verify_out"
+      log_line "window: falling back to the browser until the shell can open"
+      open_browser_fallback
+      return 0
+    fi
+    log_line "window: verify probe OK — $verify_out"
+    log_line "window: opening the standalone Apex window (Python shell)"
+    python3 ./shell/apex_shell.py >>"$LOG_FILE" 2>&1 &
     return 0
   fi
-  log_line "window: no shell binary beside start.sh — falling back to the browser (build it with: cd shell && cargo build --release)"
+  echo "Apex: no Python shell beside start.sh (or no python3) — the dashboard opens in the browser instead. Re-run the installer; her window needs no build, only its runtime." >&2
+  log_line "window: no Python shell beside start.sh (or no python3) — falling back to the browser (re-run the installer; her window needs no build, only its runtime)"
   open_browser_fallback
 }
 
