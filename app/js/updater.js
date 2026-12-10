@@ -1,7 +1,5 @@
 "use strict";
-// updater.js: The updater and Quick Sync.
-// One of the app's classic scripts; index.html loads them in order
-// and they share one global scope.
+// updater.js: Updates: checking, applying, progress and rollback.
 
 function applyBackgroundUpdate(u) {
   // Background re-check (build .86): the bridge re-checks on its
@@ -53,6 +51,12 @@ function checkForUpdates() {
       // second fetch happens at Apply time.
       updater.notes = j.notes || "";
       updater.notesSource = j.notesSource || "";
+      // v0.10.6e (#543): the package-managed verdict rides
+      // the check — a .deb seat's card names the apt road
+      // instead of offering a swap the updater won't do.
+      updater.managedBy = j.managedBy || "";
+      updater.handoffNote = j.handoffNote || "";
+      updater.handoffCommand = j.handoffCommand || "";
       if (j.channel) updater.channel = j.channel;
       if (typeof j.channelExplicit === "boolean") updaterChannelExplicit = j.channelExplicit;
       updater.prerelease = !!j.prerelease;
@@ -121,9 +125,19 @@ function applyUpdateRecord(j) {
   if (j.beforeLabel) updater.fromLabel = j.beforeLabel;
   if (j.stagedDir) updater.stagedDir = j.stagedDir;
   if (j.command) updater.command = j.command;
+  // v0.7.8e (#43): the preserved stage's recheck verdict —
+  // set unconditionally, so a record that no longer carries
+  // it clears a stale flag an older record raised.
+  updater.stagedStale = !!j.stagedStale;
+  updater.stagedStaleNote = j.stagedStaleNote || "";
   if (j.diagnoseCommand) updater.diagnoseCommand = j.diagnoseCommand;
   if (j.dhdPrereqs) updater.dhdPrereqs = j.dhdPrereqs;
   if (j.tailFailure) updater.tailFailure = j.tailFailure;
+  // #307: the rollback point rides the record — the panel's
+  // rollback act, and the failure card's first remedy, render
+  // only from what the record (and the disk behind it) prove.
+  updater.rollbackPoint = j.rollbackPoint || null;
+  updater.rollbackOffer = j.rollbackOffer || "";
   if (j.state === "working") {
     updater.state = "applying";
     // When the current step started (build .81, #70): the
@@ -135,6 +149,16 @@ function applyUpdateRecord(j) {
     updater.state = "updated";
     updater.step = "";
     if (j.afterLabel) updater.toLabel = j.afterLabel;
+    if (updater.pollTimer) { clearTimeout(updater.pollTimer); updater.pollTimer = null; }
+  } else if (j.state === "handoff") {
+    // v0.10.6e (#543): the apply staged and verified the
+    // package, then handed the seat to its package manager —
+    // a terminal, honest state: not a failure, not a fake
+    // success. The card renders the apt act as the action.
+    updater.state = "handoff";
+    updater.step = "";
+    if (j.handoffNote) updater.handoffNote = j.handoffNote;
+    if (j.handoffCommand) updater.handoffCommand = j.handoffCommand;
     if (updater.pollTimer) { clearTimeout(updater.pollTimer); updater.pollTimer = null; }
   } else if (j.state === "failed") {
     // A failure from an apply this page started — or, on the
@@ -153,12 +177,16 @@ function applyUpdateRecord(j) {
 }
 var UPDATE_STEPS = [["downloading", "Downloading"], ["verifying", "Verifying"], ["staging", "Staging"], ["installing", "Installing"], ["dhd-prereqs", "DHD prerequisites"], ["restarting", "Restarting"]];
 function updaterProgressHtml() {
+  if (updater.step === "rollback") {
+    return "<div class='card' style='margin-top:10px'><b>Rolling back…</b><br>" +
+      "<span style='color:var(--dim)'>Apex will restart itself into the previous build — this page will go quiet while it does, then come back with the confirmation.</span></div>";
+  }
   var cur = 0;
   UPDATE_STEPS.forEach(function (s, i) { if (s[0] === updater.step) cur = i; });
   var parts = UPDATE_STEPS.map(function (s, i) {
-    if (i < cur) return "<span class='t-ok'>✓ " + s[1] + "</span>";
-    if (i === cur) return "<b class='t-text'>" + s[1] + "…</b>";
-    return "<span class='t-dim'>" + s[1] + "</span>";
+    if (i < cur) return "<span style='color:#34d399'>✓ " + s[1] + "</span>";
+    if (i === cur) return "<b style='color:var(--text)'>" + s[1] + "…</b>";
+    return "<span style='color:var(--dim)'>" + s[1] + "</span>";
   });
   // Slim progress bar across the top of the chain card (build
   // .81, #70): the bar is for the glance, the chain below it is
@@ -170,326 +198,56 @@ function updaterProgressHtml() {
   // on modest hardware an honest note beats a lying estimate.
   var slowNote = "";
   if (updater.step === "installing" && updater.stepSince && (Date.now() - updater.stepSince) > 20000) {
-    slowNote = "<br><span class='t-dim'><b>Taking a while?</b> This step is likely rebuilding the UI — that can take a few minutes on modest hardware. It's working, not stuck. We're working on making it faster.</span>";
+    slowNote = "<br><span style='color:var(--dim)'><b>Taking a while?</b> This step is likely rebuilding the UI — that can take a few minutes on modest hardware. It's working, not stuck. We're working on making it faster.</span>";
   }
-  return "<div class='card mt-10'>" +
+  return "<div class='card' style='margin-top:10px'>" +
     "<div role='progressbar' aria-label='Update progress' aria-valuemin='0' aria-valuemax='100' aria-valuenow='" + pct + "' style='height:6px;border-radius:999px;background:var(--panel2);overflow:hidden;margin-bottom:8px'><div style='height:100%;width:" + pct + "%;background:var(--cy);transition:width var(--motion-med) ease'></div></div>" +
     "<b>Updating Apex…</b><br>" +
-    "<span class='text-md'>" + parts.join(" <span class='t-dim'>→</span> ") + "</span><br>" +
-    "<span class='t-dim'>Apex will restart itself when the install finishes — this page will go quiet while it does, then come back on the new version with the confirmation.</span>" + slowNote + "</div>";
+    "<span style='font-size:13px'>" + parts.join(" <span style='color:var(--dim)'>→</span> ") + "</span><br>" +
+    "<span style='color:var(--dim)'>Apex will restart itself when the install finishes — this page will go quiet while it does, then come back on the new version with the confirmation.</span>" + slowNote + "</div>";
+}
+function updaterHandoffHtml() {
+  // v0.10.6e (#543): the package-managed seat's update act.
+  // The tree belongs to dpkg, so the card says so plainly
+  // and offers the apt command as the action — never a
+  // Download & install button whose apply would die on a
+  // root-owned path or, worse, swap a tree the package
+  // manager owns.
+  return "<div class='card' style='margin-top:10px'><b>This seat updates through apt.</b><br>" +
+    "<span style='color:var(--dim)'>" + esc(updater.handoffNote || "This seat is installed from the house .deb, so the package manager is its updater — the in-app updater does not swap a tree dpkg owns.") + "</span>" +
+    commandBlockHtml([updater.handoffCommand || "sudo apt update && sudo apt install navi-apex"], "The update act for this seat — paste into a terminal") + "</div>";
+}
+function updaterRollbackHtml(failed) {
+  // #307: the rollback act. On a failure card it is the FIRST
+  // remedy (the helper's own offer text rides the record);
+  // after a successful apply it stands as the quiet way back.
+  // No point in the record, no card — the offer is only ever
+  // as real as the point on disk.
+  var p = updater.rollbackPoint;
+  if (!p) return "";
+  var h = "<div class='card' style='margin-top:10px'><b>Roll back.</b><br>" +
+    "<span style='color:var(--dim)'>" + (failed && updater.rollbackOffer ? esc(updater.rollbackOffer) + "<br>" : "") +
+    "The previous install — <b>" + esc(p.label || "the previous build") + "</b> — is kept beside this one. Rolling back returns to it whole; this build is kept in its place, so the same act rolls forward again.</span><br>" +
+    "<button class='ghost' id='up-rollback' style='min-height:44px;margin-top:8px'>Roll back to " + esc(p.label || "the previous build") + "</button>";
+  if (p.withConfigAvailable) h += " <button class='ghost' id='up-rollback-config' style='min-height:44px;margin-top:8px'>Roll back, and restore the pre-update config</button>" +
+    "<br><span style='color:var(--dim);font-size:12px'>The config restore brings back the settings as they were before the update — custody material (her Mesh key, the door registry, the badge, account tokens) is held out from your current state and carried over, never rolled back.</span>";
+  return h + "</div>";
+}
+function doRollback(withConfig) {
+  fetch("/api/update/rollback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ withConfig: !!withConfig }) }).then(function (r) { return r.json(); }).then(function (j) {
+    if (j && j.ok) { updater.state = "applying"; updater.step = "rollback"; updater.stepSince = Date.now(); pollUpdateResult(); }
+    else { updater.applyError = (j && j.error) || "The rollback could not be started."; updater.state = "applyfailed"; }
+    refreshUpdaterUi();
+  }).catch(function () { refreshUpdaterUi(); });
 }
 function updaterFallbackHtml() {
-  return "<div class='card mt-10'><b>Manual fallback.</b><br>" +
-    "<span class='t-dim'>The update package is staged and unpacked at</span><br><span class='mono text-sm'>" + esc(updater.stagedDir) + "</span><br>" +
-    "<span class='t-dim'>One command finishes the job by hand — run this in a terminal:</span>" +
-    "<pre class='exec mono text-sm pre-wrap break-all' style='margin:8px 0;padding:8px 10px'>" + esc(updater.command) + "</pre>" +
-    (updater.diagnoseCommand ? "<span class='t-dim'>See what happened:</span>" +
-    "<pre class='exec mono text-sm pre-wrap break-all' style='margin:8px 0;padding:8px 10px'>" + esc(updater.diagnoseCommand) + "</pre>" : "") +
-    "<span class='t-dim'>The installer keeps everything that's yours — your chips, knowledge packs and their indexes, the model file, Soul and Memory, her voice, and your GitHub settings — and Apex restarts into the new version when it finishes.</span></div>";
-}
-// --- Quick Sync card (0.2.0e Build 3, #176) -------------------------
-// The Sync control in Apex | Utilities opens nothing: it pops this
-// card and runs the round (pull + converge + push over the backup
-// repo, on the Operator identity). Essentials only — the state,
-// what moved, the route actually used, at most one action. A
-// success dismisses itself after five seconds (tap-away sooner);
-// a held, failed, or Needs-your-eyes card NEVER auto-dismisses.
-var syncCardState = { last: null, resting: null, timer: null };
-function ensureSyncCard() {
-  if (document.getElementById("syncCard")) return;
-  var shade = document.createElement("div");
-  shade.id = "syncShade";
-  shade.style.display = "none";
-  shade.addEventListener("click", closeSyncCard);
-  var card = document.createElement("div");
-  card.id = "syncCard";
-  card.style.display = "none";
-  card.setAttribute("role", "dialog");
-  card.setAttribute("aria-label", "Quick Sync");
-  card.innerHTML = "<div class='sc-head'><div class='sc-title'>Quick Sync</div><button type='button' class='sc-x' id='scClose' aria-label='Close the sync card'>×</button></div><div id='scBody'></div>";
-  document.body.appendChild(shade);
-  document.body.appendChild(card);
-  document.getElementById("scClose").addEventListener("click", closeSyncCard);
-}
-function syncAgoText(epoch) {
-  if (!epoch) return "";
-  var s = Math.max(0, Math.floor(Date.now() / 1000 - epoch));
-  if (s < 45) return "just now";
-  if (s < 3600) return Math.max(1, Math.round(s / 60)) + " min ago";
-  if (s < 86400) return Math.round(s / 3600) + " h ago";
-  return Math.round(s / 86400) + " d ago";
-}
-function openSyncCard() {
-  ensureSyncCard();
-  document.getElementById("syncShade").style.display = "block";
-  document.getElementById("syncCard").style.display = "block";
-  if (CONFIG.backend === "live") {
-    fetch("/api/sync").then(function (r) { return r.json(); }).then(function (j) { syncCardState.resting = j; }).catch(function () {});
-  }
-  runSyncRound();
-}
-function closeSyncCard() {
-  if (syncCardState.timer) { clearTimeout(syncCardState.timer); syncCardState.timer = null; }
-  var shade = document.getElementById("syncShade");
-  var card = document.getElementById("syncCard");
-  if (shade) shade.style.display = "none";
-  if (card) card.style.display = "none";
-}
-function runSyncRound() {
-  if (syncCardState.timer) { clearTimeout(syncCardState.timer); syncCardState.timer = null; }
-  if (CONFIG.backend !== "live") {
-    renderSyncCard({ state: "mock" });
-    return;
-  }
-  renderSyncCard({ state: "working" });
-  fetch("/api/sync/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ openChatId: (typeof activeChatId !== "undefined" ? activeChatId : "") }) }).then(function (r) { return r.json(); }).then(function (j) {
-    syncCardState.last = j;
-    renderSyncCard(j || { state: "held", error: "The bridge answered without a verdict — the round is held." });
-    if (j && j.ok && ((j.pulledChats || 0) > 0 || (j.caseFilesPulled || 0) > 0 || (j.needsEyes || []).length)) {
-      hydrateChatsFromServer();
-      if (typeof view !== "undefined" && view === "CaseFiles") { casesState = null; caseDetailState = null; render(); }
-    }
-  }).catch(function () {
-    renderSyncCard({ state: "held", error: "Can't reach the bridge — the round is held; the next trigger retries it." });
-  });
-}
-function syncMovedHtml(j) {
-  function n(count, one, many) { return count + " " + (count === 1 ? one : many); }
-  var bits = [];
-  if (j.pulledChats) bits.push(n(j.pulledChats, "chat", "chats") + " pulled");
-  if (j.pushedChats) bits.push(n(j.pushedChats, "chat", "chats") + " pushed");
-  if (j.caseFilesPulled) bits.push(n(j.caseFilesPulled, "case file", "case files") + " pulled");
-  if (j.removed) bits.push(n(j.removed, "deletion", "deletions") + " carried");
-  var s = bits.length ? bits.join(" · ") : "Nothing moved — already in step.";
-  if (j.openIncluded) s += "<br>The thread on screen is in this round.";
-  return s;
-}
-function renderSyncCard(j) {
-  ensureSyncCard();
-  var body = document.getElementById("scBody");
-  if (!body) return;
-  if (syncCardState.timer) { clearTimeout(syncCardState.timer); syncCardState.timer = null; }
-  var h = "";
-  if (j.state === "working") {
-    h = "<div class='sc-state'>Syncing…</div><div class='sc-moved'>Pulling, converging, pushing — one round, both ways.</div>";
-  } else if (j.state === "mock") {
-    h = "<div class='sc-state'>Sync runs over the live bridge</div><div class='sc-moved'>This window is in Mock backend mode (Settings → System), so no round runs from here. Switch to Live and one tap moves your chats and Case Files between your machines.</div>";
-  } else if (j.state === "synced") {
-    h = "<div class='sc-state'>Synced · just now</div><div class='sc-moved'>" + syncMovedHtml(j) + "</div>";
-  } else if (j.state === "eyes") {
-    h = "<div class='sc-state t-warn'>Needs your eyes</div><div class='sc-moved'>" + esc(j.message || "A pair parked both copies.") + "</div><div class='sc-moved'>Both copies are kept — nothing was overwritten. Open the thread or case to settle it.</div>";
-  } else if (j.state === "auth") {
-    h = "<div class='sc-state t-warn'>Held — sign-in needed</div><div class='sc-moved'>" + esc(j.error || "Not signed in to GitHub.") + "</div>" +
-      "<button type='button' class='sc-act' id='scSignIn'>Sign in to GitHub</button>";
-  } else {
-    h = "<div class='sc-state t-warn'>Held</div><div class='sc-moved'>" + esc(j.error || "The round could not finish.") + "</div>" +
-      "<button type='button' class='sc-act' id='scRetry'>Retry</button>";
-  }
-  h += "<div class='sc-route'>Route: Backup repo</div>";
-  if (syncCardState.resting && syncCardState.resting.lastSyncEpoch && j.state !== "synced") {
-    h += "<div class='sc-route'>Last round: " + esc(syncAgoText(syncCardState.resting.lastSyncEpoch)) + (syncCardState.resting.lastResult ? " — " + esc(syncCardState.resting.lastResult) : "") + "</div>";
-  }
-  body.innerHTML = h;
-  var retry = document.getElementById("scRetry");
-  if (retry) retry.addEventListener("click", runSyncRound);
-  var signin = document.getElementById("scSignIn");
-  if (signin) signin.addEventListener("click", function () { closeSyncCard(); goView("Settings"); });
-  if (j.state === "synced") {
-    // Alex's ruling: a success lingers five seconds, then
-    // dismisses itself. Held and Needs-your-eyes cards stay
-    // until they are dealt with — this timer is armed ONLY here.
-    syncCardState.timer = setTimeout(closeSyncCard, 5000);
-  }
-}
-function updaterStatusHtml() {
-  if (CONFIG.backend !== "live") {
-    return "<span class='t-dim'>Update checks run over the live bridge — this window is in Mock backend mode (Settings → System), so nothing is checked from here. Switch to Live and the check below asks GitHub for the project's latest release.</span>";
-  }
-  if (updater.state === "checking") return "<span class='t-dim'>Checking GitHub for the latest release…</span>";
-  if (updater.state === "applying") return "<span class='t-dim'>Updating now — the step it is on is below. Apex will restart itself when the install finishes.</span>";
-  if (updater.state === "failed") return "<span class='t-warn'>The last check didn't complete: " + esc(updater.error) + "</span><br><span class='t-dim'>That is all the check can honestly say — it never guesses that you are up to date.</span>";
-  if (updater.state === "applyfailed") return "<span class='t-warn'>The update didn't finish: " + esc(updater.applyError) + "</span>" + (updater.stagedDir ? "<br><span class='t-dim'>The staged package is still in place — the manual fallback is below.</span>" : "");
-  if (updater.state === "updated") return "<span class='t-ok'>Updated <b class='mono'>" + esc(updater.fromLabel) + "</b> → <b class='mono'>" + esc(updater.toLabel) + "</b></span><br><span class='t-dim'>Confirmed from the VERSION file after the restart — the version above is the one now running.</span>";
-  if (updater.state === "uptodate") {
-    // Build 2: an Edge build checked on the Stable channel must
-    // not be told Stable's newest is "the same as yours" — the
-    // running preview is not on that channel at all. The line
-    // names the channel the check followed instead.
-    if (CONFIG.versionStatus === "edge" && updater.channel === "stable" && updater.latest) return "<span class='t-dim'>That check followed the <b>Stable</b> channel — its newest is <b class='mono'>v" + esc(updater.latest.replace(/^v/i, "")) + "</b>. You're running an Edge build (v" + esc(CONFIG.version) + esc(verTag(CONFIG.versionStatus)) + "), which the Stable channel doesn't carry — there is nothing on this channel to offer you.</span>";
-    return "<span class='t-dim'>You're on the latest release" + (updater.latest ? " — GitHub's newest is <b class='mono'>v" + esc(updater.latest.replace(/^v/i, "")) + "</b>, the same as yours" : "") + ".</span>";
-  }
-  if (updater.state === "available") {
-    var buildTxt = (updater.buildSeq && updaterSameNumbers()) ? " · Build " + updater.buildSeq + " — a refresh of the preview you are running" : "";
-    var when = updater.publishedAt ? new Date(updater.publishedAt) : null;
-    var whenTxt = when && !isNaN(when.getTime()) ? " · published " + when.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
-    var sizeTxt = updater.assetSize ? " · " + (updater.assetSize / 1048576).toFixed(1) + " MB package" : "";
-    return "<span class='t-text'>Available: <b class='mono'>v" + esc(updater.latest.replace(/^v/i, "")) + "</b>" + esc(buildTxt) + "</span><span class='t-dim'>" + esc(whenTxt + sizeTxt) + "</span>" +
-      (updater.releaseUrl ? "<br><a class='ghost' href='" + esc(updater.releaseUrl) + "' target='_blank' rel='noreferrer' style='margin-top:6px'>Release notes on GitHub</a>" : "") +
-      (updater.stageError ? "<br><span class='t-warn'>" + esc(updater.stageError) + "</span>" : "");
-  }
-  return "<span class='t-dim'>Not checked yet this session. A check asks GitHub for the project's latest release and compares its tag with the version above.</span>";
-}
-function setUpdaterChannel(chan) {
-  // Release channels (build .83): the switch persists through
-  // the bridge (config updater block), so checks and applies
-  // after a restart follow the same channel — and a fresh check
-  // runs on the new channel at once, since the last verdict
-  // belonged to the old one.
-  if (chan !== "stable" && chan !== "edge") return;
-  if (updater.channel === chan && updater.state !== "idle") return;
-  updater.channel = chan;
-  CONFIG.updaterChannel = chan;
-  updaterChannelExplicit = true;
-  updater.state = "idle";
-  updater.latest = "";
-  updater.notes = "";
-  render();
-  if (CONFIG.backend === "live") {
-    // The fresh check runs once the choice is persisted (Build
-    // 2): the bridge treats a stamped choice as authoritative
-    // when it resolves the check's channel, so the save landing
-    // first is what makes the verdict belong to the new channel.
-    fetch("/api/settings/updater-channel", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ channel: chan }) })
-      .then(function () { checkForUpdates(); })
-      .catch(function () { checkForUpdates(); });
-  }
-}
-function updaterSameNumbers() {
-  var t = String(updater.latest || "").replace(/^v/i, "").replace(/[eb]$/i, "");
-  return !!t && t === String(CONFIG.version || "");
-}
-function updaterEdgeNoticeHtml() {
-  // The Edge notices (build .86): shown while an update is on
-  // offer and the offer (or the running build) is on the preview
-  // line. The AMBER preview notice is calmer than the red Sudo
-  // warning; both can show, stacked in the warnings seat above
-  // the notes. Graduation gets a positive GREEN notice instead
-  // of a warning. Ordinary full releases on the Stable channel
-  // get no notice at all.
-  if (updater.state !== "available") return "";
-  var curEdge = CONFIG.versionStatus === "edge";
-  var candEdge = !!updater.prerelease || /e$/i.test(String(updater.latest || "").replace(/^v/i, ""));
-  var carry = "Your Soul, Memory, chips and packs carry over, as always.";
-  if (curEdge && !candEdge) {
-    return "<div class='card mt-10 b-ok'><b class='t-ok'>The full release is out.</b><br><span class='t-dim'>Updating leaves the preview line: v" + esc(String(updater.latest || "").replace(/^v/i, "")) + " is the finished release of the version you have been previewing. " + carry + "</span></div>";
-  }
-  if (!candEdge) return "";
-  if (curEdge && updaterSameNumbers() && updater.buildSeq) {
-    return "<div class='card mt-10 b-warn'><b class='t-warn'>A refreshed build of v" + esc(String(updater.latest || "").replace(/^v/i, "")) + ".</b><br><span class='t-dim'>Build " + updater.buildSeq + " replaces Build " + updater.currentBuildSeq + " — the same preview version, rebuilt; not a new version. Preview contents can change between builds. " + carry + " And the next full release supersedes the preview automatically.</span></div>";
-  }
-  return "<div class='card mt-10 b-warn'><b class='t-warn'>A newer preview from the Edge line.</b><br><span class='t-dim'>This machine is on the preview line: Edge builds arrive before they are finished, and preview contents can change between builds. " + carry + " And the next full release supersedes the preview automatically.</span></div>";
-}
-function updaterChannelNoticeHtml() {
-  // The channel-mismatch notice (Build 2): this build is an Edge
-  // preview and the operator has EXPLICITLY set the Updater to
-  // the Stable channel — a real choice with a real cost, stated
-  // plainly in the warnings seat: Edge builds are never published
-  // to Stable, so no Edge update or refresh of this preview will
-  // ever be offered while the channel stands. Calm amber, the
-  // Edge preview notice's family — a heads-up, not an alarm. An
-  // Edge build with no explicit choice never lands here (its
-  // effective channel IS Edge), and neither does a Stable build.
-  // The status column's single "Up to date" / "Update available"
-  // voice is not touched.
-  if (CONFIG.backend !== "live") return "";
-  if (CONFIG.versionStatus !== "edge" || updater.channel !== "stable" || !updaterChannelExplicit) return "";
-  return "<div class='card mt-10 b-warn'><b class='t-warn'>An Edge preview on the Stable channel.</b><br><span class='t-dim'>You're running an Edge build (v" + esc(CONFIG.version) + esc(verTag(CONFIG.versionStatus)) + "), and the Release channel below is set to Stable by your choice. Edge builds and refreshes of this preview are published only on the Edge channel, so none will be offered here. Switch the channel to Edge (pre-release) to keep following the preview line — the next full release supersedes the preview on either channel.</span></div>";
-}
-function updaterChannelHtml() {
-  if (CONFIG.backend !== "live") return "";
-  var btn = function (chan, label) {
-    var on = updater.channel === chan;
-    return "<button type='button' class='tap " + (on ? "act" : "ghost") + "' data-upchannel='" + chan + "' aria-pressed='" + on + "'>" + label + "</button>";
-  };
-  return "<div class='card mt-10'><b>Release channel</b><div class='tabbar mt-8'>" +
-    btn("stable", "Stable") + btn("edge", "Edge (pre-release)") + "</div>" +
-    "<p class='t-dim' style='margin:8px 0 0'>" + (updater.channel === "edge"
-      ? "Edge: the newest build as soon as it is cut — pre-releases from the dev branch, tagged like v0.1.8e. Newer and less settled. Switching back to Stable never downgrades you; it waits for the next full release to pass what you run."
-      : "Stable: full releases only, cut from main and tagged with the bare number, like v0.1.7. Edge pre-releases never appear on this channel.") + "</p></div>";
-}
-var updaterFoldOpen = false;
-function settingsUpdaterHtml() {
-  // 0.2.0e Build 10 (#196): the whole Updater, folded into
-  // Settings → System as its own collapsible dropdown — check,
-  // download, apply, status and the apply trace all travel; no
-  // updater UI is left anywhere else. The panel order inside
-  // the fold is the Updater view's own definitive order (Alex,
-  // 2026-11-09): status card, the warnings seat, the channel
-  // notices, the channel card, the notes surface, the actions,
-  // then the progress chain and the outcome cards. The Current
-  // Version Notes are NOT in the fold: they close the System
-  // menu, below it. The fold's open state is tracked
-  // (updaterFoldOpen) so the apply poll's re-renders never
-  // slam it shut mid-apply.
-  var h = "<details class='card mt-10' id='settings-updater'" + (updaterFoldOpen ? " open" : "") + "><summary class='pointer'><b>Updater</b> <span class='t-dim'>(check, download, install — and the record of the last apply)</span></summary>";
-  h += "<div class='card mt-10'>Current: <b class='mono'>v" + esc(CONFIG.version) + esc(verTag(CONFIG.versionStatus)) + "</b> <span class='t-dim'>(" + esc(CONFIG.versionStatus) + ")" + (CONFIG.versionStatus === "edge" ? " · Build " + updater.currentBuildSeq : "") + "</span><br>" + updaterStatusHtml() + "</div>";
-  if (updater.state === "available") {
-    h += CONFIG.sudo
-      ? "<p class='t-ok text-md' style='margin:8px 0 0'>Sudo Mode is on — ready to update.</p>"
-      : "<p class='t-danger text-md' style='margin:8px 0 0'>⚠ <b>Enable Sudo Mode before updating.</b> The installer's system step needs root. Without it, an update can stall or finish without its system packages.</p>";
-  }
-  h += updaterChannelNoticeHtml();
-  h += updaterEdgeNoticeHtml();
-  h += updaterChannelHtml();
-  h += updaterNotesHtml();
-  h += "<div class='mt-10'><button class='act tap' id='up-check'" + (CONFIG.backend !== "live" || updater.state === "checking" || updater.state === "applying" ? " disabled" : "") + ">" + (updater.state === "checking" ? "Checking…" : "Check for updates") + "</button> ";
-  if (updater.state === "available") h += "<button class='ghost tap' id='up-apply'>Download &amp; install v" + esc(updater.latest.replace(/^v/i, "")) + "</button>";
-  h += "</div>";
-  if (updater.state === "applying") h += updaterProgressHtml();
-  if (updater.state === "updated") h += updaterUpdatedHtml();
-  if (updater.state === "applyfailed" && updater.stagedDir) h += updaterFallbackHtml();
-  return h + "</details>";
-}
-function wireUpdaterFold() {
-  var f = document.getElementById("settings-updater");
-  if (f) f.addEventListener("toggle", function () { updaterFoldOpen = f.open; });
-  var upCheck = document.getElementById("up-check");
-  if (upCheck) upCheck.onclick = function () { checkForUpdates(); };
-  var upApply = document.getElementById("up-apply");
-  if (upApply) upApply.onclick = function () { updaterFoldOpen = true; applyUpdate(); };
-  mainEl.querySelectorAll("[data-upchannel]").forEach(function (b) { b.onclick = function () { setUpdaterChannel(b.getAttribute("data-upchannel")); }; });
-}
-function updaterCurrentHtml() {
-  // "About this release" (build .83): the current version's own
-  // release page as a dropdown — everything the page offers:
-  // name, tag, full/Edge badge, published date, the link, the
-  // package asset, and the full patch notes rendered in place.
-  var cur = updater.currentRelease;
-  var head = "About this release — v" + esc(CONFIG.version) + esc(verTag(CONFIG.versionStatus));
-  if (!cur) {
-    return "<details class='card mt-10'><summary class='pointer'><b>" + head + "</b> <span class='t-dim'>(patch notes for the version you are running)</span></summary>" +
-      "<p class='t-dim'>Not fetched yet — run Check for updates and this fills in from the release page on GitHub. If GitHub carries no release for this version, it says so rather than guessing.</p></details>";
-  }
-  var when = cur.publishedAt ? new Date(cur.publishedAt) : null;
-  var whenTxt = when && !isNaN(when.getTime()) ? " · published " + when.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" }) : "";
-  var assetTxt = cur.asset ? " · package " + esc(cur.asset.name) + (cur.asset.size ? " (" + (cur.asset.size / 1048576).toFixed(1) + " MB)" : "") : "";
-  var src = cur.notesSource === "changelog" ? "<br><span class='note'>The release page itself carried no notes, so these are the changelog's section for this version.</span>" : "";
-  return "<details class='card mt-10'><summary class='pointer'><b>" + head + "</b> <span class='t-dim'>(patch notes for the version you are running)</span></summary>" +
-    "<p style='margin:8px 0 0'><a href='" + esc(cur.url) + "' target='_blank' rel='noreferrer'><b>" + esc(cur.name || cur.tag) + "</b></a> <span class='mono note'>(" + esc(cur.tag) + ")</span></p>" +
-    "<p class='t-dim' style='margin:4px 0 0'>" + (cur.prerelease ? "Edge pre-release — cut from the dev branch." : "Full release — cut from main.") + esc(whenTxt + assetTxt) + "</p>" + src +
-    (cur.notes ? "<div class='md mt-6'>" + mdToHtml(stripLeadH1(cur.notes, { latest: cur.tag })) + "</div>" : "<p class='t-dim'>The release page carries no notes of its own.</p>") +
-    "</details>";
-}
-function updaterNotesHtml() {
-  // The release-notes panel (issue #47): shown only while an
-  // update is on offer (or being applied) and only when the
-  // check actually carried notes — a failed check never reaches
-  // this state, and an up-to-date check shows no panel at all.
-  // Rendered with the app's own markdown, in the theme's colors.
-  if (!updater.notes || (updater.state !== "available" && updater.state !== "applying")) return "";
-  var src = updater.notesSource === "changelog"
-    ? "<br><span class='note'>The release page itself carried no notes, so these are the changelog's section for this version — the same words, from CHANGELOG.md.</span>" : "";
-  return "<div class='card mt-10'><b>What's in v" + esc(updater.latest.replace(/^v/i, "")) + "</b>" + src +
-    "<div class='md mt-6'>" + mdToHtml(stripLeadH1(updater.notes, updater)) + "</div></div>";
-}
-function updaterUpdatedHtml() {
-  var log = "### Update log\n\n" +
-    "- **Downloaded** the package and verified it against the release.\n" +
-    "- **Staged and installed** it — everything that's yours (chips, knowledge packs and their indexes, the Vault, the model file, Soul and Memory, her voice, your GitHub settings) rode the keep-list across.\n" +
-    "- **DHD prerequisites** — " + (updater.dhdPrereqs || "installed by the update's installer run as their own named step") + ".\n" +
-    "- **Restarted and confirmed** from the VERSION file: " + updater.fromLabel + " → " + updater.toLabel + ".\n";
-  var tailNote = updater.tailFailure ? "<br><span class='t-warn'><b>Installed, with a tail failure in the " + esc(updater.tailFailure) + " step.</b> The installer exited nonzero after the new build was already in place — the version confirmed below is the target build, so this is not the manual-fallback failure. The installer's own output for that step is in its log (apply-install.log, beside the staged package).</span>" : "";
-  return "<div class='card mt-10'><b>Updated " + esc(updater.fromLabel) + " → " + esc(updater.toLabel) + "</b><br>" +
-    "<span class='t-dim'>The update downloaded, installed, and restarted itself — and the version now running is the one the update promised, read from the VERSION file after the restart.</span>" + tailNote +
-    "<div class='md mt-6'>" + mdToHtml(log) + "</div></div>";
+  return "<div class='card' style='margin-top:10px'><b>Manual fallback.</b><br>" +
+    "<span style='color:var(--dim)'>The update package is staged and unpacked at</span><br><span class='mono' style='font-size:12px'>" + esc(updater.stagedDir) + "</span><br>" +
+    (updater.stagedStale
+      ? "<span style='color:var(--dim)'>This staged package is <b>stale</b> — " + esc(updater.stagedStaleNote || "the release it came from has changed") + ". Its command is withheld: running it would install bytes the release no longer carries. Check for updates and run the update again — the current release is downloaded fresh and its sha256 verified against the digest GitHub publishes, and the new stage replaces this one.</span><br>"
+      : "<span style='color:var(--dim)'>One command finishes the job by hand — run this in a terminal:</span>" +
+        "<pre class='exec mono' style='margin:8px 0;padding:8px 10px;font-size:12px;white-space:pre-wrap;word-break:break-all'>" + esc(updater.command) + "</pre>") +
+    (updater.diagnoseCommand ? "<span style='color:var(--dim)'>See what happened:</span>" +
+    "<pre class='exec mono' style='margin:8px 0;padding:8px 10px;font-size:12px;white-space:pre-wrap;word-break:break-all'>" + esc(updater.diagnoseCommand) + "</pre>" : "") +
+    "<span style='color:var(--dim)'>The installer keeps everything that's yours — your chips, knowledge packs and their indexes, the model file, Soul and Memory, her voice, and your GitHub settings — and Apex restarts into the new version when it finishes.</span></div>";
 }

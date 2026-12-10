@@ -4,6 +4,9 @@ local powers.
 
 Stdlib only. Endpoints:
   GET  /              the dashboard (app/index.html)
+  GET  /css/<name>.css, /js/<name>.js
+                      the dashboard's styles and scripts (app/css,
+                      app/js), which index.html links in order
   GET  /api/status    backend, model, version, llamafile reachability
   GET  /api/update/check -> the Updater's real check: the newest
                       GitHub release on the install's channel
@@ -54231,15 +54234,21 @@ def _row_updates_block(record):
 def docs_index_block():
     """The shipped documentation's own index — page titles
     and section heads read out of the very page the bridge
-    serves (DOC_PAGES in app/index.html), so 'what can you
-    do' is answered from the corpus that actually shipped
-    with this build, never from a list kept elsewhere."""
-    try:
-        with open(os.path.join(ROOT, "app", "index.html"),
-                  encoding="utf-8") as f:
-            page = f.read()
-    except Exception:
-        return ""
+    serves (DOC_PAGES in app/js/docs-pages.js), so 'what can
+    you do' is answered from the corpus that actually shipped
+    with this build, never from a list kept elsewhere. A tree
+    from before the dashboard was split keeps DOC_PAGES in
+    app/index.html, so that is read when the script is not
+    there."""
+    page = ""
+    for rel in (("app", "js", "docs-pages.js"), ("app", "index.html")):
+        try:
+            with open(os.path.join(ROOT, *rel), encoding="utf-8") as f:
+                page = f.read()
+        except Exception:
+            continue
+        if "var DOC_PAGES = [" in page:
+            break
     start = page.find("var DOC_PAGES = [")
     if start < 0:
         return ""
@@ -59122,6 +59131,26 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, _pdata, "image/jpeg")
             except OSError:
                 self._send(404, {"ok": False, "error": "portrait not found"})
+            return
+        if _path.startswith(("/css/", "/js/")):
+            # The dashboard's stylesheets and scripts (app/css and
+            # app/js), which index.html links in order. Plain app
+            # files behind the same public gate as every other
+            # dashboard byte. Only a bare lowercase name with its own
+            # folder's extension is served, so no request can name a
+            # file outside those two folders; anything else, or a
+            # missing file, answers 404.
+            _am = re.fullmatch(r"/(css|js)/([a-z0-9][a-z0-9-]*)\.(css|js)", _path)
+            if not _am or _am.group(1) != _am.group(3):
+                self._send(404, {"ok": False, "error": "not found"})
+                return
+            try:
+                with open(os.path.join(ROOT, "app", _am.group(1), _am.group(2) + "." + _am.group(3)), "rb") as _af:
+                    _adata = _af.read()
+            except OSError:
+                self._send(404, {"ok": False, "error": "not found"})
+                return
+            self._send(200, _adata, "text/css; charset=utf-8" if _am.group(1) == "css" else "text/javascript; charset=utf-8")
             return
         if self.path.split("?")[0] in ("/", "/index.html"):
             with open(os.path.join(ROOT, "app", "index.html"), "rb") as f:

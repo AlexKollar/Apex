@@ -17,6 +17,24 @@ Exit 0 = all pass; 1 = a failure (named).
 """
 import hashlib, importlib.util, json, os, re, shutil, sys, tempfile
 
+def read_page(repo):
+    """The dashboard's whole source as one text: app/index.html with
+    each stylesheet and script it links (app/css, app/js) put back in
+    its place, in the order the page loads them."""
+    app = os.path.join(repo, "app")
+    with open(os.path.join(app, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+
+    def inline(m):
+        with open(os.path.join(app, m.group(2)), encoding="utf-8") as f:
+            text = f.read()
+        if m.group(1) == "link":
+            return "<style>\n" + text + "</style>"
+        return "<script>\n" + text + "</script>"
+
+    html = re.sub(r'<(link) rel="stylesheet" href="(css/[a-z0-9-]+\.css)">', inline, html)
+    return re.sub(r'<(script) src="(js/[a-z0-9-]+\.js)"></script>', inline, html)
+
 RESULTS = []
 def check(label, cond, evidence=""):
     RESULTS.append((label, bool(cond)))
@@ -59,7 +77,7 @@ def main():
     os.makedirs(os.path.dirname(mod.SOUL_PATH), exist_ok=True)
     SOUL_LINE = "SOULMARK: the operator's own line — register is a whisper, always."
     with open(mod.SOUL_PATH, "w") as f: f.write("# Soul\n" + SOUL_LINE + "\n")
-    html = open(os.path.join(repo, "app", "index.html"), encoding="utf-8").read()
+    html = read_page(repo)
 
     print("S1: verification bar states — clean / warnings / blocked, each by a named state")
     v = mod.shard_verify(mod.SHARD_TEMPLATE)

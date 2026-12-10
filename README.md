@@ -140,11 +140,13 @@ fallback, served by the bridge at the same address.
 
 ## What's in here
 
-- app/index.html — the Apex dashboard (left nav: Chat; the
+- app/index.html, app/css/, app/js/ — the Apex dashboard (left nav: Chat; the
   Apex | Systems group — Node, Mesh, DHD; the Apex | Navi group —
   Chips, ChipDeck, RAG; then Vault; and at the foot the
   Apex | Utilities group — Settings, Updater, GitHub, Docs; central
-  panel; right status column). Pure static file, no build step. Its
+  panel; right status column). Pure static files, no build step:
+  index.html links its stylesheets (app/css) and its scripts (app/js),
+  which run in order and share one global scope. Its
   header reads "Apex"; the side menu collapses to a rail; the status
   column starts hidden behind its Status toggle, and its Chats tab
   switches between saved chats. Every menu option carries its own icon beside its label (and
@@ -564,7 +566,7 @@ preserved.
 
     ~/.local/share/navi-apex/   (the Linux install root)
       navi.llamafile        the model (downloaded by the installer)
-      app/index.html        the dashboard
+      app/                  the dashboard: index.html, css/, js/
       bridge.py             the local bridge
       config/navi.config.json
       chips/                her chips + installs (kept across installs)

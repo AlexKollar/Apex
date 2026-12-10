@@ -1,7 +1,6 @@
 "use strict";
-// github.js: GitHub: sign-in, backup, issues and pulse.
-// One of the app's classic scripts; index.html loads them in order
-// and they share one global scope.
+// accounts.js: GitHub and the Row Account: sign-in, issues and pulse, backup and
+// import; also the toast and the external-link opener.
 
 // GitHub view state (build .35): the last /api/github answer in live
 // mode; in mock mode a simulated copy kept in localStorage, labeled
@@ -45,6 +44,7 @@ function ghMockBackupFileCount(items) {
   return count;
 }
 var githubState = null;      // status payload (live) or simulated state (mock)
+var githubLoadError = "";    // v0.9.3e: the state load's NAMED terminal failure (live) — painted on the card with a Retry act, never a simulated record dressed as the live answer
 var githubFetching = false;
 // The GitHub section's own tabs and live data: Overview (the
 // project pulse) and Issues (the live open-issues list).
@@ -61,7 +61,7 @@ var githubIssuesError = "";
 var githubIssuesFetchedAt = null;
 // Settings' topic tabs: every setting lives under exactly one.
 var settingsTab = "operator";
-function settingsTabValid() { if (["operator", "persona", "appearance", "voice", "github", "system"].indexOf(settingsTab) < 0) settingsTab = "operator"; }
+function settingsTabValid() { if (["operator", "persona", "appearance", "voice", "github", "system", "engine"].indexOf(settingsTab) < 0) settingsTab = "operator"; }
 var githubMsg = "";          // last action's outcome line, shown on the view
 var githubError = false;     // whether that line is an error
 var githubDevice = null;     // {userCode, verificationUri} while a device sign-in runs
@@ -69,6 +69,171 @@ var githubPollTimer = null;
 var githubPreview = null;    // last import preview {ok, changes, backedUpAt}
 var githubApplied = null;    // last import apply answer
 function ghSetMsg(text, isError) { githubMsg = text || ""; githubError = !!isError; }
+
+// Row Account state (v0.9.2e): the /api/rowaccount payload in
+// live mode, a simulated record in mock. The card renders from
+// this alone — flip (the operator's act), the bridge's stored
+// link, and the reload view are one truth, read fresh.
+var rowState = null;         // status payload (live) or simulated state (mock)
+var rowFetching = false;
+var rowLoadError = "";       // v0.9.3e: the state load's NAMED terminal failure (live) — painted on the card with a Retry act; simulated state is never substituted for a live answer that did not come
+var rowMsg = "";             // last action's outcome line, shown on the card
+var rowError = false;
+var rowPollTimer = null;
+var rowAwaiting = false;     // a browser sign-in round-trip is in flight
+function raSetMsg(text, isError) { rowMsg = text || ""; rowError = !!isError; }
+function mockRowLoad() {
+  var d = { ok: true, issuer: "https://git.nocturnerow.com", clientId: "", clientIdConfigured: false, redirectUri: "http://127.0.0.1:8675/api/rowaccount/callback", linked: false, link: null, pending: null };
+  try { var raw = localStorage.getItem("navi.rowaccount"); if (raw) { var p = JSON.parse(raw); for (var k in d) if (p[k] !== undefined) d[k] = p[k]; } } catch (e) {}
+  return d;
+}
+function mockRowSave() { try { localStorage.setItem("navi.rowaccount", JSON.stringify(rowState)); } catch (e) {} }
+// v0.9.3e: the bounded state fetch — one pattern for every
+// card-state load in this page (the Row Account card's latch
+// is the lesson: a fire-once fetch with no bound and no
+// render on settle can hold a "Loading…" forever). A state
+// call that has not answered inside the bound is a dead
+// road, not a slow answer; the abort makes it reject into
+// the caller's failure path. Retries are bounded, on the
+// bootStatusKick shape; past the bound the load rests at a
+// NAMED failure with a manual Retry — the loading state
+// always terminates.
+var STATE_FETCH_TIMEOUT_MS = 10000;
+var STATE_FETCH_RETRY_DELAYS = [400, 1200];
+function fetchJsonBounded(url, opts) {
+  var ctl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+  var timer = null;
+  var o = {};
+  if (opts) for (var k in opts) o[k] = opts[k];
+  if (ctl) { o.signal = ctl.signal; timer = setTimeout(function () { try { ctl.abort(); } catch (e) {} }, STATE_FETCH_TIMEOUT_MS); }
+  return fetch(url, o).then(function (r) { return r.json(); }).then(function (j) { if (timer) clearTimeout(timer); return j; }, function (e) { if (timer) clearTimeout(timer); throw e; });
+}
+function fetchRow(thenRender) {
+  if (CONFIG.backend !== "live") { if (!rowState) rowState = mockRowLoad(); if (thenRender) render(); return; }
+  if (rowFetching) return;
+  rowFetching = true;
+  rowLoadError = "";
+  var settle = function () { if (thenRender || (view === "Settings" && settingsTab === "github")) render(); };
+  var attempt = 0;
+  var run = function () {
+    fetchJsonBounded("/api/rowaccount").then(function (j) {
+      rowState = j; rowFetching = false; rowLoadError = "";
+      if (rowAwaiting && j && j.pending) { rowAwaiting = false; raStopPolling(); raSetMsg("The passport office confirmed " + (j.pending.name || ("@" + j.pending.username)) + " — the bind is yours to make, below.", false); }
+      settle();
+    }).catch(function () {
+      if (attempt < STATE_FETCH_RETRY_DELAYS.length) { var d = STATE_FETCH_RETRY_DELAYS[attempt]; attempt++; setTimeout(run, d); return; }
+      rowFetching = false;
+      // The terminal failure is NAMED and painted — never the
+      // simulated record dressed as the live answer (the
+      // pre-0.9.3 catch did exactly that).
+      if (!rowState) rowLoadError = "The bridge did not answer the Row Account state call — it was asked " + (attempt + 1) + " times and stayed silent. A bridge from before v0.9.2e has no Row Account endpoints; on a current bridge this means the bridge is not answering on this seat.";
+      settle();
+    });
+  };
+  run();
+}
+function raRetry() { rowLoadError = ""; fetchRow(true); }
+function raStopPolling() { if (rowPollTimer) { clearInterval(rowPollTimer); rowPollTimer = null; } }
+function raPost(path, body, cb) {
+  // v0.9.3e: bounded like every state call — an act the
+  // bridge never answers resolves as cb(null) (each caller
+  // names that failure on its own surface) instead of
+  // holding the card's message hostage forever. Acts are
+  // never auto-retried: a POST is the operator's press, not
+  // a poll.
+  fetchJsonBounded(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
+    .then(function (j) { cb(j); })
+    .catch(function () { cb(null); });
+}
+function raSignInStart() {
+  raSetMsg("", false);
+  if (CONFIG.backend !== "live") {
+    if (!rowState.clientIdConfigured) { raSetMsg("No Row Account OAuth client id is configured yet — sign-in can't start until one is set (see the setup steps on the card).", true); render(); return; }
+    rowState.pending = { username: "row.operator", name: "Row Operator (simulated)", email: "", conflict: false, alreadyLinked: !!rowState.linked };
+    mockRowSave();
+    raSetMsg("Simulated: the passport office confirmed a Row Operator. The live bridge runs the real OIDC round-trip in your browser.", false);
+    render(); return;
+  }
+  raPost("/api/rowaccount/signin/start", {}, function (j) {
+    if (j && j.ok && j.authorizeUrl) {
+      // v0.9.3e: the hop to the passport office is a breakout,
+      // and a breakout is the bridge's act (bridgeOpen) — the
+      // card claims "your browser is at the passport office"
+      // only when the bridge confirms the open, and names the
+      // failure here, on this card, when it cannot. (Before
+      // this build the hop rode window.open from an async
+      // callback — on the operator's seat it simply never
+      // opened, and the card said nothing true about it.)
+      openExternal(j.authorizeUrl, {
+        onOk: function () {
+          rowAwaiting = true;
+          raStopPolling();
+          rowPollTimer = setInterval(function () { fetchRow(true); }, 2000);
+          setTimeout(function () { if (rowAwaiting) { rowAwaiting = false; raStopPolling(); } }, 180000);
+          raSetMsg("Your browser is at the passport office — sign in there, then come back to this card. The link itself is made here, by your press, never by the round-trip.", false);
+          render();
+        },
+        onFail: function (why) {
+          raSetMsg("The sign-in page could not be opened in your browser — " + why + ". Nothing was linked and no round-trip is waiting. The address is: " + j.authorizeUrl, true);
+          render();
+        }
+      });
+    } else { raSetMsg((j && j.error) || "The Row Account sign-in could not start.", true); render(); }
+  });
+}
+function raLink() {
+  if (CONFIG.backend !== "live") {
+    if (!rowState.pending) { raSetMsg("Nothing is waiting to be linked.", true); render(); return; }
+    if (rowState.linked && !rowState.pending.alreadyLinked) { raSetMsg("This seat is already linked to a different Row Account — unlink first. Apex never merges identities silently.", true); render(); return; }
+    rowState.link = { username: rowState.pending.username, name: rowState.pending.name, email: rowState.pending.email, linkedAt: new Date().toISOString(), subTail: "sim0" };
+    rowState.linked = true; rowState.pending = null; mockRowSave();
+    raSetMsg("Linked — this seat now wears that Row Account as a badge (simulated state — mock mode).", false); render(); return;
+  }
+  raPost("/api/rowaccount/link", {}, function (j) {
+    if (j && j.ok) { rowState = j; raSetMsg("Linked — this seat now wears that Row Account as a badge. Your local sign-in is unchanged and unchallenged.", false); }
+    else raSetMsg((j && j.error) || "The link was refused.", true);
+    render();
+  });
+}
+function raUnlink() {
+  raStopPolling(); rowAwaiting = false;
+  if (CONFIG.backend !== "live") { rowState.linked = false; rowState.link = null; mockRowSave(); raSetMsg("Unlinked — the badge is off this seat. The Row Account itself is untouched.", false); render(); return; }
+  raPost("/api/rowaccount/unlink", {}, function (j) { if (j && j.ok) rowState = j; raSetMsg("Unlinked — the badge is off this seat. The Row Account itself is untouched.", false); render(); });
+}
+function raCancel() {
+  raStopPolling(); rowAwaiting = false;
+  if (CONFIG.backend !== "live") { rowState.pending = null; mockRowSave(); raSetMsg("", false); render(); return; }
+  raPost("/api/rowaccount/cancel", {}, function (j) { if (j && j.ok) rowState = j; raSetMsg("", false); render(); });
+}
+function raSaveConfig() {
+  var issEl = document.getElementById("ra-issuer");
+  var cidEl = document.getElementById("ra-client-id");
+  var patch = { issuer: issEl ? issEl.value.trim() : "", client_id: cidEl ? cidEl.value.trim() : "" };
+  if (CONFIG.backend !== "live") {
+    rowState.issuer = patch.issuer || rowState.issuer; rowState.clientId = patch.client_id; rowState.clientIdConfigured = !!patch.client_id; mockRowSave();
+    raSetMsg("Row Account sign-in settings saved (simulated state — mock mode).", false); render(); return;
+  }
+  raPost("/api/rowaccount/settings", patch, function (j) {
+    if (j && j.ok) { rowState = j; raSetMsg("Row Account sign-in settings saved.", false); render(); return; }
+    if (j && j.mismatch) {
+      // v0.10.5e (#538): the bridge refused to move the id
+      // silently — the deliberate road is a named confirm
+      // here, then the same save with force set.
+      if (window.confirm((j.error || "That client id belongs to a different application.") + "\n\nSave it anyway?")) {
+        var forced = { issuer: patch.issuer, client_id: patch.client_id, force: true };
+        raPost("/api/rowaccount/settings", forced, function (j2) {
+          if (j2 && j2.ok) { rowState = j2; raSetMsg("Row Account sign-in settings saved — with a client id that is not the Nocturne Row Apex app's. Sign-in stays named as misconfigured until the house app's id stands here.", true); }
+          else raSetMsg((j2 && j2.error) || "The settings were refused.", true);
+          render();
+        });
+        return;
+      }
+      raSetMsg(j.error || "The settings were refused.", true); render(); return;
+    }
+    raSetMsg((j && j.error) || "The settings were refused.", true);
+    render();
+  });
+}
 var badgeSyncBusy = false;   // a badge-sync pull is in flight (Build 13, #136)
 function mockGithubLoad() {
   var d = { repoUrl: NAVI_REPO_URL, issuesUrl: NAVI_REPO_URL + "/issues", clientId: "Ov23lijV9Q5ERi6nIAgG", clientIdConfigured: true, signedIn: false, login: "", backupRepo: "navi-backup", backupPrivate: true, backupItems: GH_ITEMS.map(function (i) { return i.id; }), intervalDays: 1, lastBackupAt: null, lastBackupFileCount: null, lastBackupResult: "", lastImportAt: null, lastImportResult: "", hasBackup: false };
@@ -80,9 +245,37 @@ function mockGithubSave() { try { localStorage.setItem("navi.github", JSON.strin
 function fetchGithub(thenRender) {
   if (CONFIG.backend !== "live") { if (!githubState) githubState = mockGithubLoad(); if (thenRender) render(); return; }
   if (githubFetching) return;
+  // The terminal failure rests until an explicit act asks
+  // again: the status column refires this load with
+  // thenRender=false on every status render, and without
+  // this latch a dead bridge would be re-asked forever
+  // behind the failure card. Explicit acts (sign-in, backup,
+  // the card's Retry) all call with thenRender=true.
+  if (githubLoadError && !thenRender) return;
   githubFetching = true;
-  fetch("/api/github").then(function (r) { return r.json(); }).then(function (j) { githubState = j; githubFetching = false; if (thenRender) render(); }).catch(function () { githubFetching = false; if (!githubState) { githubState = mockGithubLoad(); githubState.liveError = "The bridge did not answer /api/github — a bridge from before build .35 has no GitHub endpoints. Relaunch after reinstalling."; } if (thenRender) render(); });
+  githubLoadError = "";
+  // v0.9.3e: the Row Account card's twin gets the same cure —
+  // bounded fetch, bounded retry, a render when the load
+  // settles (this load is fired with thenRender=false from
+  // the status column, which latched this card's first paint
+  // the same way), and a NAMED terminal failure instead of
+  // the simulated record the old catch substituted.
+  var settle = function () { if (thenRender || view === "Settings" || view === "GitHub") render(); };
+  var attempt = 0;
+  var run = function () {
+    fetchJsonBounded("/api/github").then(function (j) {
+      githubState = j; githubFetching = false; githubLoadError = "";
+      settle();
+    }).catch(function () {
+      if (attempt < STATE_FETCH_RETRY_DELAYS.length) { var d = STATE_FETCH_RETRY_DELAYS[attempt]; attempt++; setTimeout(run, d); return; }
+      githubFetching = false;
+      if (!githubState) githubLoadError = "The bridge did not answer the GitHub state call — it was asked " + (attempt + 1) + " times and stayed silent. A bridge from before build .35 has no GitHub endpoints; on a current bridge this means the bridge is not answering on this seat.";
+      settle();
+    });
+  };
+  run();
 }
+function ghRetryState() { githubLoadError = ""; fetchGithub(true); }
 function naviToast(text) {
   // A click that cannot be carried out must say so — never a silent
   // nothing (build .49, issue #10). One small toast, bottom center,
@@ -93,7 +286,7 @@ function naviToast(text) {
     t.id = "navi-toast";
     t.setAttribute("role", "status");
     t.setAttribute("aria-live", "polite");
-    t.style.cssText = "position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99;max-width:min(92vw,560px);background:#7f1d1d;color:#fecaca;border:1px solid #f87171;border-radius:6px;padding:9px 14px;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.5)";
+    t.style.cssText = "position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:99;max-width:min(92vw,560px);background:#7f1d1d;color:#fecaca;border:1px solid var(--red);border-radius:6px;padding:9px 14px;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.5)";
     document.body.appendChild(t);
   }
   t.textContent = text;
@@ -101,52 +294,73 @@ function naviToast(text) {
   if (t._naviTimer) clearTimeout(t._naviTimer);
   t._naviTimer = setTimeout(function () { t.style.display = "none"; }, 6000);
 }
-function openExternal(url) {
-  // Inside the standalone shell, the webview must not navigate away:
-  // the shell opens the link in the real browser instead (its
-  // open_external_url command takes any http(s) address) — and if
-  // that invoke fails, the failure is announced, never silent.
-  // Anywhere else, a new window; a refused pop-up is announced too.
-  if (docsInShell()) {
-    docsTauriInvoke("open_external_url", { url: url }).catch(function (err) {
-      var w = null;
-      try { w = window.open(url, "_blank"); } catch (e) {}
-      if (!w) naviToast("That link could not be opened — the shell refused it (" + (err && err.message ? err.message : "no answer from the shell") + ") and no browser window opened. The address is: " + url + " Stand-in until this is fixed: open the Apex Web UI (http://localhost:8675) in your browser — links work there.");
-    });
-  } else {
-    var w2 = null;
-    try { w2 = window.open(url, "_blank"); } catch (e) {}
-    if (!w2) naviToast("That link could not be opened — the browser blocked the new window. The address is: " + url);
-  }
+function breakoutUrl(url) {
+  // v0.9.3e: the one test every breakout passes — an http(s)
+  // address whose origin is not this page's own. Same-origin
+  // (loopback/internal) navigation is NOT a breakout and
+  // never leaves the app; anything else that opens, opens in
+  // the system browser through the bridge (bridgeOpen).
+  try {
+    var u = new URL(String(url || ""), location.href);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+    if (u.origin === location.origin) return null;
+    return u.href;
+  } catch (e) { return null; }
 }
-// The GitHub section's webview tabs (Roadmap, Discussions): inside
-// the standalone shell the page gets its own native webview window
-// (the shell's open_github_window — a top-level load, which GitHub
-// serves). Outside the shell there is no window to give it and
-// GitHub refuses to be framed into a page, so this is a no-op and
-// the tab itself explains that and links out instead.
+function bridgeOpen(url, opts) {
+  // v0.9.3e (Alex's ruling, Live Test Three): anything that
+  // opens or breaks out of Apex opens in the REAL browser,
+  // and the open is the BRIDGE's act — the page asks the
+  // bridge (POST /api/open) and the bridge opens the seat's
+  // OS default browser. No webview discretion, no window.open
+  // from an async callback for a popup blocker to eat — the
+  // two ways the Row Account sign-in hop silently never
+  // opened on the operator's seat. The outcome is always
+  // reported: onOk when the bridge confirms the open; onFail
+  // (or the standing warning toast) with the bridge's named
+  // reason when it cannot.
+  opts = opts || {};
+  fetchJsonBounded("/api/open", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: url }) }).then(function (j) {
+    if (j && j.ok) { if (opts.onOk) opts.onOk(j); return; }
+    bridgeOpenFail(url, (j && j.error) || "the bridge could not open it", opts);
+  }).catch(function () { bridgeOpenFail(url, "the bridge did not answer the open request", opts); });
+}
+function bridgeOpenFail(url, why, opts) {
+  if (opts && opts.onFail) { opts.onFail(why); return; }
+  naviToast("That link could not be opened in your browser — " + why + ". The address is: " + url);
+}
+function openExternal(url, opts) {
+  // The one door out of the app. In live mode every breakout
+  // rides bridgeOpen; callers that own a surface pass
+  // onOk/onFail and report there (the Row Account card is
+  // the model), the rest land on the warning toast. In mock
+  // mode there is no bridge to ask, so the browser's own
+  // window is the stand-in — and a refused pop-up is still
+  // announced, never silent.
+  opts = opts || {};
+  if (CONFIG.backend === "live") { bridgeOpen(url, opts); return; }
+  var w = null;
+  try { w = window.open(url, "_blank"); } catch (e) {}
+  if (w) { if (opts.onOk) opts.onOk({ ok: true, simulated: true }); return; }
+  if (opts.onFail) { opts.onFail("no browser window opened (mock mode — the live bridge makes this open through the seat's own browser)"); return; }
+  naviToast("That link could not be opened — the browser blocked the new window. The address is: " + url);
+}
+// The GitHub section's Roadmap / Discussions tabs: their
+// content lives on GitHub — an external destination — so
+// (v0.9.3e) picking the tab is a breakout like any other and
+// rides the one mechanism. The shell-webview windows these
+// replace were the app shell's discretion; on the operator's
+// seat that discretion is exactly what failed.
 function openGithubPageWindow(page) {
-  if (!docsInShell()) return;
-  docsTauriInvoke("open_github_window", { page: page }).catch(function () {
-    // Issue #10's standing rule: in the desktop app, a link
-    // that fails to open ends at the one warning toast — the
-    // target address plus the Web UI stand-in — and
-    // openExternal is that toast. (One toast total: this
-    // replaces the plainer "shell did not answer" note.)
-    openExternal(page === "roadmap" ? NAVI_ROADMAP_URL : NAVI_REPO_URL + "/discussions");
-  });
+  openExternal(page === "roadmap" ? NAVI_ROADMAP_URL : NAVI_REPO_URL + "/discussions");
 }
-// One issue's own webview window (issue #24): clicking an issue in
-// the GitHub section opens its log the same way Roadmap and
-// Discussions open — a native window of the app, not the
-// open_external_url route. The dashboard passes only the issue
-// number; the shell validates it (digits only) and builds the
-// address itself. If the shell refuses even that, fall back to
-// openExternal, whose refusal toast tells the truth about it.
+// One issue's own page (issue #24): the same breakout — the
+// issue's address on GitHub, opened in the browser through
+// the bridge.
 function openGithubIssueWindow(number, url) {
-  docsTauriInvoke("open_github_window", { page: "issue:" + number }).catch(function () { openExternal(url); });
+  openExternal(url);
 }
-function ghDashboardSlice() { return { operatorName: CONFIG.operatorName || "", theme: CONFIG.theme || "", motion: CONFIG.motion || "", uiScale: Number(CONFIG.uiScale) || 1, operatorPicture: CONFIG.operatorPicture || "", operatorBadge: CONFIG.operatorBadge || "" }; }
+function ghDashboardSlice() { return { operatorName: CONFIG.operatorName || "", theme: CONFIG.theme || "", layout: CONFIG.layout || "", motion: CONFIG.motion || "", uiScale: Number(CONFIG.uiScale) || 1, operatorPicture: CONFIG.operatorPicture || "", operatorBadge: CONFIG.operatorBadge || "" }; }
 function ghPost(path, body, done) {
   fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) })
     .then(function (r) { return r.json(); })
@@ -255,10 +469,10 @@ function ghSignOut() {
   ghPost("/api/github/signout", {}, function () { githubState = null; ghSetMsg("Signed out — the token file is deleted. Navi herself never needed the sign-in.", false); fetchGithub(true); });
 }
 function ghBucketLine(label, b) {
-  if (!b) return "<p class='mono note-sm'>" + label + " — no GitHub response has reported limits yet</p>";
+  if (!b) return "<p class='mono' style='color:var(--dim);font-size:11px'>" + label + " — no GitHub response has reported limits yet</p>";
   var rs = "";
   if (b.reset) { var d = new Date(b.reset * 1000); rs = " · resets " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2); }
-  return "<p class='mono note-sm'>" + label + " — " + (b.remaining === null || b.remaining === undefined ? "?" : b.remaining) + " of " + b.limit + " left" + rs + "</p>";
+  return "<p class='mono' style='color:var(--dim);font-size:11px'>" + label + " — " + (b.remaining === null || b.remaining === undefined ? "?" : b.remaining) + " of " + b.limit + " left" + rs + "</p>";
 }
 function ghSaveBackupSettings() {
   var repoEl = document.getElementById("gh-repo");
@@ -276,7 +490,7 @@ function ghBackupNow() {
   if (CONFIG.backend !== "live") {
     if (!githubState.signedIn) { ghSetMsg("Backups need a GitHub sign-in first — Navi herself doesn't, but writing to GitHub does.", true); render(); return; }
     if (!githubState.backupItems.length) { ghSetMsg("Nothing is ticked — a backup with no essentials in it would restore an empty Navi.", true); render(); return; }
-    var snap = { takenAt: new Date().toISOString(), items: githubState.backupItems.slice(), soul: CONFIG.soul || "", memory: CONFIG.memory || "", operatorName: CONFIG.operatorName || "", theme: CONFIG.theme || "", motion: CONFIG.motion || "", uiScale: Number(CONFIG.uiScale) || 1 };
+    var snap = { takenAt: new Date().toISOString(), items: githubState.backupItems.slice(), soul: CONFIG.soul || "", memory: CONFIG.memory || "", operatorName: CONFIG.operatorName || "", theme: CONFIG.theme || "", layout: CONFIG.layout || "", motion: CONFIG.motion || "", uiScale: Number(CONFIG.uiScale) || 1 };
     try { localStorage.setItem("navi.github.snapshot", JSON.stringify(snap)); } catch (e) {}
     githubState.hasBackup = true; githubState.lastBackupAt = snap.takenAt;
     githubState.lastBackupFileCount = ghMockBackupFileCount(snap.items);
@@ -300,7 +514,7 @@ function ghImportPreview() {
     snap.items.forEach(function (id) {
       if (id === "soul") changes.push({ item: id, label: labelOf[id], detail: (CONFIG.soul || "") === snap.soul ? "Already matches the backup — nothing to change." : "Would replace the current Soul (" + (CONFIG.soul || "").length + " characters) with the backup's (" + snap.soul.length + " characters).", willChange: (CONFIG.soul || "") !== snap.soul });
       else if (id === "memory") changes.push({ item: id, label: labelOf[id], detail: (CONFIG.memory || "") === snap.memory ? "Already matches the backup — nothing to change." : "Would replace the current Memory (" + (CONFIG.memory || "").length + " characters) with the backup's (" + snap.memory.length + " characters).", willChange: (CONFIG.memory || "") !== snap.memory });
-      else if (id === "settings") { var d = []; if ((CONFIG.operatorName || "") !== snap.operatorName) d.push("operator name → " + (snap.operatorName || "Operator")); if ((CONFIG.theme || "") !== snap.theme) d.push("theme"); if ((CONFIG.motion || "") !== (snap.motion || "")) d.push("motion"); if ((Number(CONFIG.uiScale) || 1) !== (Number(snap.uiScale) || 1)) d.push("UI scale"); changes.push({ item: id, label: labelOf[id], detail: d.length ? "Would restore: " + d.join(" · ") + "." : "Already matches the backup — nothing to change.", willChange: !!d.length }); }
+      else if (id === "settings") { var d = []; if ((CONFIG.operatorName || "") !== snap.operatorName) d.push("operator name → " + (snap.operatorName || "Operator")); if ((CONFIG.theme || "") !== snap.theme) d.push("theme"); if ((CONFIG.layout || "") !== (snap.layout || "")) d.push("layout"); if ((CONFIG.motion || "") !== (snap.motion || "")) d.push("motion"); if ((Number(CONFIG.uiScale) || 1) !== (Number(snap.uiScale) || 1)) d.push("UI scale"); changes.push({ item: id, label: labelOf[id], detail: d.length ? "Would restore: " + d.join(" · ") + "." : "Already matches the backup — nothing to change.", willChange: !!d.length }); }
       else changes.push({ item: id, label: labelOf[id], detail: "Simulated in mock mode — the live bridge and the bench in the Apex space restore this essential in full.", willChange: false });
     });
     githubPreview = { ok: true, changes: changes, backedUpAt: snap.takenAt }; ghSetMsg("", false); render(); return;
@@ -316,8 +530,8 @@ function ghImportApply() {
     if (!snap) { ghSetMsg("No backup is on record yet.", true); render(); return; }
     if (snap.items.indexOf("soul") !== -1) CONFIG.soul = snap.soul;
     if (snap.items.indexOf("memory") !== -1) CONFIG.memory = snap.memory;
-    if (snap.items.indexOf("settings") !== -1) { CONFIG.operatorName = snap.operatorName; if (["dark", "light", "contrast", "nord", "terminal", "glass", "nocturne", "abyss", "casefile", "bloodmoon", "phosphor"].indexOf(snap.theme) !== -1) CONFIG.theme = snap.theme; if (snap.motion === "potato" || snap.motion === "full") CONFIG.motion = snap.motion; if ([1, 1.1, 1.25, 1.5].indexOf(Number(snap.uiScale)) !== -1) CONFIG.uiScale = Number(snap.uiScale); }
-    saveCfg(); applyTheme(); applyMotion(); applyUiScale(); refreshSeedGreeting();
+    if (snap.items.indexOf("settings") !== -1) { CONFIG.operatorName = snap.operatorName; if (["dark", "light", "contrast", "nord", "terminal", "glass", "nocturne", "abyss", "casefile", "bloodmoon", "phosphor", "lcars"].indexOf(snap.theme) !== -1) CONFIG.theme = snap.theme; if (snap.layout === "lcars" || snap.layout === "standard") CONFIG.layout = snap.layout; if (snap.motion === "potato" || snap.motion === "full") CONFIG.motion = snap.motion; if ([1, 1.1, 1.25, 1.5].indexOf(Number(snap.uiScale)) !== -1) CONFIG.uiScale = Number(snap.uiScale); }
+    saveCfg(); applyTheme(); applyMotion(); applyLayout(); applyUiScale(); refreshSeedGreeting();
     githubState.lastImportAt = new Date().toISOString();
     githubState.lastImportResult = "Imported the (simulated) backup from " + String(snap.takenAt).slice(0, 10) + " — documents and dashboard settings restored.";
     mockGithubSave();
@@ -330,12 +544,13 @@ function ghImportApply() {
       githubApplied = j;
       if (j.dashboard) {
         if (typeof j.dashboard.operatorName === "string") CONFIG.operatorName = j.dashboard.operatorName;
-        if (["dark", "light", "contrast", "nord", "terminal", "glass", "nocturne", "abyss", "casefile", "bloodmoon", "phosphor"].indexOf(j.dashboard.theme) !== -1) CONFIG.theme = j.dashboard.theme;
+        if (["dark", "light", "contrast", "nord", "terminal", "glass", "nocturne", "abyss", "casefile", "bloodmoon", "phosphor", "lcars"].indexOf(j.dashboard.theme) !== -1) CONFIG.theme = j.dashboard.theme;
+        if (j.dashboard.layout === "lcars" || j.dashboard.layout === "standard") CONFIG.layout = j.dashboard.layout;
         if (j.dashboard.motion === "potato" || j.dashboard.motion === "full") CONFIG.motion = j.dashboard.motion;
         if ([1, 1.1, 1.25, 1.5].indexOf(Number(j.dashboard.uiScale)) !== -1) CONFIG.uiScale = Number(j.dashboard.uiScale);
         if (typeof j.dashboard.operatorPicture === "string" && /^data:image\//.test(j.dashboard.operatorPicture) && j.dashboard.operatorPicture.length <= 420000) CONFIG.operatorPicture = j.dashboard.operatorPicture;
         if (typeof j.dashboard.operatorBadge === "string" && /^data:image\//.test(j.dashboard.operatorBadge) && j.dashboard.operatorBadge.length <= 420000) CONFIG.operatorBadge = j.dashboard.operatorBadge;
-        saveCfg(); applyTheme(); applyMotion(); applyUiScale(); refreshSeedGreeting();
+        saveCfg(); applyTheme(); applyMotion(); applyLayout(); applyUiScale(); refreshSeedGreeting();
       }
       // Her persona may have been restored under us — re-read it.
       fetch("/api/persona").then(function (r) { return r.json(); }).then(function (p) { if (p.soul) CONFIG.soul = p.soul; if (p.memory) CONFIG.memory = p.memory; }).catch(function () {});
@@ -344,6 +559,3 @@ function ghImportApply() {
     githubState = null; fetchGithub(true);
   });
 }
-var naviThinking = false;    // typing indicator while a reply is in flight
-var chatFocusWanted = false; // a chat send asked for the composer to take focus back
-var studioDraft = null;      // {file|null, name, description, code, output, files, active, folds, snapshot} in the editor

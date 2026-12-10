@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* page_send_harness.js — v0.9.2e page bench harness.
  *
- * Drives the REAL app/index.html script (extracted verbatim) in
+ * Drives the REAL dashboard scripts (index.html's, then app/js, in order) in
  * a Node vm context behind a permissive fake DOM and a scripted
  * fetch, and runs ONE scenario per process. The page's own
  * functions and state are the units under test — sendChat,
@@ -16,6 +16,7 @@
  */
 "use strict";
 const fs = require("fs");
+const path = require("path");
 const vm = require("vm");
 
 process.on("unhandledRejection", () => {});
@@ -1110,15 +1111,27 @@ const DRIVERS = {
 };
 
 async function main() {
+  // The page's scripts in document order, the way a browser runs
+  // them: index.html's inline script, then each <script src> file
+  // (app/js) as its own script in the one shared context, so a file
+  // that needs something only a later file declares fails here too.
   const html = fs.readFileSync(HTML_PATH, "utf8");
-  const m = html.match(/<script>([\s\S]*?)<\/script>/);
-  if (!m) { console.log(JSON.stringify({ scenario: SCENARIO, fatal: "no script block", results: [] })); process.exit(2); }
+  const scripts = [];
+  const tagRe = /<script(?:\s+src="([^"]+)")?\s*>([\s\S]*?)<\/script>/g;
+  let tm;
+  while ((tm = tagRe.exec(html)) !== null) {
+    if (tm[1]) scripts.push({ name: tm[1], code: fs.readFileSync(path.join(path.dirname(HTML_PATH), tm[1]), "utf8") });
+    else scripts.push({ name: "index.html (inline)", code: tm[2] });
+  }
+  if (!scripts.length) { console.log(JSON.stringify({ scenario: SCENARIO, fatal: "no script block", results: [] })); process.exit(2); }
   const ctx = buildContext(planFor(SCENARIO));
-  try {
-    vm.runInContext(m[1], ctx, { filename: "app-index-script.js" });
-  } catch (e) {
-    console.log(JSON.stringify({ scenario: SCENARIO, fatal: "page script failed to load: " + String(e && e.message || e) + " || " + String(e && e.stack || "").split("\n").slice(1, 4).join(" | "), results: [] }));
-    process.exit(2);
+  for (const s of scripts) {
+    try {
+      vm.runInContext(s.code, ctx, { filename: s.name });
+    } catch (e) {
+      console.log(JSON.stringify({ scenario: SCENARIO, fatal: "page script failed to load: " + s.name + ": " + String(e && e.message || e) + " || " + String(e && e.stack || "").split("\n").slice(1, 4).join(" | "), results: [] }));
+      process.exit(2);
+    }
   }
   const driver = DRIVER_PRELUDE + "\nglobalThis.__done = (async function () {\n" + (DRIVERS[SCENARIO] || "") + "\n})();\n";
   try {

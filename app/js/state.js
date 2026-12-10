@@ -1,118 +1,11 @@
 "use strict";
-// state.js: The navigation map, menu icons, and the app's shared state.
-// One of the app's classic scripts; index.html loads them in order
-// and they share one global scope.
+// state.js: The page's shared state: the current view and panes, engine and
+// bridge status, the chat route, chats and uploads, and the chip and
+// RAG catalogs.
 
-var NAV = ["Chat", "Chips", "ChipDeck", "RAG", "Vault", "DHD", "Mesh", "Federation", "GitHub", "Docs", "Settings", "Guardian"];
-// The grouped menu (0.1.9e Build 4): Chat pinned at the top; the
-// Apex | Network group (Federation / Mesh / DHD — Node and DHD both open
-// the DHD view, whose page holds the Node controls); the flat work
-// surfaces; and the Apex | Utilities drop-up at the foot. NAV keeps
-// every REACHABLE view key for the active-state sweep; NAV_GROUPS
-// drives what the menu renders, and the Memory view is retired —
-// its chats live on in the status pane's Chats tab (Build 6,
-// #108), its memory entries under Settings -> Operator (the
-// operator's file) and Settings -> Persona (hers).
-// Build 6 (#106): the Updater leaves the flat block for
-// Utilities. The drop-up's children paint above its header in
-// DOM order (the container is a plain column), so the child
-// list IS the on-screen reading order, top to bottom:
-// Settings, Updater, GitHub, Docs — verified in pixels by the
-// real-browser geometry gate, not just in the markup.
-// Apex | Navi (Build 6, #112, as amended by #113): her mind
-// and tools — Chips, ChipDeck, RAG. (Voice was drafted into
-// this group for one amendment and retired as a view by the
-// next; it lives in Settings → Voice now, and appears nowhere
-// in the menu.) Build 12 (#137): the Vault leaves the flat row
-// for the new Apex | Apps group, seated directly under Case
-// Files — the first app — because the desk and the casework
-// are one work surface now. Nav placement only: the Vault's
-// view, route and behavior are exactly as #134/#135 left them.
-var NAV_GROUPS = {
-  network: { label: "Apex | Network", children: [["Federation", "Federation"], ["Mesh", "Mesh"], ["DHD", "DHD"]] },
-  navi: { label: "Apex | Navi", children: [["Chips", "Chips"], ["ChipDeck", "ChipDeck"], ["RAG", "RAG"]] },
-  // Build 9: the Threat Intelligence section wears a new display
-  // name — The Wire — and the CTF Board's separate menu entry is
-  // retired into the CTFs tab inside it (the board's home now).
-  // Display only: the view keys (ThreatIntel, CTFBoard) and every
-  // internal name stay exactly as they were; only the labels moved.
-  apps: { label: "Apex | Apps", children: [["Case Files", "CaseFiles"], ["The Wire", "ThreatIntel"], ["Vault", "Vault"]] },
-  utilities: { label: "Apex | Utilities", children: [["Settings", "Settings"], ["GitHub", "GitHub"], ["Docs", "Docs"], ["Guardian", "Guardian"], ["Sync", "Sync"]] }
-};
-var NAV_FLAT = ["Chat"];
-// Display names (0.1.9e, issue #92; the pipe separator is Build 4):
-// the view keys stay what they have always been; the labels wear
-// the product line — Apex | DHD, Apex | Mesh.
-var NAV_LABELS = { DHD: "Apex | DHD", Mesh: "Apex | Mesh", Federation: "Apex | Federation" };
-function navLabel(name) { return NAV_LABELS[name] || name; }
-// Every menu option carries its own icon beside the label (the same
-// Lucide-style stroke set the Apex test bench uses). Collapsed
-// to its rail, the icon alone identifies the view.
-var NAV_ICON_PATHS = {
-  Chat: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
-  Voice: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>',
-  Chips: '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>',
-  Memory: '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/>',
-  RAG: '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>',
-  Vault: '<path d="M4 4a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6a2 2 0 0 1-2-2z"/><path d="M8 2v20"/><path d="M12 7h5"/><path d="M12 11h5"/>',
-  CaseFiles: '<path d="M4 7a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 7h16"/><circle cx="16.6" cy="15.6" r="3.1"/><path d="M19 18l2.4 2.4"/>',
-  Updater: '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
-  GitHub: '<path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/>',
-  Settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
-  Docs: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
-  Guardian: '<path d="M12 22s8-3.6 8-10V5l-8-3-8 3v7c0 6.4 8 10 8 10z"/><path d="M5.5 12h3.7l1.6-3.2 2.9 6.4 1.6-3.2h3.2"/>',
-  Sync: '<path d="M21 12a9 9 0 1 1-2.6-6.3"/><path d="M21 3v6h-6"/>',
-  // Threat Intelligence wears the radar — the standing watch, sweeping for
-  // what is coming (0.1.9 full release; the Center shipped in Build 15 with
-  // no entry here and its nav child rendered an empty frame — issue #168).
-  ThreatIntel: '<path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/><path d="M4 6h.01"/><path d="M2.29 9.62A10 10 0 1 0 21.31 8.35"/><path d="M16.24 7.76A6 6 0 1 0 8.23 16.67"/><path d="M12 18h.01"/><path d="M17.99 11.66A6 6 0 0 1 15.77 16.67"/><circle cx="12" cy="12" r="2"/><path d="m13.41 10.59 5.66-5.66"/>'
-};
-// The DHD glyph (build .74): the same dial the bench draws - an
-// outer ring, twelve plain wedge buttons, one large center circle.
-// Ring and wedges take currentColor, which the themes resolve like
-// the other nav icons (per-theme .nav-ico-dhd rules ride the theme
-// blocks); the center keeps its warm red-orange in every theme.
-function dhdGlyphSvg() {
-  var inner = "<circle cx='12' cy='12' r='11.2' fill='none' stroke='currentColor' stroke-width='1.6'/>";
-  for (var i = 0; i < 12; i++) {
-    var a0 = (i * 30 - 90 - 11) * Math.PI / 180, a1 = (i * 30 - 90 + 11) * Math.PI / 180;
-    var rO = 10.1, rI = 6.6;
-    var p = function (r, a) { return (12 + r * Math.cos(a)).toFixed(2) + " " + (12 + r * Math.sin(a)).toFixed(2); };
-    inner += "<path d='M " + p(rO, a0) + " A " + rO + " " + rO + " 0 0 1 " + p(rO, a1) + " L " + p(rI, a1) + " A " + rI + " " + rI + " 0 0 0 " + p(rI, a0) + " Z' fill='currentColor' stroke='none' opacity='0.9'/>";
-  }
-  inner += "<circle cx='12' cy='12' r='4.9' fill='#f4502a' stroke='none'/>";
-  return inner;
-}
-// The Mesh glyph (build .86's two-hexagon Hexlink, redrawn in
-// Build 6, #111): the HEX TRIO — three hexagon outlines in a
-// triangular cluster, one above and two below, edges just
-// touching, a node dot at each center. The operator's verdict
-// on the pair was that it read as a horizontal Venn diagram;
-// three is the mark. Same stroke family, same nav-ico-mesh
-// class, so the themes tune it the way they tune .nav-ico-dhd.
-function meshGlyphSvg() {
-  return "<path d='M12 3l3.72 2.15v4.3L12 11.6l-3.72-2.15V5.15z'/><path d='M7.6 10.1l3.72 2.15v4.3L7.6 18.7l-3.72-2.15v-4.3z'/><path d='M16.4 10.1l3.72 2.15v4.3l-3.72 2.15-3.72-2.15v-4.3z'/><circle cx='12' cy='7.3' r='1.15' fill='currentColor' stroke='none'/><circle cx='7.6' cy='14.4' r='1.15' fill='currentColor' stroke='none'/><circle cx='16.4' cy='14.4' r='1.15' fill='currentColor' stroke='none'/>";
-}
-// (Build 7, #126: the Node child's own glyph — Build 6's #111
-// server tower — retired with the rail child it was drawn for.
-// Apex Node keeps its DHD page and its Servers row; it simply
-// has no rail slot and therefore no rail glyph.)
-
-function chipdeckGlyphSvg() {
-  return "<circle cx='6.2' cy='5.4' r='1.9'/><circle cx='6.2' cy='12' r='1.9'/><circle cx='6.2' cy='18.6' r='1.9'/><path d='M9.4 3.6h9.1a1.9 1.9 0 0 1 1.9 1.9v13a1.9 1.9 0 0 1-1.9 1.9H9.4'/><path d='M15.9 8.2l3.1 4.6h-6.2z'/>";
-}
-function navIcon(name) {
-  if (name === "Apex | Network") return "<svg aria-hidden='true' focusable='false' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='2.5' y='3.5' width='19' height='7' rx='1.8'/><rect x='2.5' y='13.5' width='19' height='7' rx='1.8'/><circle cx='6.5' cy='7' r='1' fill='currentColor' stroke='none'/><circle cx='6.5' cy='17' r='1' fill='currentColor' stroke='none'/></svg>";
-  if (name === "Apex | Utilities") return "<svg aria-hidden='true' focusable='false' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M14.7 6.3a4.5 4.5 0 0 0-6 6L3 18l3 3 5.7-5.7a4.5 4.5 0 0 0 6-6L14 13l-3-3 3.7-3.7z'/></svg>";
-  if (name === "ChipDeck") return "<svg aria-hidden='true' focusable='false' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round' class='nav-ico-deck'>" + chipdeckGlyphSvg() + "</svg>";
-  if (name === "Mesh") return "<svg aria-hidden='true' focusable='false' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='nav-ico-mesh'>" + meshGlyphSvg() + "</svg>";
-  if (name === "Federation") return "<svg aria-hidden='true' focusable='false' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='nav-ico-fed'><circle cx='12' cy='5' r='2.6'/><circle cx='5' cy='18' r='2.6'/><circle cx='19' cy='18' r='2.6'/><path d='M10.2 7.2L6.6 15.6M13.8 7.2l3.6 8.4M7.6 18h8.8'/></svg>";
-  if (name === "Apex | Navi") return "<svg aria-hidden='true' focusable='false' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 2.5l2.3 7.2 7.2 2.3-7.2 2.3L12 21.5l-2.3-7.2-7.2-2.3 7.2-2.3z'/></svg>";
-  if (name === "Apex | Apps") return "<svg aria-hidden='true' focusable='false' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='3' width='8' height='8' rx='1.5'/><rect x='13' y='3' width='8' height='8' rx='1.5'/><rect x='3' y='13' width='8' height='8' rx='1.5'/><rect x='13' y='13' width='8' height='8' rx='1.5'/></svg>";
-  if (name === "DHD") return "<svg aria-hidden='true' focusable='false' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' class='nav-ico-dhd'>" + dhdGlyphSvg() + "</svg>";
-  return "<svg aria-hidden='true' focusable='false' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" + (NAV_ICON_PATHS[name] || "") + "</svg>";
-}
-var view = "Chat";
+// Build 3 (#210): the app opens to Home \u2014 the fused Wire
+// surface. Chat is one click down the rail, as it always was.
+var view = "ThreatIntel";
 var navClosed = false;
 // Menu group state (Build 6, #114 — supersedes Build 4's
 // expanded-by-default + persistence): every group starts
@@ -124,7 +17,7 @@ var navClosed = false;
 // own open/collapsed state is NOT part of this ruling: it
 // keeps its remembered behavior — see the navClosed read
 // below. The correction is recorded in the build report.)
-var navGroupsOpen = { systems: false, navi: false, apps: false, utilities: false };
+var navGroupsOpen = { systems: false, navi: false, apps: false, siem: false, utilities: false };
 try { localStorage.removeItem("navi.navGroups"); } catch (e) {}
 // The tabbed status pane (0.1.9e Build 6, issues #107/#108):
 // Status is the default pane — the first render and every
@@ -158,16 +51,29 @@ var statusHidden = true;
 // starts stopped ("Disconnected. Click to Connect."); only a successful
 // connect probe flips it to running. While stopped, chat is a plain
 // command line.
-var llama = { status: "stopped", endpoint: "http://localhost:8080", error: null };
-// Sudo session authentication: the sudo password lives ONLY in these
-// page variables — never in localStorage, never in the saved config.
-// Turning sudo off, or closing the page, forgets it. In live mode
-// sudo mode does not engage until the bridge has validated the
-// password once (/api/sudo/auth); mock mode is simulated and needs
-// no password.
-var sudoPassword = "";
-var sudoAuthed = false;
-var sudoAuthError = null;
+var llama = { status: "stopped", endpoint: "http://localhost:8080", error: null, modelState: "unreachable" };
+var engineLive = null; // v0.9.1e: the bridge's compact engine truth from the status poll — presence and chat mode judge her by her engine source, not the local llamafile alone
+// v0.9.2e (Live Test Two, Defect 2): has /api/status EVER
+// answered on this page load, and the boot driver's state.
+// Until the first answer lands, the page is in its designed
+// boot state — presence says "waking up", never "model
+// disconnected" — because the factory snapshot it booted
+// with is not a fact about the seat. statusFailStreak
+// counts consecutive failed acquisitions; bridgeUnreachable
+// is the NAMED state the boot driver reaches when its
+// bounded backoff is spent (it keeps knocking slowly after
+// that, so a late bridge still lands without a reload).
+var statusSeen = false;
+var statusFailStreak = 0;
+var bridgeUnreachable = false;
+var BOOT_STATUS_DELAYS = [300, 700, 1500, 3000, 6000]; // the boot driver's bounded backoff; past the bound it knocks at twice the last step
+var lastGoodView = null; // v0.9.2e: the last view whose pane built whole — render()'s fault-isolation anchor
+// Sudo mode (Build 3, #209): NO password lives in this page at
+// all. Arming happens in Settings \u2192 System \u2014 a masked prompt
+// whose value rides exactly one /api/sudo/arm request into the
+// bridge's "sudo -v" and is forgotten by both sides. The page's
+// only sudo truth is sudoState, read from /api/status; CONFIG.sudo
+// mirrors its enabled flag so chat payloads can ask for elevation.
 // Whether the Sudo Mode Warning dropdown is open — render() rebuilds
 // the status column, so the open state lives here, not on the element.
 var sudoWarnOpen = false;
@@ -200,16 +106,148 @@ try { var savedChatMode = localStorage.getItem("navi.chatMode"); if (savedChatMo
 function persistChatMode() { try { localStorage.setItem("navi.chatMode", chatMode); } catch (e) {} }
 // Navi Mesh (Ring 1, build .85): the per-chat local-only escape —
 // when latched, this chat session never borrows a paired machine.
-// Persisted per chat session exactly like the chat-mode latch.
-var meshLocal = false;
-try { meshLocal = localStorage.getItem("navi.meshLocal") === "1"; } catch (e) {}
-function persistMeshLocal() { try { localStorage.setItem("navi.meshLocal", meshLocal ? "1" : "0"); } catch (e) {} }
+// The chat's route (v0.4.1e, #228): the composer's pill is
+// the route control, and the BRIDGE is its one source of
+// truth — this page holds only the bridge's last answer for
+// the active chat (chatRoute), renders the face from it, and
+// asks the bridge to flip. Face, stored state, and the view
+// after a reload agree because all three read the same
+// answer; a refusal lands in chatRouteMsg ON the pill row and
+// the face does not move. (The pre-#228 "This chat only"
+// latch kept its state in this page's localStorage and could
+// disagree with the road the bridge actually took; that
+// latch is retired, and the bridge still honors a meshLocal
+// field from an older page caught mid-update.)
+var chatRoute = null;        // the bridge's /api/chat/route answer for chatRouteChatId
+var chatRouteChatId = null;  // the chat that answer belongs to
+var chatRouteMsg = "";       // a flip refusal, in the bridge's words, shown on the pill row
+function refreshChatRoute() {
+  var cid = activeChatId;
+  if (CONFIG.backend !== "live" || cid === null || cid === undefined) return;
+  chatRouteChatId = cid;
+  fetch("/api/chat/route?chatId=" + encodeURIComponent(cid)).then(function (r) { return r.json(); }).then(function (j) {
+    if (j && j.ok && String(activeChatId) === String(cid)) { chatRoute = j; if (view === "Chat") render(); }
+  }).catch(function () {});
+}
+function routeStops() {
+  // The stops a flip can land on, in cycle order, computed
+  // from the bridge's access table: Local always; Mesh when a
+  // paired machine can be borrowed from; one stop per joined
+  // federation with a borrowable member. A mode without
+  // access is never a stop — it cannot be flipped into.
+  var stops = [{ mode: "local" }];
+  var avail = (chatRoute && chatRoute.available) || { mesh: false, fedinets: [] };
+  if (avail.mesh) stops.push({ mode: "mesh" });
+  (avail.fedinets || []).forEach(function (f) { stops.push({ mode: "federation", fedinetId: f.id, name: f.name }); });
+  // v0.4.3e (#235): a chat carrying a stored route gains one
+  // final stop — Automatic — which hands the chat back to the
+  // precedence (the bridge clears the stored route; the face
+  // that lands is the automatic face). A chat with nothing
+  // stored is already automatic and has no such stop: there
+  // is nothing to hand back.
+  if (chatRoute && chatRoute.route) stops.push({ mode: "automatic" });
+  return stops;
+}
+function routePillHtml() {
+  if (!chatRoute) return "<button type='button' id='chat-route-pill' class='routepill' disabled aria-label='Loading this chat's route from the bridge'>Route…</button>";
+  var eff = chatRoute.effective || { mode: "local" };
+  var stored = chatRoute.route || null;
+  var avail = chatRoute.available || { mesh: false, fedinets: [] };
+  // v0.4.2e (#231): an effective route the bridge computed
+  // from the automatic precedence (nothing stored) is marked
+  // as what it is — an "Auto · " prefix and a dashed border —
+  // so an automatic face can never be mistaken for a route
+  // the operator chose, nor a chosen face for the default.
+  // The bridge's answer carries the distinction ("automatic");
+  // the face only renders it.
+  var auto = !!chatRoute.automatic;
+  // v0.9.2e: engine-governed — the bridge's answer says the
+  // seat's engine source (Local/None) governs this chat's
+  // sends, so the effective face is Local even with another
+  // route stored. The label names the governor, so the face
+  // never reads as the stored route's betrayal.
+  var governed = chatRoute.engineGoverned || null;
+  var cls = "routepill", face = "", label = "";
+  if (auto) cls += " routepill-auto";
+  // v0.4.3e (#236): the faces are one word — Local / Mesh /
+  // FediNet — so the pill fits the composer line on a phone
+  // instead of taking a row of its own. The long forms live
+  // in the descriptive label, which is also where a
+  // federation's NAME now rides (the green face no longer
+  // carries it): with several fedinets joined, the label is
+  // what tells them apart. The automatic mark is unchanged:
+  // an "Auto · " prefix and the dashed border.
+  if (eff.mode === "mesh") {
+    if (stored && stored.mode === "mesh" && !avail.mesh) {
+      face = "Mesh Unavailable"; cls += " routepill-na";
+      label = "This chat's route is the Mesh, but no paired machine can be borrowed from right now — replies answer locally until one can. Press to choose another route.";
+    } else if (auto) {
+      face = "Auto · Mesh"; cls += " routepill-mesh";
+      label = "Automatic route: Mesh — no federation road is available, so the automatic precedence (federation, then Mesh, then local) puts this chat on the pairwise Mesh. Press to choose a route yourself.";
+    } else {
+      face = "Mesh"; cls += " routepill-mesh";
+      label = "Route: Mesh — this chat's model work borrows over the pairwise Mesh. Press to change the route; the cycle's last stop, Automatic, hands the chat back to the automatic precedence.";
+    }
+  } else if (eff.mode === "federation") {
+    var fed = null;
+    (avail.fedinets || []).forEach(function (f) { if (f.id === eff.fedinetId) fed = f; });
+    if (fed) {
+      face = (auto ? "Auto · " : "") + "FediNet"; cls += " routepill-fed";
+      label = auto
+        ? "Automatic route: FediNet — " + fed.name + " — the automatic precedence (federation, then Mesh, then local) puts this chat on that federation while a member can be borrowed from. Press to choose a route yourself."
+        : "Route: FediNet — " + fed.name + " — this chat's model work borrows through that federation. Press to change the route; the cycle's last stop, Automatic, hands the chat back to the automatic precedence.";
+    } else {
+      face = "FediNet Unavailable"; cls += " routepill-na";
+      label = "This chat's federation route is not available right now — replies answer locally. Press to choose another route.";
+    }
+  } else if (auto) {
+    face = "Auto · Local";
+    label = "Automatic route: Local — no federation or Mesh road is available, so the automatic precedence (federation, then Mesh, then local) answers on this machine. Press to choose a route yourself.";
+  } else {
+    face = "Local";
+    label = governed
+      ? "Route: Local — this seat's engine source is " + (governed === "none" ? "None" : "Local") + ", so sends resolve on this machine whatever route is stored for this chat. The stored route is untouched and rules again when the engine source changes (Settings \u2192 Engine). Press to change the stored route."
+      : "Route: Local — this chat's model work runs on this machine. Press to change the route; the cycle's last stop, Automatic, hands the chat back to the automatic precedence.";
+  }
+  var h = "<button type='button' id='chat-route-pill' class='" + cls + "' aria-label='" + esc(label) + "' title='" + esc(label) + "'>" + esc(face) + "</button>";
+  if (chatRouteMsg) h += "<span class='route-msg' role='status'>" + esc(chatRouteMsg) + "</span>";
+  return h;
+}
+function cycleChatRoute() {
+  if (!chatRoute) return;
+  var stops = routeStops();
+  var eff = chatRoute.effective || { mode: "local" };
+  var idx = -1;
+  for (var i = 0; i < stops.length; i++) {
+    if (stops[i].mode === eff.mode && (eff.mode !== "federation" || stops[i].fedinetId === eff.fedinetId)) { idx = i; break; }
+  }
+  var next = stops[(idx + 1) % stops.length];
+  if (!next) return;
+  if (next.mode === eff.mode && next.fedinetId === eff.fedinetId) return;
+  chatRouteMsg = "";
+  fetch("/api/chat/route", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ chatId: activeChatId, route: next }) }).then(function (r) { return r.json(); }).then(function (j) {
+    if (j && j.ok) {
+      chatRoute = j; chatRouteChatId = activeChatId;
+      // v0.4.3e (#235): the return to automatic is NAMED on
+      // the pill row, the way a refusal is — the operator
+      // sees the hand-back land, not just a face change.
+      if (next.mode === "automatic") chatRouteMsg = "Handed back to Automatic — no route is stored for this chat; the precedence (federation, then Mesh, then local) routes it again.";
+      // v0.9.2e: a flip that lands while the engine source
+      // governs is NAMED on the pill row — the route stored,
+      // the face honestly unmoved, the reason on the same
+      // card. Never a silent snap-back.
+      else if (j.engineGoverned) chatRouteMsg = "Stored — but this seat's engine source is " + (j.engineGoverned === "none" ? "None" : "Local") + ", so sends stay on this machine until the source changes in Settings \u2192 Engine.";
+    }
+    else chatRouteMsg = (j && j.error) || "The bridge refused that route — the route is unchanged.";
+    render();
+  }).catch(function () { chatRouteMsg = "The bridge did not answer — the route is unchanged."; render(); });
+}
 var meshBorrowNoticed = false;  // the first-borrow notice fires once per page session
 var meshPrivacyAcked = false;   // the first-enable borrowing privacy copy, seen and saved past
 try { meshPrivacyAcked = localStorage.getItem("navi.meshPrivacyAck") === "1"; } catch (e) {}
 // Her voice: the last /api/voice answer (settings + engine
 // availability), the live call as this page drives it (turns mirror
-// the bridge's record), and the open mic. In mock mode
+// the bridge's record), and the push-to-talk recorder. In mock mode
 // the call is simulated with the browser's own speech synthesis and
 // the mock chat brain — labeled as such, never passed off as the
 // real engines.
@@ -315,38 +353,14 @@ var callState = "idle";      // idle | listening | thinking | speaking
 var callTimer = null;
 var callSeconds = 0;
 var callStarting = false;    // a /api/voice/call/start request is in flight
-var mediaStream = null;      // the open mic: for a whole call, or one chat take
-// Talking to her (voice.js): the take being recorded, the key or
-// button holding it, the call's listening state, the mic meter,
-// and her interruptible speech.
-var talkTake = null;         // {rec, chunks, target, how: hold|tap|auto, ...} while recording
-var talkHold = null;         // {src: space|pointer, target, at, up} while Space or the mic button is held
-var talkBusy = 0;            // chat takes being transcribed
-var callMuted = false;
-var callMicOff = false;      // the mic failed on this call; it hears typing only
-var callHear = "";           // "" | "speech" | "transcribing": what the call's listening is doing
-var callTurnSeq = 0;         // bumps per turn; a reply to a turn you've talked over isn't read out
-var micCtx = null;           // the session's AudioContext, for the meter
-var micMeter = null;         // {src, an, mute, buf, timer, last} while the mic is open
-var micLevel = 0;            // 0..1, the open mic's smoothed level
-var micNoise = 0.006;        // the room's noise floor, as the voice-activity check learns it
-var micOpening = null;       // the getUserMedia promise in flight
-var micEpoch = 0;            // bumps when the mic closes, so a stream that opens late is dropped
-var speechGen = 0;           // bumps when her speech is cut off
-var speechAudio = null;      // the <audio> playing her current line
-var speechAudioDone = null;  // ends that line's promise early
+var mediaRecorder = null;
+var mediaChunks = [];
+var mediaStream = null;
+var pttBridge = false;       // v0.9.6e: in the standalone window the BRIDGE holds the mic (bridge-side recording in flight) — WebKitGTK's MediaRecorder hands this page zero-byte recordings from a live stream, so the shell road never constructs one
+var pttShell = false;        // v0.10.0e: in the Python shell the SHELL holds the mic (shell-side recording in flight) — the shell's own recorder helper captures, the bridge only transcribes
+var pttTarget = null;        // "call" — where a recording goes (the composer's own mic retired in v0.6.20e, #364; the call's Push to talk is the one voice door)
 var speakQueue = [];
 var speakPlaying = false;
-// Bridge build handshake: bridge.py reports its build stamp from
-// /api/status. This page carries the stamp of the package build it
-// shipped in. A mismatch means the process answering on the bridge
-// port is an older bridge that was never restarted after a reinstall
-// — it serves this (new) dashboard from disk while running old code,
-// which is exactly how chat 400s and sudo-auth 404s present. The
-// status column says so, loudly, instead of leaving the operator to
-// decode bare error strings.
-var BRIDGE_BUILD = "2026-11-14.12";
-var SHIPPED_BUILD_SEQ = 12;
 var BRIDGE_PORT = 8675;
 var bridgeStale = false;
 var pageStale = false;   // build .91: the reverse mismatch — this PAGE is older than the bridge answering (an update landed under an open dashboard); the status column offers a reload
@@ -385,7 +399,7 @@ var docs = [];
 // was reached). Nothing here is simulated: in Mock backend
 // mode no check runs at all (checks go through the live bridge),
 // and the view says so.
-var updater = { state: "idle", channel: (typeof CONFIG !== "undefined" && CONFIG.updaterChannel) || "stable", latest: "", releaseName: "", releaseUrl: "", publishedAt: "", prerelease: false, buildSeq: null, currentBuildSeq: SHIPPED_BUILD_SEQ, bgTag: "", assetName: "", assetSize: 0, notes: "", notesSource: "", currentRelease: null, error: "", stageError: "", stagedDir: "", command: "", step: "", fromLabel: "", toLabel: "", applyError: "", tailFailure: "", pollTimer: null, diagnoseCommand: "" };
+var updater = { state: "idle", channel: (typeof CONFIG !== "undefined" && CONFIG.updaterChannel) || "stable", latest: "", releaseName: "", releaseUrl: "", publishedAt: "", prerelease: false, buildSeq: null, currentBuildSeq: SHIPPED_BUILD_SEQ, bgTag: "", assetName: "", assetSize: 0, notes: "", notesSource: "", currentRelease: null, error: "", stageError: "", stagedDir: "", command: "", step: "", fromLabel: "", toLabel: "", applyError: "", tailFailure: "", pollTimer: null, diagnoseCommand: "", rollbackPoint: null, rollbackOffer: "", managedBy: "", handoffNote: "", handoffCommand: "" };
 // Whether the channel on screen is the operator's own pick
 // (Build 2): the bridge stamps a panel choice as explicit and
 // reports both the effective channel and the stamp on
@@ -439,24 +453,24 @@ var chipReadmeEd = {};       // chip file -> README editor state
 function repoSlug(n) { return String(n || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "repo"; }
 function pubPanelHtml(pub, kind, key) {
   if (!pub || !pub.open) return "";
-  var h = "<div class='mt-8 divider-top pt-8'>";
+  var h = "<div style='margin-top:8px;border-top:1px solid var(--border);padding-top:8px'>";
   if (!githubState || !githubState.signedIn) {
-    h += "<span class='text-sm'>Publish to GitHub needs a GitHub sign-in — sign in under <b>Settings → GitHub &amp; Backup</b>, or use <b>Export for GitHub</b> and upload the ZIP yourself.</span>";
+    h += "<span style='font-size:12px'>Publish to GitHub needs a GitHub sign-in — sign in under <b>Settings → GitHub &amp; Backup</b>, or use <b>Export for GitHub</b> and upload the ZIP yourself.</span>";
   } else {
-    h += "<label class='text-sm'>Repo name <input class='mono' data-pubrepo='" + kind + ":" + esc(key) + "' value='" + esc(pub.repo || "") + "' style='width:220px' aria-label='Repository name'></label> <button class='act' data-pubgo='" + kind + ":" + esc(key) + "'" + (pub.busy ? " disabled" : "") + ">" + (pub.busy ? "Publishing…" : "Publish") + "</button>";
-    h += "<br><span class='note'>Navi does the whole chain: creates the repo if it is new (public — the catalog only finds public repos), sets the topic automatically, uploads the same files the export builds, then creates the tag and publishes the release with the cartridge picture attached. Nothing is left to do on GitHub.</span>";
+    h += "<label style='font-size:12px'>Repo name <input class='mono' data-pubrepo='" + kind + ":" + esc(key) + "' value='" + esc(pub.repo || "") + "' style='width:220px' aria-label='Repository name'></label> <button class='act' data-pubgo='" + kind + ":" + esc(key) + "'" + (pub.busy ? " disabled" : "") + ">" + (pub.busy ? "Publishing…" : "Publish") + "</button>";
+    h += "<br><span style='color:var(--dim);font-size:12px'>Navi does the whole chain: creates the repo if it is new (public — the catalog only finds public repos), sets the topic automatically, uploads the same files the export builds, then creates the tag and publishes the release with the cartridge picture attached. Nothing is left to do on GitHub.</span>";
   }
-  if (pub.msg) h += "<br><span class='text-sm t-ok'>" + esc(pub.msg) + (pub.url ? " <a class='ghost' href='" + esc(pub.url) + "' target='_blank' rel='noreferrer'>Open the repo</a>" : "") + "</span>";
-  if (pub.err) h += "<br><span class='text-sm t-warn'>" + esc(pub.err) + "</span>";
+  if (pub.msg) h += "<br><span style='font-size:12px;color:#34d399'>" + esc(pub.msg) + (pub.url ? " <a class='ghost' href='" + esc(pub.url) + "' target='_blank' rel='noreferrer'>Open the repo</a>" : "") + "</span>";
+  if (pub.err) h += "<br><span style='font-size:12px;color:var(--am)'>" + esc(pub.err) + "</span>";
   return h + "</div>";
 }
 function readmeEdHtml(ed, kind, key) {
   if (!ed || !ed.open) return "";
-  var h = "<div class='mt-8 divider-top pt-8'><b class='text-sm'>README.md</b> <span class='note'>" + (ed.edited ? "your edited version — it ships in the export and the upload alike" : "the generated version") + "</span>";
-  if (ed.loading) h += "<br><span class='note'>Loading the README…</span>";
-  else if (ed.preview) h += "<div class='md mt-6' style='border:1px solid var(--line);border-radius:6px;padding:10px 12px;max-height:280px;overflow:auto'>" + mdToHtml(ed.text || "") + "</div>";
-  else h += "<div class='mded mt-6'><pre aria-hidden='true'>" + highlightMd(ed.text || "") + "\n</pre><textarea data-readmearea='" + kind + ":" + esc(key) + "' spellcheck='false' aria-label='README markdown editor'>" + esc(ed.text || "") + "</textarea></div>";
-  h += "<div class='mt-6'><button class='ghost' data-readmepreview='" + kind + ":" + esc(key) + "'>" + (ed.preview ? "Back to editing" : "Preview") + "</button> <button class='act' data-readmesave='" + kind + ":" + esc(key) + "'>Save README</button> <button class='ghost' data-readmerestore='" + kind + ":" + esc(key) + "'>Restore generated README</button> <button class='ghost' data-readmeclose='" + kind + ":" + esc(key) + "'>Close</button>" + (ed.msg ? " <span class='text-sm t-ok'>" + esc(ed.msg) + "</span>" : "") + (ed.err ? " <span class='text-sm t-warn'>" + esc(ed.err) + "</span>" : "") + "</div></div>";
+  var h = "<div style='margin-top:8px;border-top:1px solid var(--border);padding-top:8px'><b style='font-size:12px'>README.md</b> <span style='color:var(--dim);font-size:12px'>" + (ed.edited ? "your edited version — it ships in the export and the upload alike" : "the generated version") + "</span>";
+  if (ed.loading) h += "<br><span style='color:var(--dim);font-size:12px'>Loading the README…</span>";
+  else if (ed.preview) h += "<div class='md flip-scroll' data-readmepress='" + kind + ":" + esc(key) + "' title='Press inside the text to edit' style='border:1px solid var(--line);border-radius:6px;padding:10px 12px;max-height:280px;overflow:auto;margin-top:6px;cursor:text'>" + mdToHtml(ed.text || "") + "</div>";
+  else h += "<div class='mded' style='margin-top:6px'><pre aria-hidden='true'>" + highlightMd(ed.text || "") + "\n</pre><textarea data-readmearea='" + kind + ":" + esc(key) + "' spellcheck='false' aria-label='README markdown editor'>" + esc(ed.text || "") + "</textarea></div>";
+  h += "<div style='margin-top:6px'><button class='act' data-readmesave='" + kind + ":" + esc(key) + "'>Save README</button> <button class='ghost' data-readmerestore='" + kind + ":" + esc(key) + "'>Restore generated README</button> <button class='ghost' data-readmeclose='" + kind + ":" + esc(key) + "'>Close</button>" + (ed.msg ? " <span style='font-size:12px;color:#34d399'>" + esc(ed.msg) + "</span>" : "") + (ed.err ? " <span style='font-size:12px;color:var(--am)'>" + esc(ed.err) + "</span>" : "") + "</div></div>";
   return h;
 }
 var ragEdit = null;          // {slug, sourceKey} while RAG Studio edits an existing pack

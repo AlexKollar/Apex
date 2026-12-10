@@ -1,7 +1,6 @@
 "use strict";
-// chats.js: Studio and workflow state, chats, server-side chats, account sync.
-// One of the app's classic scripts; index.html loads them in order
-// and they share one global scope.
+// chats.js: Studio and workflow state, the greeting, and chats: seeding, local
+// persistence and the server-side chat store.
 
 var studioFocus = false;     // studio focus mode (Build 13, #146 — the Vault's #135 idiom; replaces the retired editor fullscreen)
 var studioPane = "code";     // phone pane state (Build 13, #146): code | test — Face is the collapsible strip, not a pane
@@ -96,6 +95,21 @@ if (!chats) seedChats();
   var act = chats.filter(function (c) { return c.id === activeChatId; })[0] || chats[0];
   activeChatId = act.id; messages = act.messages;
 })();
+/* ------------- Server-chats state (declared early, #182) ------------- */
+// v0.4.6e (#182): these three lived BELOW the startup block
+// that follows — in the "Server-side chats" section, some 40
+// lines after the refreshSeedGreeting() call below. var hoists
+// the NAME, not the assignment: on any load where the stored
+// greeting re-rendered (or the retired seed docs were stripped),
+// refreshSeedGreeting → persist → stampChatActivity reached
+// chatStampSeen while it was still undefined and the whole
+// script died on the TypeError — the dashboard blank on every
+// reload after the first visit, exactly as field-reported.
+// The state now stands above every call that can reach it.
+var chatsServerReady = false;  // the store has answered once
+var chatsSyncTimer = null;
+var chatStampSeen = {};        // chat id -> last seen message count
+
 // A greeting persisted by an earlier build — under the retired
 // Hello_Name() placeholder or a previously selected name — is still
 // the untouched seed, so it re-renders under the current selection
@@ -116,7 +130,7 @@ refreshSeedGreeting();
   var kept = docs.filter(function (d) { return !SEEDS.some(function (s) { return d.title === s.title && d.body === s.body; }); });
   if (kept.length !== docs.length) { docs = kept; persist(); }
 })();
-function activeChat() { return chats.filter(function (c) { return c.id === activeChatId; })[0] || chats[0]; }
+function activeChat() { return chats.filter(function (c) { return String(c.id) === String(activeChatId); })[0] || chats[0]; }
 function persist() {
   stampChatActivity();
   try {
@@ -129,6 +143,11 @@ function persist() {
   // store of record is the bridge's, and every persist writes
   // through to it (debounced; a no-op until the store answers).
   chatsWriteThrough();
+  // v0.5.1e (#256): the seat writes through the same way — her
+  // memory entries, the operator's name, picture and badge are
+  // the bridge's record, and a change (or a forget) rides up on
+  // the persist that made it, not on the next session's note.
+  seatWriteThrough();
 }
 
 /* ---------------- Server-side chats (Build 12, #139) ---------------- */
@@ -139,10 +158,13 @@ function persist() {
 // install (this window, a DHD session, another browser) therefore
 // opens the same threads. Uploads follow chats: their index rides
 // in the same sync payload.
-var chatsServerReady = false;  // the store has answered once
-var chatsSyncTimer = null;
-var chatStampSeen = {};        // chat id -> last seen message count
 function stampChatActivity() {
+  // #182: belt and braces — the declarations stand above the
+  // startup block now, but this function is on persist()'s
+  // path and persist() is called from all over the file; an
+  // uninitialized map must never be able to kill the page
+  // again, whatever order future edits leave behind.
+  if (typeof chatStampSeen === "undefined" || !chatStampSeen) chatStampSeen = {};
   chats.forEach(function (c) {
     var n = (c.messages || []).length;
     if (chatStampSeen[c.id] !== undefined && chatStampSeen[c.id] !== n) c.updatedAt = Date.now();
@@ -156,12 +178,64 @@ function chatsSyncPayload() {
 }
 function chatsWriteThroughNow() {
   if (CONFIG.backend !== "live" || !chatsServerReady) return;
-  fetch("/api/chats/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(chatsSyncPayload()) }).catch(function () {});
+  // v0.7.10e (#435): the response is read now — a convergence
+  // event (a diverged copy parked, a record kept over an
+  // omission) leaves its scar on the Chats pane, in the
+  // affected seat, until a clean write-through clears it.
+  fetch("/api/chats/sync", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(chatsSyncPayload()) }).then(function (r) { return r.json(); }).then(function (j) {
+    var scar = (j && j.scar && j.scar.length) ? j.scar.join(" ") : "";
+    if (scar !== chatsScarMsg) { chatsScarMsg = scar; render(); }
+  }).catch(function () {});
 }
 function chatsWriteThrough() {
   if (CONFIG.backend !== "live" || !chatsServerReady) return;
   if (chatsSyncTimer) clearTimeout(chatsSyncTimer);
   chatsSyncTimer = setTimeout(function () { chatsSyncTimer = null; chatsWriteThroughNow(); }, 350);
+}
+// v0.7.0e (#380, #381): live surface convergence. Hydration
+// alone left an already-open surface (the app window, a DHD
+// session — the same page at two doors) displaying whatever it
+// loaded with: a /cls landed at the store and the store's door
+// enforced it, yet the other surface kept showing the logs
+// (#380); her reply, generated after that surface opened, never
+// arrived there at all, while the operator's turn "arrived" by
+// the accident of his opening the surface after asking (#381).
+// The store is of record and its door enforces clear epochs
+// and tombstones, so re-reading and adopting its set can never
+// resurrect a cleared thread — convergence is safe by the
+// door's law, and the adoption path below is shared by the
+// load-time hydrate and every converge tick.
+var chatsConvergeFailing = false;  // a failure streak is named once
+var chatsStaleNote = "";
+var CHATS_STALE_NOTE = "This surface couldn't reach the store \u2014 showing the last known copy; a clear or reply elsewhere may not show here yet.";
+function chatsStaleNoteApply() { var n = document.getElementById("hist-note"); if (n) n.textContent = chatsStaleNote || ""; }
+function adoptChatsPayload(j, keepActiveInFlight) {
+  // Adopt the store's set wholesale; returns true when the
+  // visible set changed. keepActiveInFlight defers the ACTIVE
+  // chat's adoption (the local in-flight copy stands) while a
+  // generation is running — the next tick settles it. A chat
+  // held locally but absent from the store was cleared or
+  // deleted at another door and is dropped with the set —
+  // except the deferred active chat, which is carried over.
+  var before = JSON.stringify(chats || []) + "|" + String(activeChatId);
+  var incoming = j.chats.map(function (c) {
+    var n = Number(c.id);
+    if (!isNaN(n) && String(n) === String(c.id)) c.id = n;
+    return c;
+  });
+  if (keepActiveInFlight && chats) {
+    var localActive = chats.filter(function (c) { return String(c.id) === String(activeChatId); })[0];
+    if (localActive) {
+      var idx = -1;
+      incoming.forEach(function (c, i) { if (String(c.id) === String(activeChatId)) idx = i; });
+      if (idx >= 0) incoming[idx] = localActive; else incoming.push(localActive);
+    }
+  }
+  chats = incoming;
+  if (Array.isArray(j.uploads)) uploads = j.uploads;
+  var act = chats.filter(function (c) { return c.id === activeChatId; })[0] || chats[0];
+  if (act) { activeChatId = act.id; messages = act.messages; }
+  return (JSON.stringify(chats || []) + "|" + String(activeChatId)) !== before;
 }
 function hydrateChatsFromServer() {
   if (CONFIG.backend !== "live") return;
@@ -169,14 +243,7 @@ function hydrateChatsFromServer() {
     if (!j || !Array.isArray(j.chats)) return;
     chatsServerReady = true;
     if (j.chats.length) {
-      chats = j.chats.map(function (c) {
-        var n = Number(c.id);
-        if (!isNaN(n) && String(n) === String(c.id)) c.id = n;
-        return c;
-      });
-      if (Array.isArray(j.uploads)) uploads = j.uploads;
-      var act = chats.filter(function (c) { return c.id === activeChatId; })[0] || chats[0];
-      activeChatId = act.id; messages = act.messages;
+      adoptChatsPayload(j, false);
       stampChatActivity();
       persist();
       if (view === "Chat") render();
@@ -188,88 +255,35 @@ function hydrateChatsFromServer() {
     }
   }).catch(function () {});
 }
-
-/* ------------- Account sync via the Operator Badge (#136) ------------- */
-// The Badge is a pointer and a trigger, never an authenticator:
-// slotting it asks the bridge to pull the latest GitHub backup and
-// lay the per-item preview on a live operation card in Chat. The
-// GitHub sign-in is the only key; signed out, the flow stops at
-// its first step and fetches nothing. Nothing is applied until
-// the operator confirms on the card.
-function adoptDashboardSlice(d) {
-  if (!d) return;
-  if (typeof d.operatorName === "string") CONFIG.operatorName = d.operatorName;
-  if (["dark", "light", "contrast", "nord", "terminal", "glass", "nocturne", "abyss", "casefile", "bloodmoon", "phosphor"].indexOf(d.theme) !== -1) CONFIG.theme = d.theme;
-  if (d.motion === "potato" || d.motion === "full") CONFIG.motion = d.motion;
-  if ([1, 1.1, 1.25, 1.5].indexOf(Number(d.uiScale)) !== -1) CONFIG.uiScale = Number(d.uiScale);
-  if (typeof d.operatorPicture === "string" && /^data:image\//.test(d.operatorPicture) && d.operatorPicture.length <= 420000) CONFIG.operatorPicture = d.operatorPicture;
-  if (typeof d.operatorBadge === "string" && /^data:image\//.test(d.operatorBadge) && d.operatorBadge.length <= 420000) CONFIG.operatorBadge = d.operatorBadge;
-  saveCfg(); applyTheme(); applyMotion(); applyUiScale(); refreshSeedGreeting();
+function chatsLiveConverge() {
+  // One re-read of the store, adopting its set (see above).
+  // Live backend only, and only once the store has answered
+  // (chatsServerReady). A pending write-through skips the tick
+  // wholesale — adopting our own half-landed state back would
+  // fight the write that is carrying it.
+  if (CONFIG.backend !== "live" || !chatsServerReady) return;
+  if (chatsSyncTimer) return;
+  if (typeof document !== "undefined" && document.hidden) return;
+  fetch("/api/chats").then(function (r) { return r.json(); }).then(function (j) {
+    if (!j || !Array.isArray(j.chats)) throw new Error("bad payload");
+    chatsConvergeFailing = false;
+    chatsStaleNote = "";
+    if (!j.chats.length) { chatsStaleNoteApply(); return; }
+    var changed = adoptChatsPayload(j, !!naviThinking);
+    try { localStorage.setItem("navi.chats", JSON.stringify(chats)); localStorage.setItem("navi.activeChat", String(activeChatId)); } catch (e) {}
+    if (changed && view === "Chat") render(); else chatsStaleNoteApply();
+  }).catch(function () {
+    // v0.7.0e (#381): a surface that cannot reach the store
+    // says so — named once per failure streak in the hint
+    // row's #hist-note, never a modal, never silent. The next
+    // successful converge clears it.
+    if (!chatsConvergeFailing) {
+      chatsConvergeFailing = true;
+      chatsStaleNote = CHATS_STALE_NOTE;
+      if (view === "Chat") render(); else chatsStaleNoteApply();
+    }
+  });
 }
-// The badge slot intake (Build 13, issues #150 + #136): ONE
-// implementation shared by both Settings rooms — the Operator
-// card's slot and the GitHub Account sync card's slot read a
-// badge picture file, parse its navi-badge payload, and set
-// the SAME single badge state (CONFIG.operatorBadge) the
-// account sync consumes. Anything that is not an operator
-// badge is refused in plain words, and the badge held on this
-// machine — if any — is left exactly as it was.
-function badgeSlotFile(file, done) {
-  if (!file) { done(false, ""); return; }
-  var rd = new FileReader();
-  rd.onload = function () {
-    var url = String(rd.result || "");
-    var payload = badgeParse(url);
-    if (!payload) { done(false, "That file is not an Operator Badge — no navi-badge payload with kind \"operator-badge\" inside it. The badge held on this machine is untouched."); return; }
-    if (url.length > 420000) { done(false, "That badge picture is too large to keep — the badge state caps at the size a settings backup carries. The badge held on this machine is untouched."); return; }
-    CONFIG.operatorBadge = url;
-    saveCfg();
-    done(true, "Badge slotted — it says " + (payload.name || "(no name)") + (payload.node ? ", minted on node " + payload.node : "") + ". This machine holds one badge state, and the account sync uses this same badge.");
-  };
-  rd.onerror = function () { done(false, "That file could not be read — the badge held on this machine is untouched."); };
-  rd.readAsDataURL(file);
-}
-function ghBadgeSync() {
-  if (CONFIG.backend !== "live") { ghSetMsg("Account sync runs against the live bridge — mock mode simulates backups themselves, not the pull.", false); render(); return; }
-  if (!githubState || !githubState.signedIn) { ghSetMsg("Sign in first — the badge points, but the GitHub sign-in is the only key. Nothing was fetched.", true); render(); return; }
-  if (badgeSyncBusy) return;
-  badgeSyncBusy = true;
-  // Build 13 (#136, the field round): the pull's progress and
-  // verdict live on the operation card in Chat, so pressing
-  // the button goes there AT PRESS TIME — Settings never sits
-  // spinning on a fetch whose answer lands in another room.
-  // The start carries a 45-second timeout: a bridge that does
-  // not answer in time fails in plain words in both rooms and
-  // frees the button (the bridge may still finish its pull;
-  // if its card lands, it is live in Chat, and nothing ever
-  // applies without a confirm on the card).
-  ghSetMsg("Pulling the latest backup — its preview and its confirm live on the sync card in Chat.", false);
-  goView("Chat");
-  var ctl = (typeof AbortController !== "undefined") ? new AbortController() : null;
-  var timer = ctl ? setTimeout(function () { ctl.abort(); }, 45000) : null;
-  fetch("/api/github/badge-sync/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dashboard: ghDashboardSlice() }), signal: ctl ? ctl.signal : undefined })
-    .then(function (r) { return r.json(); })
-    .then(function (j) {
-      if (timer) clearTimeout(timer);
-      badgeSyncBusy = false;
-      var intro = j && j.ok
-        ? "Your badge pointed the way and the sign-in did the unlocking — the latest backup's preview is on the card below. Nothing lands until you confirm it there; a thread both machines moved on will arrive whole, as a dated sibling, never merged away."
-        : "The badge sync stopped at its first step — the card below has the reason, in plain words.";
-      ghSetMsg(j && j.ok ? "The latest backup's preview is on the sync card in Chat — nothing lands until you confirm there." : "The badge sync stopped at its first step — the card in Chat has the reason, in plain words.", !(j && j.ok));
-      messages.push({ who: "NAVI", text: intro, exec: null, operation: (j && j.operation) || null });
-      persist();
-      if (view === "Chat") render();
-      if (j && j.operationId) watchOperation(j.operationId);
-    })
-    .catch(function (err) {
-      if (timer) clearTimeout(timer);
-      badgeSyncBusy = false;
-      var why = (err && err.name === "AbortError")
-        ? "The badge sync didn't answer within 45 seconds — the bridge may still be pulling the backup, and if its card lands in Chat it is live there; nothing applies without your confirm. The same note is in Settings, and the button is free to try again."
-        : "The bridge didn't answer — the sync never started.";
-      ghSetMsg(why, true);
-      messages.push({ who: "NAVI", text: why, exec: null, operation: null });
-      persist();
-      if (view === "Chat") render();
-    });
-}
+window.addEventListener("focus", chatsLiveConverge);
+document.addEventListener("visibilitychange", function () { if (!document.hidden) chatsLiveConverge(); });
+setInterval(chatsLiveConverge, 20000);

@@ -17,7 +17,25 @@ property; awareness is the turn's).
 Usage: python3 tests/identity_feed_bench.py [bridge.py path]
 Exit 0 = all pass; 1 = a failure (named).
 """
-import hashlib, importlib.util, json, os, shutil, sys, tempfile
+import hashlib, importlib.util, json, os, re, shutil, sys, tempfile
+
+def read_page(repo):
+    """The dashboard's whole source as one text: app/index.html with
+    each stylesheet and script it links (app/css, app/js) put back in
+    its place, in the order the page loads them."""
+    app = os.path.join(repo, "app")
+    with open(os.path.join(app, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+
+    def inline(m):
+        with open(os.path.join(app, m.group(2)), encoding="utf-8") as f:
+            text = f.read()
+        if m.group(1) == "link":
+            return "<style>\n" + text + "</style>"
+        return "<script>\n" + text + "</script>"
+
+    html = re.sub(r'<(link) rel="stylesheet" href="(css/[a-z0-9-]+\.css)">', inline, html)
+    return re.sub(r'<(script) src="(js/[a-z0-9-]+\.js)"></script>', inline, html)
 
 RESULTS = []
 def check(label, cond, evidence=""):
@@ -51,7 +69,7 @@ def seed(mod, cfg, soul=None, rowsown_soul=None):
 def main():
     src = sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "bridge.py")
     src = os.path.abspath(src); repo = os.path.dirname(src)
-    html = open(os.path.join(repo, "app", "index.html"), encoding="utf-8").read()
+    html = read_page(repo)
     shipped_soul = open(os.path.join(repo, "config", "soul.md"), encoding="utf-8").read()
 
     print("D1: the shipped default Soul is written as her (§4.1)")

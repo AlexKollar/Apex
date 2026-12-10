@@ -1,7 +1,6 @@
 "use strict";
-// commands.js: Command lists, CLI-first routing and line coloring, the mock backend.
-// One of the app's classic scripts; index.html loads them in order
-// and they share one global scope.
+// commands.js: Command lists, CLI-first routing, and the shell pane: sessions,
+// history and path completion.
 
 /* --------------------------- command lists ----------------------------- */
 // Autocomplete draws from what the system has installed: the built-in
@@ -105,7 +104,7 @@ function cmdTokensHtml(line) {
   return out;
 }
 function execHtml(x) {
-  return "<div class='exec mono'><span class='t-accent'>$ </span>" + cmdTokensHtml(x.command) + "\n" + esc(x.output) + "</div>";
+  return "<div class='exec mono'><span style='color:var(--cy)'>$ </span>" + cmdTokensHtml(x.command) + "\n" + esc(x.output) + "</div>";
 }
 function execExitInfo(x) {
   if (x && typeof x.exit_code === "number") return { code: x.exit_code, label: "exit " + x.exit_code, known: true };
@@ -123,6 +122,251 @@ function execChatHtml(x) {
   var h = "<div class='exec mono'>" + esc(execOutputClean(x)) + "</div>";
   if (info.known) h += "<div class='execstat mono'>" + esc(info.label) + "</div>";
   return h;
+}
+/* CLI Mode shell sessions (Build 3, #209): the page side. The
+   session itself lives in the bridge; this is its record and its
+   controls. Events poll in on a light timer while the Chat view
+   is open, fold into the thread as SHELL records (persisted with
+   the chat like exec blocks), and a full-screen program renders
+   on the grid the bridge keeps \u2014 desktop pane only; a phone
+   gets the streamed record and a note naming the difference. */
+var shellUi = { chatId: null, live: false, ended: false, altScreen: false, screen: null, seq: 0, timer: null, fetching: false, credPending: false };
+function modelStateNoticeHtml() {
+  // v0.6.10e (#278): the named model state, rendered as itself —
+  // a system notice in the chat surface, distinct from a Navi
+  // message and from the red backend-error form. The bridge's
+  // own words ride when it sent them; otherwise the state's
+  // standing sentence speaks.
+  var t;
+  if (modelStateNotice.note) t = modelStateNotice.note;
+  else if (modelStateNotice.state === "warming") t = "Navi is warming up — her model is still loading on this machine. Give her a moment, then ask again.";
+  else if (modelStateNotice.state === "backend-error") t = "Something between this page and her answer broke the reply — if the failure was the bridge's, it is logged in the bridge's own record. Your ask wasn't answered; try again.";
+  else if (modelStateNotice.state === "delivery-failed") t = "Her answer was still being delivered when the connection broke — nothing arrived, and nothing was saved as if it had. Ask again.";
+  else t = "Navi's model isn't answering — the llamafile server doesn't appear to be running on this machine. Commands still work; check the server, then ask again.";
+  return "<div class='modelstate' role='status'><span class='modelstate-dot'></span><span>" + esc(t) + "</span></div>";
+}
+function shellEventsHtml(events) {
+  var h = "<div class='shellrec mono'>";
+  (events || []).forEach(function (e) {
+    if (e.kind === "in" && e.cred) h += "<div class='shell-in shell-cred'><span class='shell-badge " + (e.author === "navi" ? "navi" : "op") + "'>" + (e.author === "navi" ? "NAVI" : "OPERATOR") + "</span> " + esc(e.text) + " <span class='shell-cred-note'>password — fed to the prompt, never recorded</span></div>";
+    else if (e.kind === "in") h += "<div class='shell-in'><span class='shell-badge " + (e.author === "navi" ? "navi" : "op") + "'>" + (e.author === "navi" ? "NAVI" : "OPERATOR") + "</span> " + esc(e.text) + "</div>";
+    else if (e.kind === "out") h += "<pre class='shell-out'>" + esc(e.text) + "</pre>";
+    else h += "<div class='shell-note'>" + esc(e.text) + "</div>";
+  });
+  return h + "</div>";
+}
+function shellFoldEvents(events, endedNow) {
+  if (!events.length && !endedNow) return;
+  var last = messages[messages.length - 1];
+  if (!last || last.who !== "SHELL" || !last.shell || !last.shell.open) {
+    last = { who: "SHELL", text: "", shell: { events: [], open: true }, ts: Date.now() };
+    messages.push(last);
+  }
+  events.forEach(function (e) { last.shell.events.push(e); });
+  if (endedNow) last.shell.open = false;
+  persist();
+  var msgsEl = document.getElementById("msgs");
+  if (msgsEl) {
+    var kids = msgsEl.querySelectorAll(".msg");
+    var lastMsgEl = kids.length ? kids[kids.length - 1] : null;
+    var rec = lastMsgEl ? lastMsgEl.querySelector(".shellrec") : null;
+    if (rec && messages[messages.length - 1] === last && lastMsgEl.dataset.shellrec === "1") {
+      rec.outerHTML = shellEventsHtml(last.shell.events);
+    } else {
+      var holder = document.createElement("div");
+      holder.innerHTML = "<div class='msg' data-shellrec='1'><div class='msg-row'>" + msgAvatarHtml(last) + "<div class='msg-body'><div class='who'>" + msgWhoHtml(last) + "</div>" + shellEventsHtml(last.shell.events) + "</div></div></div>";
+      msgsEl.appendChild(holder.firstChild);
+    }
+    msgsEl.scrollTop = msgsEl.scrollHeight;
+  }
+}
+function shellPoll() {
+  // Returns the poll's promise (resolving once the state has
+  // folded in) so callers that act on the session's surface —
+  // the open, the bring-forward — can wait for the fold
+  // instead of racing it. Fire-and-forget callers (the 900 ms
+  // watch) simply ignore the return.
+  if (view !== "Chat" || CONFIG.backend !== "live" || shellUi.fetching) return Promise.resolve();
+  var cid = String(activeChatId);
+  if (shellUi.chatId !== cid) { shellUi.chatId = cid; shellUi.seq = 0; shellUi.live = false; shellUi.ended = false; shellUi.altScreen = false; shellUi.screen = null; }
+  shellUi.fetching = true;
+  return fetch("/api/shell/session/state?chatId=" + encodeURIComponent(cid) + "&since=" + shellUi.seq)
+    .then(function (r) { return r.json(); })
+    .then(function (st) {
+      shellUi.fetching = false;
+      if (!st || view !== "Chat" || String(activeChatId) !== cid) return;
+      var hadLive = shellUi.live;
+      var wasAlt = shellUi.altScreen;
+      var wasLive = shellUi.live;
+      var wasCred = shellUi.credPending;
+      shellUi.live = !!st.live; shellUi.ended = !!st.ended;
+      shellUi.altScreen = !!st.altScreen; shellUi.screen = st.screen || null;
+      shellUi.credPending = !!st.credPending;
+      if (typeof st.seq === "number") shellUi.seq = st.seq;
+      if (st.events && st.events.length) shellFoldEvents(st.events, shellUi.ended);
+      if (hadLive && !st.live && !st.ended) {
+        shellFoldEvents([{ kind: "note", author: null, text: "the session ended when the bridge restarted \u2014 the shell is gone; nothing was carried over" }], true);
+        shellUi.ended = true;
+      }
+      if (wasAlt !== shellUi.altScreen || wasLive !== shellUi.live || wasCred !== shellUi.credPending) { render(); return; }
+      if (shellUi.altScreen && shellUi.screen) {
+        var pre = document.getElementById("shell-screen");
+        if (pre) pre.textContent = shellUi.screen.join("\n");
+      }
+    })
+    .catch(function () { shellUi.fetching = false; });
+}
+function watchShellSession() {
+  if (shellUi.timer) return;
+  shellUi.timer = setInterval(shellPoll, 900);
+}
+function shellPost(path, body) {
+  return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); });
+}
+function shellSessionOpen() {
+  // Open (or return) this chat's standing session. Resolves
+  // with the bridge's state payload; REJECTS with the refusal's
+  // own words when the bridge will not open one, so callers can
+  // degrade honestly instead of swallowing the failure.
+  var cols = Math.max(40, Math.min(200, Math.floor(window.innerWidth / 8)));
+  return shellPost("/api/shell/session/open", { chatId: String(activeChatId), cols: cols, rows: 24 }).then(function (j) {
+    if (j && j.ok === false) throw new Error(j.error || "the bridge refused the session");
+    shellUi.seq = 0; shellUi.chatId = String(activeChatId);
+    // The open completes only once the session's state has
+    // folded into the thread — callers that bring the session
+    // forward (Build 5, #219) scroll to a record that exists.
+    return shellPoll().then(function () { render(); return j; });
+  });
+}
+function shellNoteInThread(text) {
+  // A session-shaped note in the thread: the refusal, named in
+  // the terminal record's own voice, never a silent failure.
+  messages.push({ who: "SHELL", text: "", shell: { events: [{ kind: "note", author: null, text: text }], open: false }, ts: Date.now() });
+  persist(); render();
+}
+var shellOpenInFlight = false;
+function shellBringForward() {
+  // Build 5 (#219): bringing the session forward is an ACT,
+  // not a state check. Build 4's resume path trusted the
+  // poll-fed shellUi.live cache and, when it read live, did
+  // NOTHING \u2014 no render, no scroll, no focus \u2014 so a
+  // session whose surface had drifted out of view (or whose
+  // cached flag had drifted from the bridge) stayed
+  // invisible, and the flip that should have restored it was
+  // a no-op. Now every CLI latch re-asserts the surface: a
+  // fresh state poll (the cache is never the last word on a
+  // flip), a render, the thread scrolled to the terminal
+  // record, and the composer focused \u2014 the session's
+  // input, now that the composer is its only bar.
+  watchShellSession();
+  shellPoll();
+  render();
+  var msgsEl = document.getElementById("msgs");
+  if (msgsEl) {
+    var recs = msgsEl.querySelectorAll("[data-shellrec]");
+    if (recs.length) { try { recs[recs.length - 1].scrollIntoView({ block: "end" }); } catch (e) { msgsEl.scrollTop = msgsEl.scrollHeight; } }
+    else msgsEl.scrollTop = msgsEl.scrollHeight;
+  }
+  var inp = document.getElementById("chat-in");
+  if (inp) inp.focus();
+}
+function chatModeToggled(m) {
+  // Build 4 (#214): the composer's CLI latch IS CLI Mode now.
+  // Flipping to CLI opens (or resumes) this chat's standing
+  // session; flipping back to Navi just routes input to chat
+  // again \u2014 the session persists behind the toggle under
+  // its own close rules. The switch gate: if the bridge
+  // refuses the open, the flip degrades honestly \u2014 the latch
+  // reverts to Navi and the refusal is named in the thread.
+  // Build 5 (#219): a resume brings the session FORWARD \u2014
+  // shellBringForward() runs on every CLI latch, whether the
+  // session was just opened or was alive behind the toggle.
+  if (m !== "cli") return;
+  if (CONFIG.backend !== "live" || view !== "Chat") return;
+  if (shellUi.live && shellUi.chatId === String(activeChatId)) { shellBringForward(); return; }
+  if (shellOpenInFlight) return;
+  shellOpenInFlight = true;
+  shellSessionOpen().then(function () { shellOpenInFlight = false; shellBringForward(); }).catch(function (e) {
+    shellOpenInFlight = false;
+    chatMode = "navi"; persistChatMode();
+    shellNoteInThread("The shell session could not be opened \u2014 " + (e && e.message ? e.message : "the bridge could not be reached") + ". The mode stayed with Navi.");
+  });
+}
+function sendLineToShellSession(text) {
+  // Build 4 (#214): a CLI-latched line is typed into the chat's
+  // standing session \u2014 the terminal record is its rendering,
+  // its input badged OPERATOR by the bridge's own event fold.
+  // A leading $ is the latch gesture, not part of the line.
+  // If the session cannot take the line, the failure is named
+  // in the thread and the line runs NOWHERE else \u2014 never a
+  // silent fallback to a one-shot or to Navi.
+  var line = String(text || "").replace(/^\$\s*/, "");
+  try { cliHistoryAppend(line); } catch (e) {}
+  var deliver = function () {
+    shellPost("/api/shell/session/input", { chatId: String(activeChatId), text: line + "\n" }).then(function (j) {
+      if (j && j.ok === false) shellNoteInThread("The line was not typed into the session \u2014 " + (j.error || "no live session") + " It was not run anywhere else.");
+      if (j && j.cred) { try { cliHistoryForget(line); } catch (e) {} }
+      shellPoll();
+    }).catch(function () {
+      shellNoteInThread("The line could not reach the shell session \u2014 the bridge could not be reached. It was not run anywhere else.");
+    });
+  };
+  if (shellUi.live && shellUi.chatId === String(activeChatId)) deliver();
+  else shellSessionOpen().then(deliver).catch(function (e) {
+    shellNoteInThread("The shell session could not be opened \u2014 " + (e && e.message ? e.message : "the bridge could not be reached") + ". The line was not run.");
+  });
+}
+function wireShellUi() {
+  // Build 5 (#219): the session's only control is Close, and
+  // it lives in the session header / the pane head — both
+  // carry data-shell-close and both bind here. (The retired
+  // bar's own input and Type button are gone: the composer is
+  // the session's input, wired with the rest of the composer.)
+  document.querySelectorAll("[data-shell-close]").forEach(function (close) {
+    close.onclick = function () {
+      shellPost("/api/shell/session/close", { chatId: String(activeChatId) }).then(function () { shellPoll(); }).catch(function () {});
+    };
+  });
+  var pane = document.getElementById("shell-pane");
+  if (pane) pane.onkeydown = function (e) {
+    var k = null;
+    if (e.key === "Enter") k = "\r";
+    else if (e.key === "Backspace") k = "\x7f";
+    else if (e.key === "Tab") k = "\t";
+    else if (e.key === "Escape") k = "\x1b";
+    else if (e.key === "ArrowUp") k = "\x1b[A";
+    else if (e.key === "ArrowDown") k = "\x1b[B";
+    else if (e.key === "ArrowRight") k = "\x1b[C";
+    else if (e.key === "ArrowLeft") k = "\x1b[D";
+    else if (e.ctrlKey && e.key.length === 1) k = String.fromCharCode(e.key.toUpperCase().charCodeAt(0) - 64);
+    else if (e.key.length === 1) k = e.key;
+    if (k !== null) { e.preventDefault(); shellPost("/api/shell/session/input", { chatId: String(activeChatId), text: k, raw: true }).then(function () { shellPoll(); }).catch(function () {}); }
+  };
+}
+function shellPaneVisible() {
+  // The desktop full-screen pane: live, a program holding the
+  // alternate screen, and a screen wide enough that the pane
+  // renders (the phone block hides it by CSS — there the
+  // header below carries the session instead).
+  return !!(shellUi.live && shellUi.altScreen && shellUi.screen && window.innerWidth > 800);
+}
+function shellHeadHtml() {
+  // Build 5 (#219): the session's header — status and Close,
+  // NO input. The Build 3 session bar duplicated the composer
+  // once Build 4 made the composer the session's input, so
+  // the bar retired; what it carried that the composer does
+  // not — the live status and the Close — lives here, and in
+  // the pane head when the pane is the session's face.
+  if (CONFIG.backend !== "live" || !shellUi.live) return "";
+  if (shellPaneVisible()) return "";
+  return "<div class='shellhead' id='shell-head' data-live='1'><span class='dot' style='background:#34d399'></span><span style='font-size:12px'><b>Shell session</b> \u2014 live in this chat" + (shellUi.altScreen ? " \u00b7 a program holds the full screen" : "") + "</span>" +
+    "<button class='ghost shell-close' data-shell-close>Close session</button>" +
+    (shellUi.altScreen ? "<span class='shell-mobile-note'>A full-screen program is running. On this screen size Apex streams its output into the thread instead of rendering the terminal pane \u2014 the pane is a desktop surface.</span>" : "") +
+    "</div>";
+}
+function shellPaneHtml() {
+  if (!shellUi.live || !shellUi.altScreen || !shellUi.screen) return "";
+  return "<div class='shellpane' id='shell-pane' tabindex='0' aria-label='Terminal pane \u2014 click and type to the full-screen program'><div class='shellpane-head'><span>TERMINAL \u2014 FULL-SCREEN PROGRAM (CLICK AND TYPE)</span><span style='letter-spacing:0'><span class='dot' style='background:#34d399'></span> <b>Shell session</b> \u2014 live in this chat</span><button class='ghost shell-close' data-shell-close>Close session</button></div><pre id='shell-screen'>" + esc(shellUi.screen.join("\n")) + "</pre></div>";
 }
 function isLongNavi(text) {
   var t = String(text || "");
@@ -158,6 +402,16 @@ function cliHistoryAppend(line) {
   var v = String(line || "").trim(); if (!v) return;
   var a = cliHistoryStore(); if (!a) return;
   a.push(v); if (a.length > 200) a = a.slice(a.length - 200);
+  try { localStorage.setItem("navi.cliHistory", JSON.stringify(a)); } catch (e) {}
+}
+function cliHistoryForget(line) {
+  // v0.6.10e (#220): a line the bridge consumed as a credential
+  // comes back out of the composer history — it was never a
+  // command, and the history is a record like any other.
+  var v = String(line || "").trim(); if (!v) return;
+  var a = cliHistoryStore(); if (!a) return;
+  var i = a.lastIndexOf(v); if (i < 0) return;
+  a.splice(i, 1);
   try { localStorage.setItem("navi.cliHistory", JSON.stringify(a)); } catch (e) {}
 }
 function expandHistoryRefs(line, history) {
@@ -209,83 +463,3 @@ function tokenItemsForLine(value, caret) {
   }
   return { tok: tok, tokStart: tokStart, items: items.slice(0, 8), isPathy: isPathy, cmd: cmd };
 }
-
-/* ------------------------- mock backend (in-page) ---------------------- */
-// Same voice as the real persona: a partner, not a command executor.
-var MOCK_DIRS = { "/home/name": ["documents/", "downloads/", "projects/", ".navi/"], "/home/name/documents": ["field-notes.txt", "incident-playbook.txt", "threat-summary.txt"], "/home/name/projects": ["navi/"], "/root": ["operator-notes.txt"], "/etc": ["shadow", "hostname"] };
-var MOCK_FILES = {
-  "/home/name/documents/threat-summary.txt": "Threat summary — phishing remains the top initial-access vector in this simulated dataset. Credential reuse across services is the second. Patch latency on edge devices is the third.",
-  "/root/operator-notes.txt": "Operator notes (root-only) — gateway sensor credentials rotate monthly; the recovery key for the lab vault lives in the offline safe. (Simulated contents.)",
-  "/etc/shadow": "root:*:19600:0:99999:7:::\nname:*:19600:0:99999:7::: (simulated — no real hashes in the mock)",
-  "/etc/hostname": "navi-box"
-};
-function rootOnly(p) { return p === "/root" || p.indexOf("/root/") === 0 || p === "/etc/shadow"; }
-function mockShell(cmd) {
-  var typed = cmd.trim();
-  var sudo = !!CONFIG.sudo, body = typed;
-  if (body === "sudo" || body.indexOf("sudo ") === 0) { sudo = true; body = body.slice(4).trim(); }
-  var parts = body.split(/\s+/), c = (parts[0] || "").toLowerCase(), arg = parts.slice(1).join(" ");
-  if (c === "ls") { var p = arg || "/home/name"; if (rootOnly(p) && !sudo) return "ls: cannot open directory '" + p + "': Permission denied — root-only. Turn on sudo mode to run as admin."; return MOCK_DIRS[p] ? MOCK_DIRS[p].join("  ") : (MOCK_FILES[p] !== undefined ? p.split("/").pop() : "ls: cannot access '" + arg + "': No such file or directory (mock)"); }
-  if (c === "cat") { if (rootOnly(arg) && !sudo) return "cat: " + arg + ": Permission denied — root-only file. Turn on sudo mode to run as admin."; return MOCK_FILES[arg] !== undefined ? MOCK_FILES[arg] : "cat: " + arg + ": No such file or directory (mock)"; }
-  if (c === "pwd") return "/home/name";
-  if (c === "whoami") return sudo ? "root" : "name";
-  if (c === "hostname") return "navi-box (mock)";
-  if (c === "date") return new Date().toString();
-  if (c === "echo") return arg;
-  if (c === "ps") return "  PID CMD\n 1337 navi.llamafile --server --v2 --ctx-size 4096 --threads 4 --batch-size 512 (mock)";
-  if (c === "navi") return "Apex v" + CONFIG.version + " · model navi · backend: mock · sudo: " + (sudo ? "on (root)" : "off");
-  if (c === "help") return "mock shell: ls, cat, pwd, whoami, hostname, date, echo, ps, navi, help" + ((CONFIG.installed || []).length ? "\ninstalled here: " + CONFIG.installed.join(", ") : "") + (sudo ? "\nsudo mode is ON — running as root." : "") + " — live mode runs real commands via bridge.py";
-  if ((CONFIG.installed || []).indexOf(c) >= 0) return "'" + c + "' is installed on this system, but mock mode doesn't simulate its output — switch to live and it runs for real.";
-  return "'" + c + "': not simulated in mock mode — switch to live for the real shell.";
-}
-function mockChat(text) {
-  // CLI-first routing, mirroring the live bridge: chips resolve
-  // first (they are her purpose-built tools, never eaten by the
-  // route), then a command line runs at once and comes back as a
-  // bare terminal block — no model framing around it.
-  var chipPre = matchChipText(text, CHIP_DEFS);
-  if (!chipPre && !/^\s*\/(chip|rag)\b/i.test(text)) {
-    var rt = routeOfLine(text, chatMode);
-    if (rt.kind === "cli") {
-      var cc = rt.command;
-      var effC = CONFIG.sudo && cc.indexOf("sudo") !== 0 ? "sudo " + cc : cc;
-      return { text: "", exec: { command: effC, output: mockShell(cc), exit_code: 0 }, mode: "cli" };
-    }
-    text = rt.text;
-  }
-  var m = text.match(/(?:show|list|contents of|what's in)\s+(?:me\s+)?(?:the\s+)?(?:contents\s+of\s+)?(\/[^\s"']+|~[^\s"']*)/i);
-  if (m) {
-    var p = m[1] === "~" ? "/home/name" : m[1].replace(/\/$/, "");
-    var eff = CONFIG.sudo ? "sudo ls " + p : "ls " + p;
-    return { text: "On it — pulled the real listing for " + p + " straight from the shell, no guessing:", exec: { command: eff, output: mockShell("ls " + p) } };
-  }
-  if (text.charAt(0) === "$") { var cmd = text.slice(1).trim(); return { text: "Done — ran it for you:", exec: { command: CONFIG.sudo && cmd.indexOf("sudo") !== 0 ? "sudo " + cmd : cmd, output: mockShell(cmd) } }; }
-  // Memory from chat — the trigger (build .81, #72), mirroring
-  // the live bridge: deterministic, decided before the canned
-  // replies. "prior" resolves against the conversation's
-  // previous operator message.
-  var _mt = jsMemoryTrigger(text);
-  if (_mt) {
-    var _mf = "";
-    if (_mt.kind === "fact") _mf = jsNormalizeFact(_mt.fact);
-    else {
-      var _you = messages.filter(function (x) { return x.who === "YOU"; });
-      if (_you.length > 1) _mf = jsNormalizeFact(String(_you[_you.length - 2].text || "").replace(/^>\s+/, ""));
-    }
-    if (!_mf) return { text: "Point me at the thing itself — say it first and then \"remember this\", or say \"remember:\" and the fact, and I'll write it down word for word and show you the receipt.", exec: null };
-    if (jsMemorySecret(_mf)) return { text: "I didn't save that — it looks like a secret, and secrets never go into my memory, not even when you ask me directly. If it needs keeping, it belongs somewhere built for secrets, not in the memory I carry into every conversation.", exec: null, memoryRefused: true };
-    return { text: "Written down. The receipt below is exactly what I saved — word for word — and Undo takes it back out if I got it wrong.", exec: null, memorySaves: [{ text: _mf, origin: "trigger", proposed: false }] };
-  }
-  if (/who are you|your name/i.test(text)) return { text: "I'm Navi — your Navi, specifically. I live in this machine, I run your commands for real instead of guessing, and I remember what matters to you between sessions. Operator and partner, that's the job — and honestly, it's a good one.", exec: null };
-  if (/^(hi|hello|hey)\b/i.test(text)) return { text: "Hello_" + opName() + "() — hey, it's good to see you. Ask me to show you a directory, run a chip, or check the updater — or just talk to me. What are we getting into?", exec: null };
-  if (/update/i.test(text)) return { text: "Good instinct checking. We're on v" + CONFIG.version + " — and the Updater tab is real now: it asks GitHub for the project's latest release and compares it against this one. Open the Updater and press Check for updates; if a newer Apex is out, one click on Download & install downloads it, installs it, and restarts me into the new version — the Updater confirms the version afterwards.", exec: null };
-  var chipHit = matchChipText(text, CHIP_DEFS);
-  if (chipHit) return { text: "Slotted in " + chipHit.name + " and ran it — here's what it gave me:", exec: { command: "chip " + chipHit.id, output: chipHit.output } };
-  if (/chip/i.test(text)) return { text: "Chips live in the Chips tab — each one a little chip with its code inside the picture. My shelf starts empty: forge one in Chip Studio (in live mode it writes a real chip) and it can run right here — type /chip followed by its name and its output lands in our conversation.", exec: null };
-  if (/remember|memory/i.test(text)) return { text: "Memory lives in two files now — yours under Settings → Operator, mine under Settings → Persona — local-only, just between us. And I pull from chat now: tell me \"remember this\" (or tap Save to memory on a message) and I write it down and show you the receipt; when you say something durable, I save it on my own the same way. Corrections replace the old line — nothing piles up, and nothing lands silently. Secrets never get saved, on any path: ask me to remember one and I'll refuse and tell you why.", exec: null };
-  return { text: "(Mock reply) I'm here — I heard you: \"" + text + "\" — in live mode the llamafile answers with the real me. Try: show me the contents of /home/name/ — or keep talking; I like that too.", exec: null };
-}
-// The dashboard's mock backend starts with an EMPTY chip shelf, like
-// the real thing: no pre-installed chips in any mode. (Live mode's
-// shelf is the bridge's chips/ folder, which also starts empty.)
-var CHIP_DEFS = [];
