@@ -1077,7 +1077,8 @@ const DRIVERS = {
     check("presented mesh-down: presence names the silent lender", presenceState().text === "Navi is not here — Neo-Arcadia isn't answering over the Mesh.", presenceState().text);
     check("presented mesh-down: typing still does NOT reach the shell", engineCliTruth() === false);
     goView("Chat");
-    check("presented mesh-down: the banner names the state and the typing truth", mainEl.innerHTML.indexOf("isn't answering over the Mesh right now") !== -1 && mainEl.innerHTML.indexOf("never run as a command") !== -1, mainEl.innerHTML.slice(0, 300));
+    // esc() writes an apostrophe as &#39;, which a browser shows as '.
+    check("presented mesh-down: the banner names the state and the typing truth", mainEl.innerHTML.replace(/&#39;/g, "'").indexOf("isn't answering over the Mesh right now") !== -1 && mainEl.innerHTML.indexOf("never run as a command") !== -1, mainEl.innerHTML.slice(0, 300));
     check("presented mesh-down: no command-line banner", mainEl.innerHTML.indexOf("Command-line mode") === -1);
   `,
   "presented-none": `
