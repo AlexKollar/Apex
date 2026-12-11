@@ -100,6 +100,10 @@ function makeDocument() {
   const body = new FakeEl("body");
   const app = new FakeEl("div"); app.id = "app";
   const nav = new FakeEl("nav"); nav.id = "nav";
+  const logo = new FakeEl("div"); logo.className = "logo mono"; logo.textContent = "APEX";
+  const tagline = new FakeEl("div"); tagline.className = "tagline mono"; tagline.id = "tagline"; tagline.textContent = "Powered by Navi";
+  const bartitle = new FakeEl("div"); bartitle.className = "bar-title mono"; bartitle.textContent = "Apex | Powered by Navi";
+  nav.appendChild(logo); nav.appendChild(tagline); nav.appendChild(bartitle);
   const main = new FakeEl("main"); main.id = "main";
   const pbar = new FakeEl("div"); pbar.id = "presence-bar";
   const vroot = new FakeEl("div"); vroot.id = "view-root";
@@ -128,7 +132,19 @@ function makeDocument() {
     },
     createElement(tag) { return new FakeEl(tag); },
     createTextNode(t) { const e = new FakeEl("#text"); e.textContent = String(t); return e; },
-    querySelector() { return null; },
+    querySelector(sel) {
+      sel = String(sel).trim();
+      function matches(el) {
+        if (sel[0] === ".") return (el.className || "").split(/\s+/).indexOf(sel.slice(1)) !== -1;
+        if (sel[0] === "#") return el.id === sel.slice(1);
+        return el.tagName === sel.toUpperCase();
+      }
+      return (function walk(el) {
+        if (matches(el)) return el;
+        for (const c of el.children) { const hit = walk(c); if (hit) return hit; }
+        return null;
+      })(body);
+    },
     querySelectorAll(sel) {
       // The one selector family the layout contract reads:
       // "#view-root input, #view-root textarea, #view-root select".
@@ -268,6 +284,20 @@ const DRIVERS = {
     check("scroll: the thread's place survives the flip", document.getElementById("msgs").scrollTop === 137, String(document.getElementById("msgs").scrollTop));
     setLayout("standard");
     check("half-filled form: the field's words survive the flip back", document.getElementById("pet-probe-field").value === "half-typed line", document.getElementById("pet-probe-field").value);
+  `,
+  "brand": PRELUDE + `
+    var logoEl = document.querySelector(".logo");
+    var tagEl = document.getElementById("tagline");
+    var barEl = document.querySelector(".bar-title");
+    check("brand: the standing wordmark stands under a standing theme", !!logoEl && logoEl.textContent === "APEX" && tagEl.textContent === "Powered by Navi" && barEl.textContent === "Apex | Powered by Navi", logoEl ? logoEl.textContent : "no logo");
+    CONFIG.theme = "pet"; saveCfg(); applyTheme(); render();
+    check("brand: the PET theme names the device — PET, Version 1.0", logoEl.textContent === "PET" && tagEl.textContent === "Version 1.0" && barEl.textContent === "PET | Version 1.0", logoEl.textContent + " / " + tagEl.textContent + " / " + barEl.textContent);
+    CONFIG.theme = "nocturne"; saveCfg(); applyTheme(); render();
+    check("brand: leaving the theme restores the Apex branding exactly", logoEl.textContent === "APEX" && tagEl.textContent === "Powered by Navi" && barEl.textContent === "Apex | Powered by Navi", logoEl.textContent + " / " + tagEl.textContent);
+  `,
+  "boot-pet-brand": PRELUDE + `
+    var logoEl2 = document.querySelector(".logo");
+    check("brand: a saved pet config boots with the device already named", !!logoEl2 && logoEl2.textContent === "PET" && document.getElementById("tagline").textContent === "Version 1.0", logoEl2 ? logoEl2.textContent : "no logo");
   `
 };
 

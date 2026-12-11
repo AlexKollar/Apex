@@ -27,7 +27,11 @@ Fidelity: three levels, house style.
      round-robin, a half-filled form and a scroll position
      standing through a flip in each direction), with the two
      axes proven independent, and an unknown stored layout
-     degrading to standard honestly.
+     degrading to standard honestly — plus the branding
+     amendment: under the pet theme the header wordmark
+     names the device (PET, Version 1.0) at flip time and
+     at boot from a saved config, and leaving the theme
+     restores the Apex branding exactly.
 
   C. Serving — the real bridge in an isolated ROOT (the
      gateway_bench pattern) serves the shell carrying the new
@@ -108,6 +112,8 @@ def part_a():
     docs = read(os.path.join(APP, "js", "docs-pages.js"))
     check("A.11 the in-app docs name the build (theme, layout, #642)",
           docs.count("#642") >= 2 and "holding one" in docs or "you are holding one" in docs)
+    check("A.12 the branding amendment stands in pet.js (PET / Version 1.0, theme-scoped, originals restored)",
+          all(s in pet_js for s in ['"Version 1.0"', '"PET | Version 1.0"', "petBrandOrig", 'dataset.theme === "pet"']))
 
 # ------------------------------------------------------------------
 # B. The switch contract, in the page harness
@@ -127,7 +133,7 @@ def part_b():
     print("B. the switch contract (page harness, the real dashboard scripts)")
     pet_seed = {"navi.config": json.dumps({"rev": 99, "theme": "pet", "layout": "pet", "operatorName": "Bench Op"})}
     bogus_seed = {"navi.config": json.dumps({"rev": 99, "layout": "bogus"})}
-    for scenario, seed in [("boot", None), ("boot-pet", pet_seed), ("boot-unknown", bogus_seed), ("flip", None), ("field", None)]:
+    for scenario, seed in [("boot", None), ("boot-pet", pet_seed), ("boot-unknown", bogus_seed), ("flip", None), ("field", None), ("brand", None), ("boot-pet-brand", pet_seed)]:
         verdict = run_harness(scenario, seed)
         if verdict.get("fatal"):
             check("B harness %s ran" % scenario, False, verdict["fatal"][:110])

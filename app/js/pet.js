@@ -20,7 +20,7 @@
 
 function petChromeHtml() {
   return "<span class='pet-mark'>PET</span>"
-    + "<span class='pet-words'>APEX &middot; PERSONAL TERMINAL</span>"
+    + "<span class='pet-words'>PERSONAL TERMINAL &middot; POWERED BY NAVI</span>"
     + "<span class='pet-spacer'></span>"
     + "<span class='pet-ledwrap'><span class='pet-led' aria-hidden='true'></span><span class='pet-led-label'>JACKED IN</span></span>"
     + "<span class='pet-nameplate'>NAVI &middot; <b id='pet-opname'>" + esc(opName()) + "</b></span>";
@@ -28,6 +28,33 @@ function petChromeHtml() {
 function petSyncChrome() {
   var el = document.getElementById("pet-opname");
   if (el) { var n = opName(); if (el.textContent !== n) el.textContent = n; }
+  petSyncBrand();
+}
+// The branding amendment (Alex, 2026-12-11 ~09:44 EST): in
+// the PET theme, the header wordmark — where Apex normally
+// brands itself — names the device instead: PET, Version
+// 1.0. Theme-scoped only: any other palette restores the
+// APEX wordmark and the "Powered by Navi" tagline exactly.
+// The lineage line itself moves to the device's chrome
+// strip (petChromeHtml above) — she is on the screen, after
+// all. The brand block is static shell markup, so the swap
+// is a text swap, re-asserted on every render like the
+// nameplate (a theme flip renders).
+var petBrandOrig = null;
+function petSyncBrand() {
+  var logo = document.querySelector(".logo");
+  if (!logo) return;
+  var tag = document.getElementById("tagline");
+  var bar = document.querySelector(".bar-title");
+  if (!petBrandOrig) petBrandOrig = {
+    logo: logo.textContent,
+    tag: tag ? tag.textContent : "",
+    bar: bar ? bar.textContent : ""
+  };
+  var pet = document.body.dataset.theme === "pet";
+  logo.textContent = pet ? "PET" : petBrandOrig.logo;
+  if (tag) tag.textContent = pet ? "Version 1.0" : petBrandOrig.tag;
+  if (bar) bar.textContent = pet ? "PET | Version 1.0" : petBrandOrig.bar;
 }
 (function petInit() {
   var app = document.getElementById("app");
@@ -39,6 +66,7 @@ function petSyncChrome() {
   strip.setAttribute("aria-hidden", "true");
   strip.innerHTML = petChromeHtml();
   app.insertBefore(strip, app.firstChild);
+  petSyncBrand();
   // The operator's name changes on the Settings road, and
   // every save there ends in a render — so the nameplate rides
   // the render cycle: the standing render runs first, exactly
