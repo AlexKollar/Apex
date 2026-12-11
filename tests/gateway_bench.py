@@ -508,7 +508,7 @@ def main():
         f.write(sentinel)
     seed_gateway(True)
 
-    print("8: the PeT login screen — signed-out, error, and signed-in faces (v0.11.2e)")
+    print("8: the PeT login screen — signed-out, error, and signed-in faces (v0.11.2e; instanced framing v0.11.3e)")
     anon = Client(port)
     code, _h, _p, text = anon.get("/gateway")
     check("8: signed-out GET /gateway serves the login screen (PeT wordmark + gateway line)",
@@ -517,14 +517,20 @@ def main():
           "status=%s" % code)
     check("8: the login screen's sign-in action goes through the existing OAuth door (/gateway/signin)",
           "href='/gateway/signin'" in text and "Sign in with your Row account" in text)
-    check("8: the screen names the PeT's job — the linking bridge between the phone in hand and the OS at home",
-          "linking bridge" in text and "phone in your hand" in text
-          and "not a place that keeps you" in text)
-    check("8: the routed-home mode line is on the screen (the link reaches through, the door steps aside)",
-          "Routed home" in text and "link reaches through" in text
+    check("8: the screen names the PeT's job — your own instance of the Apex DHD, the linking bridge between the phone in hand and the OS at home",
+          "your own instance of the Apex DHD" in text
+          and "instanced for you" in text
+          and "bound to your Row account" in text
+          and "instance-space" in text
+          and "not a shared lobby you enter" in text
+          and "linking bridge" in text and "phone in your hand" in text)
+    check("8: the routed-home mode line is on the screen (your instance reaches through, the door steps aside)",
+          "Routed home" in text and "your instance reaches through" in text
+          and "link reaches through" in text
           and "door steps aside" in text)
-    check("8: the held-here mode line is on the screen (the link parked here until the OS comes back for it)",
-          "Held here" in text and "link is parked here" in text
+    check("8: the held-here mode line is on the screen (your instance holds your work here until the OS comes back for it)",
+          "Held here" in text and "your instance holds your work" in text
+          and "link is parked here" in text
           and "comes back for it" in text)
     check("8: the PeT collects no credential — no password field, no form on the login screen",
           "type='password'" not in text and 'type="password"' not in text

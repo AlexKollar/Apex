@@ -456,16 +456,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.11.2"
+SHIPPED_VERSION = "0.11.3"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-11.110"
+BRIDGE_BUILD = "2026-12-11.111"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 110
+SHIPPED_BUILD_SEQ = 111
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -15807,14 +15807,16 @@ def gateway_page_html(cfg, session=None, error=""):
         body = ("<div class='mark' aria-hidden='true'>PeT</div>"
                 "<h1>The PeT</h1>"
                 "<p class='kicker'>Nocturne Row's Global Gateway</p>"
-                "<p class='lede'>This is the Row's front door, and "
-                "it rides the Apex UI: signing in at the PeT "
-                "connects the phone in your hand to your own OS "
-                "at home — the PeT is the linking bridge between "
-                "this door and your Rowhouse, not a place that "
-                "keeps you. Your Row account is the passport — "
-                "Navi holds the door, and the door opens only "
-                "onto your own instance and your own space.</p>"
+                "<p class='lede'>This PeT is your own instance of "
+                "the Apex DHD — the Row's one gateway door, "
+                "instanced for you, bound to your Row account and "
+                "your own instance-space — and it rides the Apex "
+                "UI: signing in opens your door, the linking "
+                "bridge between the phone in your hand and your "
+                "Rowhouse OS at home. The DHD is the door itself; "
+                "a PeT is that door made yours — not a shared lobby "
+                "you enter, but your own instance of it, opening "
+                "only onto your own space.</p>"
                 + err +
                 "<div class='card'><h2>Sign in</h2>"
                 "<p><a class='btn primary' href='/gateway/signin'>"
@@ -15828,13 +15830,14 @@ def gateway_page_html(cfg, session=None, error=""):
                 "<ul class='modes'>"
                 "<li><span class='live' aria-hidden='true'></span>"
                 "<b>Routed home:</b> when your own Rowhouse "
-                "answers, the link reaches through to it, your "
-                "own Navi answers there, and the door steps "
-                "aside.</li>"
+                "answers, your instance reaches through to it — "
+                "the link reaches through, your own Navi answers "
+                "there, and the door steps aside.</li>"
                 "<li><span class='heldot' aria-hidden='true'>"
                 "</span><b>Held here:</b> when your OS doesn't "
-                "answer, the link is parked here — Navi at the "
-                "door answers meanwhile, and your work is held "
+                "answer, your instance holds your work here — "
+                "the link is parked here, Navi at the door "
+                "answers meanwhile, and your work is held "
                 "under your account — until your OS comes back "
                 "for it and takes it home.</li></ul></div>"
                 "<p class='dim'>The gateway only ever routes an "
