@@ -1,10 +1,41 @@
 "use strict";
-// servers.js: Local network, operation cards, DHD, the Apex node.
-// One of the app's classic scripts; index.html loads them in order
-// and they share one global scope.
+// servers.js: The servers cards: the local engine, the local network, command
+// blocks, operation cards, and the DHD and Node doors.
 
+function renderLlama() {
+  var h = "<div class='stat'><span class='dot" + (llama.status === "running" ? " pdot" : "") + "' style='background:" + (llama.status === "running" ? "#34d399" : "#9fb3c8") + "'></span><span style='color:var(--dim)'>NAVI</span> <span class='mono' style='color:var(--dim);font-size:11px'>llamafile · port 8080</span><br>";
+  if (llama.status === "running") {
+    h += "<span class='mono' style='color:#34d399;font-weight:700'>Running</span><details style='margin-top:2px'><summary style='color:var(--dim);font-size:12px;cursor:pointer'>Server details</summary><div style='margin-top:2px'><div style='color:var(--text);font-size:12px;font-weight:700'>Local Llamafile Server</div><div class='mono' style='color:var(--dim);font-size:12px'>http://localhost:8080</div><div style='color:var(--text);font-size:12px;font-weight:700;margin-top:4px'>Apex Web UI</div><div class='mono' style='color:var(--dim);font-size:12px'>http://localhost:" + BRIDGE_PORT + "</div><div style='color:var(--text);font-size:12px;font-weight:700;margin-top:4px'>Bridge</div><div class='mono' style='color:var(--dim);font-size:12px'>build " + BRIDGE_BUILD + (bridgeRoot ? " · " + esc(bridgeRoot) : "") + "</div></div></details><button class='ghost' id='llama-disc' style='margin-top:6px'>Disconnect</button>";
+  } else {
+    h += "<button class='ghost' id='llama-conn' style='border-color:var(--red);color:var(--red);font-weight:700;margin-top:4px'>Disconnected. Click to Connect.</button>";
+    if (llama.error) h += "<div style='color:var(--red);font-size:12px;margin-top:4px'>" + esc(llama.error) + "</div>";
+    h += "<div style='color:var(--dim);font-size:12px;margin-top:4px'>No model connected — chat is a plain command line until it connects.</div>";
+  }
+  return h + "</div>";
+}
+function wireLlama() {
+  var conn = document.getElementById("llama-conn");
+  if (conn) conn.onclick = function () {
+    conn.textContent = "Starting navi.llamafile — first load can take a minute…"; conn.disabled = true;
+    if (CONFIG.backend === "mock") {
+      setTimeout(function () { llama.status = "running"; llama.error = null; render(); }, 250);
+    } else {
+      fetch("/api/llamafile/connect", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { llama.status = j.ok ? "running" : "stopped"; llama.error = j.ok ? null : (j.error || "No answer from navi.llamafile."); render(); })
+        .catch(function () { llama.status = "stopped"; llama.error = "No answer from navi.llamafile — is bridge.py running?"; render(); });
+    }
+  };
+  var disc = document.getElementById("llama-disc");
+  if (disc) disc.onclick = function () { llama.status = "stopped"; llama.error = null; render(); };
+}
 function renderLocalNetwork() {
   var ps = publicState || CONFIG.publicServer || { enabled: false, activePublic: false, pending: false, lanUrl: "", accessCode: "" };
+  // Build 2 (#204): the status-bar law — the Apex | Node
+  // (local server) row shows only while the feature is on,
+  // live, or mid-switch (the flip's own feedback); switched
+  // off and settled, the row is ABSENT. Off = no trace.
+  if (!ps.enabled && !ps.activePublic && !ps.pending) return "";
   // Build .65: the ON face — the face line, the address, the code —
   // stands only on a live report that the answering bridge is
   // serving the LAN right now. The saved choice alone no longer
@@ -15,35 +46,35 @@ function renderLocalNetwork() {
   var live = !!ps.activePublic && (CONFIG.backend !== "live" || publicReportLive);
   var pending = !!ps.pending;
   var hasCode = !!(ps.accessCode);
-  var dot = pending ? "var(--warn)" : live ? "var(--ok)" : "var(--dim)";
+  var dot = pending ? "var(--am)" : live ? "#34d399" : "#9fb3c8";
   var stateText = pending ? "Switching\u2026" : live ? "On your network" : "This machine only";
-  var h = "<div class='stat'><span class='dot' style='background:" + dot + "'></span><span class='t-dim'>APEX NODE</span> <span class='text-2xs t-dim' style='border:1px solid var(--line);border-radius:4px;padding:0 4px'>[local]</span><br>" +
-    "<span class='v mono bold'>" + esc(stateText) + "</span>" +
-    "<details id='local-net-details'" + (localNetOpen ? " open" : "") + " class='mt-2'><summary class='note pointer'>Access details</summary><div class='mt-6'>";
+  var h = "<div class='stat'><span class='dot' style='background:" + dot + "'></span><span style='color:var(--dim)'>APEX NODE</span> <span style='border:1px solid var(--line);border-radius:4px;padding:0 4px;font-size:10px;color:var(--dim)'>[local]</span><br>" +
+    "<span class='v mono' style='font-weight:700'>" + esc(stateText) + "</span>" +
+    "<details id='local-net-details'" + (localNetOpen ? " open" : "") + " style='margin-top:2px'><summary style='color:var(--dim);font-size:12px;cursor:pointer'>Access details</summary><div style='margin-top:6px'>";
   if (live) {
     if (ps.lanUrl) {
-      h += "<div class='label'>ON YOUR PHONE, OPEN THIS ADDRESS</div>" +
-        "<button class='ghost mt-4 block w-full text-left bold t-accent b-accent break-all tap-sm' id='local-net-copy-lan' aria-label='Copy the local network address " + esc(ps.lanUrl) + "'>" + (localNetCopied === "lan" ? "Copied \u2014 " : "") + esc(ps.lanUrl) + "</button>";
+      h += "<div style='color:var(--dim);font-size:11px;letter-spacing:.06em'>ON YOUR PHONE, OPEN THIS ADDRESS</div>" +
+        "<button class='ghost' id='local-net-copy-lan' aria-label='Copy the local network address " + esc(ps.lanUrl) + "' style='margin-top:4px;display:block;width:100%;text-align:left;font-weight:700;color:var(--cy);border-color:var(--cy);word-break:break-all;min-height:40px'>" + (localNetCopied === "lan" ? "Copied \u2014 " : "") + esc(ps.lanUrl) + "</button>";
     }
     if (hasCode) {
-      h += "<div class='label mt-8'>ACCESS CODE</div>" +
-        "<div class='flex gap-6 items-center wrap mt-4'><span class='mono bold' style='border:1px solid var(--line);background:var(--panel2);padding:6px 10px;letter-spacing:.2em'>" + esc(ps.accessCode) + "</span>" +
-        "<button class='ghost tap-sm' id='local-net-copy-code' aria-label='Copy the Apex | Node access code'>" + (localNetCopied === "code" ? "Copied" : "Copy code") + "</button></div>";
+      h += "<div style='color:var(--dim);font-size:11px;letter-spacing:.06em;margin-top:8px'>ACCESS CODE</div>" +
+        "<div style='display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:4px'><span class='mono' style='border:1px solid var(--line);background:var(--panel2);padding:6px 10px;font-weight:700;letter-spacing:.2em'>" + esc(ps.accessCode) + "</span>" +
+        "<button class='ghost' id='local-net-copy-code' aria-label='Copy the Apex | Node access code' style='min-height:40px'>" + (localNetCopied === "code" ? "Copied" : "Copy code") + "</button></div>";
     }
   } else {
-    h += "<div class='note'>Apex | Node is off. Its controls live on the DHD page, under the DHD options.</div>";
+    h += "<div style='color:var(--dim);font-size:12px'>Apex | Node is off. Its controls live on the DHD page, under the DHD options.</div>";
   }
-  h += "<button class='ghost mt-8 block w-full center bold tap-sm' id='local-net-settings' aria-label='Open the DHD page for the Apex | Node toggle and Regenerate'>Open DHD page</button>" +
-    (live ? "<div class='note mt-4'>The Apex | Node toggle and Regenerate live there.</div>" : "") +
+  h += "<button class='ghost' id='local-net-settings' aria-label='Open the DHD page for the Apex | Node toggle and Regenerate' style='margin-top:8px;display:block;width:100%;text-align:center;font-weight:700;min-height:40px'>Open DHD page</button>" +
+    (live ? "<div style='color:var(--dim);font-size:12px;margin-top:4px'>The Apex | Node toggle and Regenerate live there.</div>" : "") +
     "</div></details></div>";
   return h;
 }
 function commandBlockHtml(commands, label) {
   if (!commands || !commands.length) return "";
   var text = commands.join("\n");
-  return "<div class='mt-8'><div class='note'>" + esc(label || "Manual commands — paste into Apex chat (CLI mode) or a terminal") + "</div>" +
-    "<pre class='exec mono exec-out'>" + esc(text) + "</pre>" +
-    "<button type='button' class='ghost cmd-copy tap-sm' data-copy=\"" + encodeURIComponent(text) + "\" aria-label='Copy the manual commands'>Copy commands</button></div>";
+  return "<div style='margin-top:8px'><div style='color:var(--dim);font-size:12px'>" + esc(label || "Manual commands — paste into Apex chat (CLI mode) or a terminal") + "</div>" +
+    "<pre class='exec mono' style='margin:6px 0;padding:8px 10px;font-size:12px;white-space:pre-wrap;word-break:break-word'>" + esc(text) + "</pre>" +
+    "<button type='button' class='ghost cmd-copy' data-copy=\"" + encodeURIComponent(text) + "\" aria-label='Copy the manual commands' style='min-height:40px'>Copy commands</button></div>";
 }
 function wireCommandBlocks(root) {
   var scope = root || document;
@@ -66,19 +97,19 @@ function wireCommandBlocks(root) {
 }
 function operationCardHtml(op) {
   if (!op) return "";
-  var icons = { done: ["✓", "var(--green)"], running: ["●", "var(--cy)"], waiting: ["◐", "var(--warn)"], failed: ["✕", "var(--danger)"], pending: ["○", "var(--dim)"] };
-  var h = "<section class='card op-card mt-8' data-op-id='" + esc(op.id) + "' aria-label='" + esc(op.title || "Operation") + "'><b>" + esc(op.title || "Operation") + "</b>";
-  h += "<div class='note mt-2'>" + (op.state === "done" ? "Complete" : op.state === "failed" ? "Failed" : op.state === "waiting" ? "Waiting for an action" : "Working") + (op.detail ? " — " + esc(op.detail) : "") + "</div>";
+  var icons = { done: ["✓", "var(--green)"], running: ["●", "var(--cy)"], waiting: ["◐", "var(--am)"], failed: ["✕", "var(--red)"], pending: ["○", "var(--dim)"] };
+  var h = "<section class='card op-card' data-op-id='" + esc(op.id) + "' aria-label='" + esc(op.title || "Operation") + "' style='margin-top:8px'><b>" + esc(op.title || "Operation") + "</b>";
+  h += "<div style='color:var(--dim);font-size:12px;margin-top:2px'>" + (op.state === "done" ? "Complete" : op.state === "failed" ? "Failed" : op.state === "waiting" ? "Waiting for an action" : "Working") + (op.detail ? " — " + esc(op.detail) : "") + "</div>";
   (op.steps || []).forEach(function (s) {
     var ic = icons[s.state] || icons.pending;
-    h += "<div class='flex gap-8 mt-8 items-start'><span aria-hidden='true' style='color:" + ic[1] + ";font-weight:700;line-height:1.4'>" + ic[0] + "</span><div class='min-w-0 flex-1'><b class='text-md'>" + esc(s.name) + "</b>";
-    if (s.detail) h += "<div class='note'>" + esc(s.detail) + "</div>";
-    if (s.output) h += "<details class='mt-4'><summary class='note pointer'>Step output</summary><pre class='exec mono mt-6 text-sm pre-wrap break-word' style='padding:8px 10px'>" + esc(s.output) + "</pre></details>";
+    h += "<div style='display:flex;gap:8px;margin-top:8px;align-items:flex-start'><span aria-hidden='true' style='color:" + ic[1] + ";font-weight:700;line-height:1.4'>" + ic[0] + "</span><div style='min-width:0;flex:1'><b style='font-size:13px'>" + esc(s.name) + "</b>";
+    if (s.detail) h += "<div style='color:var(--dim);font-size:12px'>" + esc(s.detail) + "</div>";
+    if (s.output) h += "<details style='margin-top:4px'><summary style='color:var(--dim);font-size:12px;cursor:pointer'>Step output</summary><pre class='exec mono' style='margin-top:6px;padding:8px 10px;font-size:12px;white-space:pre-wrap;word-break:break-word'>" + esc(s.output) + "</pre></details>";
     if (s.commands && s.commands.length && (s.state === "failed" || s.state === "waiting")) h += commandBlockHtml(s.commands);
-    if (s.id === "prerequisites" && s.state === "waiting") h += "<button type='button' class='act tap mt-8' data-op-install='" + esc(op.id) + "' aria-label='Install the missing DHD prerequisites'>Install missing prerequisites</button>";
+    if (s.id === "prerequisites" && s.state === "waiting") h += "<button type='button' class='act' data-op-install='" + esc(op.id) + "' aria-label='Install the missing DHD prerequisites' style='min-height:44px;margin-top:8px'>Install missing prerequisites</button>";
     h += "</div></div>";
   });
-  if (op.kind === "badge-sync" && op.state === "waiting") h += "<div class='row mt-10'><button type='button' class='act tap' data-badge-apply='" + esc(op.id) + "'>Confirm — land this sync</button> <button type='button' class='ghost tap' data-badge-dismiss='" + esc(op.id) + "'>Not now</button></div>";
+  if (op.kind === "badge-sync" && op.state === "waiting") h += "<div class='row' style='margin-top:10px'><button type='button' class='act' data-badge-apply='" + esc(op.id) + "' style='min-height:44px'>Confirm — land this sync</button> <button type='button' class='ghost' data-badge-dismiss='" + esc(op.id) + "' style='min-height:44px'>Not now</button></div>";
   return h + "</section>";
 }
 function wireOperationCards(root) {
@@ -121,7 +152,7 @@ function wireOperationCards(root) {
     b.dataset.wired = "1";
     b.onclick = function () {
       b.disabled = true; b.textContent = "Installing…";
-      fetch("/api/dhd/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sudo_password: CONFIG.sudo ? sudoPassword : "" }) })
+      fetch("/api/dhd/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sudo_password: "" }) })
         .then(function (r) { return r.json(); })
         .then(function (j) {
           if (j && j.dhd) dhdState = j.dhd;
@@ -175,13 +206,13 @@ function dhdPrereqCardHtml(d) {
   var p = d.prereqs;
   if (!p || !p.items) return "";
   var missing = p.items.filter(function (i) { return !i.ok; });
-  var h = "<div class='card'><b>Prerequisites</b><p class='t-dim'>Installed with Apex on " + esc(p.label || "this machine") + " and checked again here. If a piece is ever removed, Apex can install it in this flow and then continue.</p>";
+  var h = "<div class='card'><b>Prerequisites</b><p style='color:var(--dim)'>Installed with Apex on " + esc(p.label || "this machine") + " and checked again here. If a piece is ever removed, Apex can install it in this flow and then continue.</p>";
   p.items.forEach(function (i) {
-    h += "<div class='flex gap-8 items-start' style='margin-top:7px'><span class='dot' style='background:" + (i.ok ? "var(--ok)" : "var(--warn)") + ";margin-top:5px'></span><div class='min-w-0'><b class='text-md'>" + esc(i.name) + "</b><div class='note'>" + esc(i.detail) + "</div>";
+    h += "<div style='display:flex;gap:8px;margin-top:7px;align-items:flex-start'><span class='dot' style='background:" + (i.ok ? "#34d399" : "var(--am)") + ";margin-top:5px'></span><div style='min-width:0'><b style='font-size:13px'>" + esc(i.name) + "</b><div style='color:var(--dim);font-size:12px'>" + esc(i.detail) + "</div>";
     if (!i.ok) h += commandBlockHtml(i.commands, i.installable ? "If the install does not work, run these exact commands" : "Manual remedy — exact commands for this machine");
     h += "</div></div>";
   });
-  if (missing.some(function (i) { return i.installable; })) h += "<button class='act tap mt-10' id='dhd-install' aria-label='Install the missing DHD prerequisites'>Install missing prerequisites</button>";
+  if (missing.some(function (i) { return i.installable; })) h += "<button class='act' id='dhd-install' aria-label='Install the missing DHD prerequisites' style='min-height:44px;margin-top:10px'>Install missing prerequisites</button>";
   var op = dhdOperation || d.lastOperation;
   if (op) { dhdOperation = op; h += operationCardHtml(op); }
   return h + "</div>";
@@ -199,25 +230,25 @@ function apexNodeCardHtml() {
       // the status column's section — a last-known report from a
       // bridge that has stopped answering never reads as live.
       var rowLive = !!ps.activePublic && (CONFIG.backend !== "live" || publicReportLive);
-      h += "<div class='card'><h3>Apex | Node <span class='note-sm' style='border:1px solid var(--line);border-radius:4px;padding:0 5px'>[local]</span></h3>";
-      h += "<p class='t-dim'>Turn this on and Apex serves its web page to your local network, so you can open her from a phone or tablet on the same network — same Apex, in the phone's browser. Off (the default), she answers only this machine. Flipping the switch is the whole job: the choice is saved in <span class='mono'>config/navi.config.json</span> and <b>Apex restarts her own bridge right then</b> so it takes effect — no relaunching the app yourself.</p>";
-      h += "<p class='t-am'><b>Warning:</b> the access code is the knock on this door — a device that presents it still has to be approved (the first device approves itself), and an approved device can use Apex in full: chat, the command line, and settings included. Share the code like a house key.</p>";
+      h += "<div class='card'><h3>Apex | Node <span style='border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:11px;color:var(--dim)'>[local]</span></h3>";
+      h += "<p style='color:var(--dim)'>Turn this on and Apex serves its web page to your local network, so you can open her from a phone or tablet on the same network — same Apex, in the phone's browser. Off (the default), she answers only this machine. Flipping the switch is the whole job: the choice is saved in <span class='mono'>config/navi.config.json</span> and <b>Apex restarts her own bridge right then</b> so it takes effect — no relaunching the app yourself.</p>";
+      h += "<p style='color:var(--am)'><b>Warning:</b> the access code is the knock on this door — a device that presents it still has to be approved (the first device is confirmed on this machine itself), and an approved device can use Apex in full: chat, the command line, and settings included. Share the code like a house key.</p>";
       h += "<p><button type='button' id='pub-toggle' class='" + (ps.enabled ? "act" : "ghost") + "' aria-pressed='" + (ps.enabled ? "true" : "false") + "' aria-label='Apex | Node toggle'>" + (ps.enabled ? "Apex | Node: On" : "Apex | Node: Off") + "</button></p>";
-      h += "<p class='t-dim'><b class='t-text'>" + (rowLive ? "On your network" : "This machine only — 127.0.0.1:" + BRIDGE_PORT) + "</b>";
-      if (rst.status === "restarting" || publicRestartPolling) h += "<br><span class='t-accent'>Restarting the bridge…</span>";
-      else if (rst.status === "failed") h += "<br><span class='t-danger'><b>Restart failed — step: " + esc(rst.step === "stop" ? "stopping the old bridge" : rst.step === "verify" ? "checking the new bridge's bind" : "the new bridge answering") + ".</b> " + esc(rst.message || "") + "</span>";
-      else if (rst.status === "confirmed" && !ps.pending) h += "<br><span class='t-ok'>" + esc(rst.message || "Live — the bridge that answers runs the saved choice.") + "</span>";
-      else if (ps.pending) h += "<br><span class='t-am'>The saved choice is not live yet — the running bridge still uses the old setting. Press Restart bridge and Apex applies it herself.</span>";
+      h += "<p style='color:var(--dim)'><b style='color:var(--text)'>" + (rowLive ? "On your network" : "This machine only — 127.0.0.1:" + BRIDGE_PORT) + "</b>";
+      if (rst.status === "restarting" || publicRestartPolling) h += "<br><span style='color:var(--cy)'>Restarting the bridge…</span>";
+      else if (rst.status === "failed") h += "<br><span style='color:var(--red)'><b>Restart failed — step: " + esc(rst.step === "stop" ? "stopping the old bridge" : rst.step === "verify" ? "checking the new bridge's bind" : "the new bridge answering") + ".</b> " + esc(rst.message || "") + "</span>";
+      else if (rst.status === "confirmed" && !ps.pending) h += "<br><span style='color:var(--green)'>" + esc(rst.message || "Live — the bridge that answers runs the saved choice.") + "</span>";
+      else if (ps.pending) h += "<br><span style='color:var(--am)'>The saved choice is not live yet — the running bridge still uses the old setting. Press Restart bridge and Apex applies it herself.</span>";
       else h += "<br>The running bridge matches the saved choice.";
       h += "</p>";
-      if ((rst.status === "failed" || (ps.pending && rst.status !== "restarting")) && !publicRestartPolling) h += "<p><button type='button' class='ghost' id='pub-restart' aria-label='Restart the bridge to apply the Apex | Node choice'>Restart bridge</button> <span class='t-dim'>Fallback if it still will not take: quit Apex fully and relaunch.</span></p>";
+      if ((rst.status === "failed" || (ps.pending && rst.status !== "restarting")) && !publicRestartPolling) h += "<p><button type='button' class='ghost' id='pub-restart' aria-label='Restart the bridge to apply the Apex | Node choice'>Restart bridge</button> <span style='color:var(--dim)'>Fallback if it still will not take: quit Apex fully and relaunch.</span></p>";
       if (ps.enabled || rowLive) {
-        h += "<p class='t-dim'>Access code — shown only here, on this machine:<br><span class='mono text-xl t-text' style='letter-spacing:.2em'>" + esc(ps.accessCode || "—") + "</span> <button type='button' class='ghost' id='pub-regen' aria-label='Regenerate the Apex | Node access code'>Regenerate</button></p>";
-        h += "<p class='t-dim'>A phone visiting Apex knocks with this code and a name for itself; the first phone approves itself, and every phone after that waits for an approval in the Door list. Regenerating makes a new code and stops new knocks with the old one — phones already approved keep their own sessions, and the Door list revokes them one by one.</p>";
-        if (ps.lanUrl) h += "<p class='t-dim'>On your phone, open this address:<br><button type='button' class='act' id='pub-lan' data-url='" + esc(ps.lanUrl) + "' aria-label='Copy the LAN address " + esc(ps.lanUrl) + "'>" + esc(ps.lanUrl) + "</button></p>";
-        h += "<p class='t-dim'>Same network, that address, then the code above. This machine never needs the code.</p>";
+        h += "<p style='color:var(--dim)'>Access code — shown only here, on this machine:<br><span class='mono' style='font-size:18px;letter-spacing:.2em;color:var(--text)'>" + esc(ps.accessCode || "—") + "</span> <button type='button' class='ghost' id='pub-regen' aria-label='Regenerate the Apex | Node access code'>Regenerate</button></p>";
+        h += "<p style='color:var(--dim)'>A phone visiting Apex knocks with this code and a name for itself; the first phone is confirmed on this machine itself, and every phone after that waits for an approval in the Door list. Regenerating makes a new code and stops new knocks with the old one — phones already approved keep their own sessions, and the Door list revokes them one by one.</p>";
+        if (ps.lanUrl) h += "<p style='color:var(--dim)'>On your phone, open this address:<br><button type='button' class='act' id='pub-lan' data-url='" + esc(ps.lanUrl) + "' aria-label='Copy the LAN address " + esc(ps.lanUrl) + "'>" + esc(ps.lanUrl) + "</button></p>";
+        h += "<p style='color:var(--dim)'>Same network, that address, then the code above. This machine never needs the code.</p>";
       }
-      if (publicMsg) h += "<p class='t-dim'>" + esc(publicMsg) + "</p>";
+      if (publicMsg) h += "<p style='color:var(--dim)'>" + esc(publicMsg) + "</p>";
       h += "</div>";
   return h;
 }
@@ -226,6 +257,46 @@ function doorWhen(epochSeconds) {
   var d = new Date(epochSeconds * 1000);
   var mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
   return mon + " " + d.getDate() + ", " + ("0" + d.getHours()).slice(-2) + ":" + ("0" + d.getMinutes()).slice(-2);
+}
+function seatCardHtml() {
+  // Seat (v0.7.9e, #426): who is at the controls — the card on
+  // Settings -> System, after the Door devices card. The list
+  // is the bridge's (seatState.seats, off /api/status): the
+  // active seat is marked, every other seat takes its door
+  // code here and switches only on the bridge's ok (the
+  // wiring reloads; a refusal names itself on this card, the
+  // seat unmoved). Shotgun's door code is managed on the same
+  // card: the operator tends it from his seat, and from her
+  // own seat Ciel tends it herself — either way the code the
+  // door manages is hers (account "ciel").
+  // v0.7.10e (#436): the operator seat has NO door code of
+  // its own — it opens with the NODE ACCESS CODE (the code
+  // on the Public Server card) — and the card says so
+  // plainly, on the operator's own card and wherever the
+  // operator appears as a switch target. Copy only: no
+  // behavior, ids, or API calls change.
+  var h = "<div class='card'><h3>Seat \u2014 who is at the controls</h3>";
+  if (!seatState) {
+    h += "<p style='color:var(--dim);font-size:12px'>Reading the seat from the bridge\u2026</p>";
+  } else {
+    var seats = seatState.seats || [];
+    seats.forEach(function (s) {
+      if (s.account === seatState.account) {
+        h += "<div style='margin-top:8px'><b>" + esc(s.seatName || s.account) + "</b> <span class='mono' style='color:var(--cy);font-size:11px'>Active</span></div>";
+        if (s.account === "operator") h += "<p style='color:var(--dim);font-size:12px'>Your seat opens with your node access code — the code on the Public Server card. It is not a door code and is never shown here.</p>";
+      } else {
+        var codeWhat = s.account === "operator" ? "Operator — node access code" : "Door code";
+        h += "<div style='margin-top:8px'><b>" + esc(s.seatName || s.account) + "</b><div class='row' style='gap:8px;margin-top:6px'><input class='grow' id='seat-code-" + esc(s.account) + "' type='password' autocomplete='off' placeholder='" + esc(codeWhat) + "' aria-label='" + esc(codeWhat) + " for " + esc(s.seatName || s.account) + "' style='min-height:44px'><button type='button' class='act' data-seat-switch='" + esc(s.account) + "' style='min-height:44px'>Switch to " + esc(s.seatName || s.account) + "</button></div></div>";
+      }
+    });
+    var codeLabel = seatState.account === "operator" ? "Shotgun's door code" : "Your door code";
+    h += "<p class='mono' style='color:var(--dim);font-size:12px;margin-top:14px'>" + esc(codeLabel.toUpperCase()) + "</p>";
+    h += "<div class='row' style='gap:8px;margin-top:6px'><span class='mono' style='border:1px solid var(--line);background:var(--panel2);padding:8px 12px;font-weight:700;letter-spacing:.2em;font-size:16px'>" + (seatCodeShown ? esc(seatCodeShown) : "\u2022\u2022\u2022\u2022-\u2022\u2022\u2022\u2022") + "</span><button type='button' class='ghost' data-seat-code-act='show' style='min-height:44px'>Show</button><button type='button' class='ghost' data-seat-code-act='regen' style='min-height:44px'>Regenerate</button></div>";
+    if (seatCodeNote) h += "<p style='color:var(--dim);font-size:12px'>" + esc(seatCodeNote) + "</p>";
+  }
+  if (seatMsg) h += "<p style='color:var(--am);font-size:12px'>" + esc(seatMsg) + "</p>";
+  h += "</div>";
+  return h;
 }
 function doorDevicesCardHtml() {
   // The Door — trusted devices (Build 2, #173). One renderer for
@@ -237,19 +308,25 @@ function doorDevicesCardHtml() {
   var pending = devices.filter(function (d) { return d.status === "pending"; });
   var trusted = devices.filter(function (d) { return d.status === "approved"; });
   var h = "<div class='card'><h3>The Door — trusted devices</h3>";
-  h += "<p class='t-dim'>The access code no longer opens Apex by itself — it <b>knocks</b>. A new device that enters the code and names itself waits here as a pending device until a session that is already trusted approves it. An approved device gets its <b>own</b> session — 30 days, renewed while it stays in use — and can be revoked on its own, without changing the code under everyone else. The very first device at a door approves <b>itself</b> with the code, so a one-operator house is never locked out waiting for an approver who doesn't exist yet; from then on, every device knocks.</p>";
-  if (doorMsg) h += "<p class='t-dim'>" + esc(doorMsg) + "</p>";
+  h += "<p style='color:var(--dim)'>The access code no longer opens Apex by itself — it <b>knocks</b>. A new device that enters the code and names itself waits here as a pending device until a session that is already trusted approves it. An approved device gets its <b>own</b> session — 30 days, renewed while it stays in use — and can be revoked on its own, without changing the code under everyone else. The very first device at a door is confirmed <b>here, on the machine itself</b> — a code typed at a network door never lets a device in on its own, not even the first; from then on, any trusted session can approve the next knock.</p>";
+  if (doorMsg) h += "<p style='color:var(--dim)'>" + esc(doorMsg) + "</p>";
   if (pending.length) {
-    h += "<p class='mono t-am text-sm mt-10'>WAITING AT THE DOOR</p>";
+    h += "<p class='mono' style='color:var(--am);font-size:12px;margin-top:10px'>WAITING AT THE DOOR</p>";
     pending.forEach(function (d) {
-      h += "<div class='mt-8' style='border:1px solid var(--am);border-radius:8px;padding:10px 12px'><b>" + esc(d.name || "Unnamed device") + "</b> <span class='note'>knocked " + esc(doorWhen(d.firstSeen)) + (d.userAgent ? " · " + esc(d.userAgent) : "") + "</span><div class='mt-8'><button type='button' class='act tap' data-door-approve='" + esc(d.id) + "'>Approve — let it in</button> <button type='button' class='ghost tap' data-door-deny='" + esc(d.id) + "'>Deny</button></div></div>";
+      h += "<div style='border:1px solid var(--am);border-radius:8px;padding:10px 12px;margin-top:8px'><b>" + esc(d.name || "Unnamed device") + "</b> <span style='color:var(--dim);font-size:12px'>knocked " + esc(doorWhen(d.firstSeen)) + (d.userAgent ? " · " + esc(d.userAgent) : "") + "</span><div style='margin-top:8px'><button type='button' class='act' data-door-approve='" + esc(d.id) + "' style='min-height:44px'>Approve — let it in</button> <button type='button' class='ghost' data-door-deny='" + esc(d.id) + "' style='min-height:44px'>Deny</button></div></div>";
     });
   }
-  h += "<p class='mono note mt-12'>TRUSTED DEVICES</p>";
-  if (!trusted.length) h += "<p class='t-dim'>None yet. The first device to knock with the code lets itself in and appears here.</p>";
+  h += "<p class='mono' style='color:var(--dim);font-size:12px;margin-top:12px'>TRUSTED DEVICES</p>";
+  if (!trusted.length) h += "<p style='color:var(--dim)'>None yet. The first device to knock waits here like every other — approve it from this machine and it appears here.</p>";
   trusted.forEach(function (d) {
-    h += "<div class='mt-8' style='border:1px solid var(--line);border-radius:8px;padding:10px 12px'><b>" + esc(d.name || "Unnamed device") + "</b>" + (d.expired ? " <span class='t-danger text-sm'>EXPIRED</span>" : "") + "<div class='note'>First seen " + esc(doorWhen(d.firstSeen)) + " · last seen " + esc(doorWhen(d.lastSeen)) + " · " + (d.expired ? "expired " : "expires ") + esc(doorWhen(d.expiresAt)) + "</div><div class='mt-8'><button type='button' class='ghost tap' data-door-revoke='" + esc(d.id) + "'>Revoke this device</button></div></div>";
+    h += "<div style='border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-top:8px'><b>" + esc(d.name || "Unnamed device") + "</b>" + (d.expired ? " <span style='color:var(--red);font-size:12px'>EXPIRED</span>" : "") + "<div style='color:var(--dim);font-size:12px'>First seen " + esc(doorWhen(d.firstSeen)) + " · last seen " + esc(doorWhen(d.lastSeen)) + " · " + (d.expired ? "expired " : "expires ") + esc(doorWhen(d.expiresAt)) + "</div><div style='margin-top:8px'><button type='button' class='ghost' data-door-revoke='" + esc(d.id) + "' style='min-height:44px'>Revoke this device</button></div></div>";
   });
+  // v0.6.11e (#313 leg 3): trusted proxies — the doors
+  // believe forwarded headers only from these addresses.
+  var proxies = ps.trustedProxies || [];
+  h += "<p class='mono' style='color:var(--dim);font-size:12px;margin-top:14px'>TRUSTED PROXIES</p>";
+  h += "<p style='color:var(--dim)'>If a reverse proxy stands in front of a door, name its address here and the doors will judge the visitor it names in its forwarded headers — throttles and the Mesh knock ledger key on the visitor, not the proxy. Naming an address lets that proxy say who really knocked; naming <span class='mono'>127.0.0.1</span> lets any process on this machine claim any visitor it likes. Empty (the default) trusts no headers at all.</p>";
+  h += "<div class='row' style='gap:8px;margin-top:8px'><input class='grow mono' data-door-proxies-input type='text' placeholder='e.g. 203.0.113.7' aria-label='Trusted proxy addresses, comma separated' value='" + esc(proxies.join(", ")).replace(/'/g, "&#39;") + "'><button type='button' class='ghost' data-door-proxies-save style='min-height:44px'>Save proxies</button></div>";
   h += "</div>";
   return h;
 }
@@ -273,6 +350,16 @@ function wireDoorDevices() {
   document.querySelectorAll("[data-door-approve]").forEach(function (b) { b.onclick = function () { act("approve", b.getAttribute("data-door-approve")); }; });
   document.querySelectorAll("[data-door-deny]").forEach(function (b) { b.onclick = function () { act("deny", b.getAttribute("data-door-deny")); }; });
   document.querySelectorAll("[data-door-revoke]").forEach(function (b) { b.onclick = function () { act("revoke", b.getAttribute("data-door-revoke")); }; });
+  document.querySelectorAll("[data-door-proxies-save]").forEach(function (b) { b.onclick = function () {
+    var card = b.closest(".card");
+    var input = card ? card.querySelector("[data-door-proxies-input]") : null;
+    var value = input ? input.value : "";
+    if (CONFIG.backend !== "live") { doorMsg = "Simulated: the trusted-proxy list was saved (mock mode)."; render(); return; }
+    fetch("/api/settings/trusted-proxies", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ proxies: value }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j && j.publicServer) publicState = j.publicServer; doorMsg = j && j.ok ? "Saved — the doors read the list on every knock, starting now." : ((j && j.error) || "The bridge refused that."); render(); })
+      .catch(function () { doorMsg = "The bridge did not answer — is it running?"; render(); });
+  }; });
 }
 function dhdHtml() {
   var d = dhdViewState();
@@ -280,30 +367,30 @@ function dhdHtml() {
   var code = d.accessCode || ps.accessCode || "";
   var modeLine = !d.active ? "Off" : d.mode === "domain" ? "Domain certificate (Let's Encrypt)" : "Self-signed certificate";
   var h = "<h3>Apex | DHD - the way home</h3>";
-  h += "<p class='t-dim' style='max-width:640px'>DHD takes the same Apex you use at home and gives it a public door: Apex itself stands up a reverse proxy with TLS on this machine - no Tailscale, no tunnel service, no Certbot - and you reach her from anywhere with one address and the access code. One click is the whole setup.</p>";
-  h += "<div class='card'><div class='row justify-between'><b>DHD - public access <span class='note-sm' style='border:1px solid var(--line);border-radius:4px;padding:0 5px'>[public]</span></b>" +
+  h += "<p style='color:var(--dim);max-width:640px'>DHD takes the same Apex you use at home and gives it a public door: Apex itself stands up a reverse proxy with TLS on this machine - no Tailscale, no tunnel service, no Certbot - and you reach her from anywhere with one address and the access code. One click is the whole setup.</p>";
+  h += "<div class='card'><div class='row' style='justify-content:space-between'><b>DHD - public access <span style='border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:11px;color:var(--dim)'>[public]</span></b>" +
     "<button class='ghost' id='dhd-toggle' role='switch' aria-checked='" + (d.enabled ? "true" : "false") + "' aria-label='DHD - public access to Apex from anywhere' style='min-width:64px;min-height:44px;font-weight:700;border-color:" + (d.enabled ? "var(--green)" : "var(--line)") + ";color:" + (d.enabled ? "var(--green)" : "var(--dim)") + "'>" + (d.enabled ? "ON" : "OFF") + "</button></div>" +
     "<p class='mono' style='font-weight:700;color:" + (d.active ? "var(--green)" : "var(--text)") + "'>" + (d.active ? "On - " + modeLine : d.enabled ? "Saved on - bringing the door up..." : "Off") + "</p>";
-  if (dhdMsg) h += "<p class='t-dim'>" + esc(dhdMsg) + "</p>";
-  if (d.lastError) h += "<p class='t-warn'>" + esc(d.lastError) + "</p>";
-  h += "<p><button class='ghost tap-sm' id='dhd-docs' aria-label='Open the DHD documentation page'>Read the DHD guide in Docs</button></p></div>";
+  if (dhdMsg) h += "<p style='color:var(--dim)'>" + esc(dhdMsg) + "</p>";
+  if (d.lastError) h += "<p style='color:var(--am)'>" + esc(d.lastError) + "</p>";
+  h += "<p><button class='ghost' id='dhd-docs' aria-label='Open the DHD documentation page' style='min-height:40px'>Read the DHD guide in Docs</button></p></div>";
   h += dhdPrereqCardHtml(d);
-  h += "<div class='card'><b>Status</b><div class='mono mt-8 text-sm' style='line-height:1.9'>" +
-    "MODE<br><span class='t-text text-lg'>" + esc(modeLine) + "</span><br>" +
-    "PUBLIC ADDRESS<br>" + (d.publicVerified && d.publicUrl ? "<span class='t-accent text-lg break-all'>" + esc(d.publicUrl) + "</span> <span class='t-ok text-sm'>- outside reach verified</span>" : d.publicUrl ? "<span class='t-accent text-lg break-all'>" + esc(d.publicUrl) + "</span> <span class='t-am text-sm'>- outside reach unverified</span>" : d.active ? "<span class='t-text text-lg'>No public address yet - the outside door is not set up</span>" : "<span class='t-text text-lg'>- DHD is off</span>") + "<br>" +
-    "ON THIS NETWORK (LAN)<br>" + (d.lanUrl ? "<span class='t-accent text-lg break-all'>" + esc(d.lanUrl) + "</span> <span class='note'>- works only on this network</span>" : "<span class='t-text text-lg'>-</span>") + "<br>" +
-    "OUTSIDE REACH<br><span class='t-text text-lg'>" + (d.publicVerified ? "Verified - the domain resolves to this machine and its certificate is live." : d.active ? "Unverified - " + esc(d.nextStep || "Forward ports 443 and 80 on your router to this machine, or add your domain.") + (d.wanNote ? " " + esc(d.wanNote) : "") : "-") + "</span><br>" +
-    "CERTIFICATE<br><span class='t-text text-lg'>" + (d.active ? (d.certPending ? "Domain saved - certificate pending (door answering on the self-signed certificate meanwhile)" : d.certExpiresAt ? "Expires " + esc(String(d.certExpiresAt).slice(0, 10)) + (d.certDaysLeft != null ? " - " + d.certDaysLeft + " days left" : "") + (d.mode === "domain" ? " - Apex renews it on its own at 30 days or less" : "") : "Self-signed, generated by Apex") : "-") + "</span><br>" +
-    "THE DOOR ITSELF<br><span class='t-text text-lg'>Proxy on 80/443, forwarding to the bridge on 127.0.0.1:" + BRIDGE_PORT + ". In DHD mode the bridge never binds publicly - the proxy is the only public face, and it serves nothing before the code.</span></div></div>";
-  h += "<div class='card'><b>Access code - the same key as home</b><p class='t-dim'>One code guards both doors: Apex | Node and DHD use the same access code. It is shown only here, on the machine Apex runs on. Since Build 2 the code <b>knocks</b> rather than opens: a device that presents it waits for an approval in the Door list below (the very first device approves itself), and an approved device holds its own 30-day session. Share the code like a house key all the same - it is still the only way to knock. A session that comes in through DHD is a full session, the Updater included, end to end.</p>" +
+  h += "<div class='card'><b>Status</b><div class='mono' style='margin-top:8px;font-size:12px;line-height:1.9'>" +
+    "MODE<br><span style='color:var(--text);font-size:14px'>" + esc(modeLine) + "</span><br>" +
+    "PUBLIC ADDRESS<br>" + (d.publicVerified && d.publicUrl ? "<span style='color:var(--cy);font-size:14px;word-break:break-all'>" + esc(d.publicUrl) + "</span> <span style='color:var(--green);font-size:12px'>- outside reach verified</span>" : d.publicUrl ? "<span style='color:var(--cy);font-size:14px;word-break:break-all'>" + esc(d.publicUrl) + "</span> <span style='color:var(--am);font-size:12px'>- outside reach unverified</span>" : d.active ? "<span style='color:var(--text);font-size:14px'>No public address yet - the outside door is not set up</span>" : "<span style='color:var(--text);font-size:14px'>- DHD is off</span>") + "<br>" +
+    "ON THIS NETWORK (LAN)<br>" + (d.lanUrl ? "<span style='color:var(--cy);font-size:14px;word-break:break-all'>" + esc(d.lanUrl) + "</span> <span style='color:var(--dim);font-size:12px'>- works only on this network</span>" : "<span style='color:var(--text);font-size:14px'>-</span>") + "<br>" +
+    "OUTSIDE REACH<br><span style='color:var(--text);font-size:14px'>" + (d.publicVerified ? "Verified - the domain resolves to this machine and its certificate is live." : d.active ? "Unverified - " + esc(d.nextStep || "Forward ports 443 and 80 on your router to this machine, or add your domain.") + (d.wanNote ? " " + esc(d.wanNote) : "") : "-") + "</span><br>" +
+    "CERTIFICATE<br><span style='color:var(--text);font-size:14px'>" + (d.active ? (d.certPending ? "Domain saved - certificate pending (door answering on the self-signed certificate meanwhile)" : d.certExpiresAt ? "Expires " + esc(String(d.certExpiresAt).slice(0, 10)) + (d.certDaysLeft != null ? " - " + d.certDaysLeft + " days left" : "") + (d.mode === "domain" ? " - Apex renews it on its own at 30 days or less" : "") : "Self-signed, generated by Apex") : "-") + "</span><br>" +
+    "THE DOOR ITSELF<br><span style='color:var(--text);font-size:14px'>Proxy on 80/443, forwarding to the bridge on 127.0.0.1:" + BRIDGE_PORT + ". In DHD mode the bridge never binds publicly - the proxy is the only public face, and it serves nothing before the code.</span></div></div>";
+  h += "<div class='card'><b>Access code - the same key as home</b><p style='color:var(--dim)'>One code guards both doors: Apex | Node and DHD use the same access code. It is shown only here, on the machine Apex runs on. Since Build 2 the code <b>knocks</b> rather than opens: a device that presents it waits for an approval in the Door list below (the very first device is confirmed on this machine itself), and an approved device holds its own 30-day session. Share the code like a house key all the same - it is still the only way to knock. A session that comes in through DHD is a full session, the Updater included, end to end.</p>" +
     "<div class='row'><span class='mono' style='border:1px solid var(--line);background:var(--panel2);padding:8px 12px;font-weight:700;letter-spacing:.2em;font-size:16px'>" + (code ? (dhdCodeShown ? esc(code) : "••••-••••") : "No code yet - it is generated when a door first opens") + "</span>" +
-    "<button class='ghost tap-sm' id='dhd-code-show' aria-label='" + (dhdCodeShown ? "Hide the access code" : "Show the access code") + "'>" + (dhdCodeShown ? "Hide" : "Show") + "</button>" +
-    "<button class='ghost tap-sm' id='dhd-code-regen' aria-label='Regenerate the access code - new knocks need the new code; approved devices keep their own sessions'>Regenerate</button></div>" +
-    "<p class='note'>Regenerating stops new knocks with the old code at once. Devices already approved keep their own tokens — revoke those one by one in the Door list below.</p></div>";
+    "<button class='ghost' id='dhd-code-show' aria-label='" + (dhdCodeShown ? "Hide the access code" : "Show the access code") + "' style='min-height:40px'>" + (dhdCodeShown ? "Hide" : "Show") + "</button>" +
+    "<button class='ghost' id='dhd-code-regen' aria-label='Regenerate the access code - new knocks need the new code; approved devices keep their own sessions' style='min-height:40px'>Regenerate</button></div>" +
+    "<p style='color:var(--dim);font-size:12px'>Regenerating stops new knocks with the old code at once. Devices already approved keep their own tokens — revoke those one by one in the Door list below.</p></div>";
   h += doorDevicesCardHtml();
-  h += "<div class='card'><b>Your domain - optional, any time</b><p class='t-dim'>DHD never needs a domain: without one it runs on the self-signed certificate and your browser shows a warning that is expected (the Docs page explains it). Add your own domain whenever you like and Apex obtains its real Let's Encrypt certificate with its own built-in ACME client - no Certbot - proving the domain over port 80, then renewing on its own. Your router still has to forward 80/443 to this machine; the guide walks through it.</p>" +
-    "<div class='row'><input class='grow tap' id='dhd-domain' type='text' placeholder='e.g. apex.example.com - blank is fine' aria-label='Custom domain for DHD' value='" + esc(d.domain || "") + "'><button class='act tap' id='dhd-domain-save' aria-label='Save the DHD domain'>Save domain</button></div>" +
-    (d.domain && d.certPending ? "<p class='mt-8'><button class='act tap-sm' id='dhd-cert' aria-label='Run the certificate step for the saved domain'>Get " + esc(d.domain) + "'s certificate</button></p><p class='note'>The certificate step: account key, order, HTTP-01 challenge served through the Apex proxy on port 80, finalize, install, proxy reloads with the real certificate.</p>" : "") +
+  h += "<div class='card'><b>Your domain - optional, any time</b><p style='color:var(--dim)'>DHD never needs a domain: without one it runs on the self-signed certificate and your browser shows a warning that is expected (the Docs page explains it). Add your own domain whenever you like and Apex obtains its real Let's Encrypt certificate with its own built-in ACME client - no Certbot - proving the domain over port 80, then renewing on its own. Your router still has to forward 80/443 to this machine; the guide walks through it.</p>" +
+    "<div class='row'><input class='grow' id='dhd-domain' type='text' placeholder='e.g. apex.example.com - blank is fine' aria-label='Custom domain for DHD' value='" + esc(d.domain || "") + "' style='min-height:44px'><button class='act' id='dhd-domain-save' aria-label='Save the DHD domain' style='min-height:44px'>Save domain</button></div>" +
+    (d.domain && d.certPending ? "<p style='margin-top:8px'><button class='act' id='dhd-cert' aria-label='Run the certificate step for the saved domain' style='min-height:40px'>Get " + esc(d.domain) + "'s certificate</button></p><p style='color:var(--dim);font-size:12px'>The certificate step: account key, order, HTTP-01 challenge served through the Apex proxy on port 80, finalize, install, proxy reloads with the real certificate.</p>" : "") +
     "</div>";
   if (CONFIG.backend !== "live") h += "<div class='card'>In mock mode this page is simulated - the live bridge runs the proxy, certificates, and ACME client for real.</div>";
   h += apexNodeCardHtml();
@@ -318,7 +405,7 @@ function wireDhd() {
   if (install) install.onclick = function () {
     if (CONFIG.backend !== "live") { dhdMsg = "Simulated: prerequisites installed; the enable can continue."; render(); return; }
     install.disabled = true; install.textContent = "Installing…";
-    fetch("/api/dhd/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sudo_password: CONFIG.sudo ? sudoPassword : "" }) })
+    fetch("/api/dhd/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sudo_password: "" }) })
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (j && j.dhd) dhdState = j.dhd;
@@ -353,7 +440,7 @@ function wireDhd() {
       render();
       return;
     }
-    fetch("/api/dhd/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: next, sudo_password: CONFIG.sudo ? sudoPassword : "" }) })
+    fetch("/api/dhd/toggle", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: next, sudo_password: "" }) })
       .then(function (r) { return r.json(); })
       .then(function (j) {
         if (j && j.dhd) dhdState = j.dhd;
@@ -420,34 +507,38 @@ function dhdViewState() {
 }
 function renderDhdStatus() {
   var d = dhdViewState();
-  var dot = d.status === "healthy" ? "var(--ok)" : (d.status === "degraded" || d.status === "starting") ? "var(--warn)" : "var(--dim)";
+  // Build 2 (#204): the status-bar law — DHD off means the
+  // DHD row is ABSENT from the status column, not an "Off"
+  // placeholder. Off = no trace.
+  if (!d.active) return "";
+  var dot = d.status === "healthy" ? "#34d399" : (d.status === "degraded" || d.status === "starting") ? "var(--am)" : "#9fb3c8";
   var line = !d.active ? "Off - no public door" : d.status === "degraded" ? "On - domain saved, certificate pending" : d.publicVerified ? "On - " + d.domain + ", reachable anywhere" : "On - listening, outside reach unverified";
-  var h = "<div class='stat'><span class='dot" + (d.active ? " pdot" : "") + "' style='background:" + dot + "'></span><span class='t-dim'>APEX DHD</span><br>" +
-    "<span class='v mono bold'>" + esc(line) + "</span>";
-  h += "<details id='dhd-details'" + (dhdDetailsOpen ? " open" : "") + " class='mt-2'><summary class='note pointer'>Access details</summary><div class='mt-6'>";
+  var h = "<div class='stat'><span class='dot" + (d.active ? " pdot" : "") + "' style='background:" + dot + "'></span><span style='color:var(--dim)'>APEX DHD</span><br>" +
+    "<span class='v mono' style='font-weight:700'>" + esc(line) + "</span>";
+  h += "<details id='dhd-details'" + (dhdDetailsOpen ? " open" : "") + " style='margin-top:2px'><summary style='color:var(--dim);font-size:12px;cursor:pointer'>Access details</summary><div style='margin-top:6px'>";
   if (d.active && d.publicVerified && d.publicUrl) {
-    h += "<div class='label'>FROM ANYWHERE, OPEN THIS ADDRESS</div>" +
-      "<button class='ghost mt-4 block w-full text-left bold t-accent b-accent break-all tap' id='dhd-copy-url' aria-label='Copy the public DHD address " + esc(d.publicUrl) + "'>" + (dhdUrlCopied ? "Copied \u2014 " : "") + esc(d.publicUrl) + "</button>";
+    h += "<div style='color:var(--dim);font-size:11px;letter-spacing:.06em'>FROM ANYWHERE, OPEN THIS ADDRESS</div>" +
+      "<button class='ghost' id='dhd-copy-url' aria-label='Copy the public DHD address " + esc(d.publicUrl) + "' style='margin-top:4px;display:block;width:100%;text-align:left;font-weight:700;color:var(--cy);border-color:var(--cy);word-break:break-all;min-height:44px'>" + (dhdUrlCopied ? "Copied \u2014 " : "") + esc(d.publicUrl) + "</button>";
   } else if (d.active && d.publicUrl) {
-    h += "<div class='label'>PUBLIC ADDRESS - OUTSIDE REACH NOT YET PROVEN</div>" +
-      "<button class='ghost mt-4 block w-full text-left bold t-accent b-accent break-all tap' id='dhd-copy-url' aria-label='Copy the public DHD address " + esc(d.publicUrl) + "'>" + (dhdUrlCopied ? "Copied \u2014 " : "") + esc(d.publicUrl) + "</button>" +
-      "<div class='note mt-4'>" + esc(d.nextStep || "") + "</div>";
+    h += "<div style='color:var(--dim);font-size:11px;letter-spacing:.06em'>PUBLIC ADDRESS - OUTSIDE REACH NOT YET PROVEN</div>" +
+      "<button class='ghost' id='dhd-copy-url' aria-label='Copy the public DHD address " + esc(d.publicUrl) + "' style='margin-top:4px;display:block;width:100%;text-align:left;font-weight:700;color:var(--cy);border-color:var(--cy);word-break:break-all;min-height:44px'>" + (dhdUrlCopied ? "Copied \u2014 " : "") + esc(d.publicUrl) + "</button>" +
+      "<div style='color:var(--dim);font-size:12px;margin-top:4px'>" + esc(d.nextStep || "") + "</div>";
   } else if (d.active) {
-    h += "<div class='note'>No public address yet - outside reach unverified. " + esc(d.nextStep || "") + "</div>";
+    h += "<div style='color:var(--dim);font-size:12px'>No public address yet - outside reach unverified. " + esc(d.nextStep || "") + "</div>";
   } else {
-    h += "<div class='note'>Not set up yet - DHD is off, so there is no public address. Turn it on from the DHD page and the address will live here.</div>";
+    h += "<div style='color:var(--dim);font-size:12px'>Not set up yet - DHD is off, so there is no public address. Turn it on from the DHD page and the address will live here.</div>";
   }
   if (d.active && d.lanUrl) {
-    h += "<div class='label mt-8'>ON THIS NETWORK (LAN)</div>" +
-      "<button class='ghost mt-4 block w-full text-left bold t-accent b-accent break-all tap' id='dhd-copy-lan' aria-label='Copy the LAN DHD address " + esc(d.lanUrl) + "'>" + esc(d.lanUrl) + "</button>" +
-      "<div class='note mt-2'>Works only on this network.</div>";
+    h += "<div style='color:var(--dim);font-size:11px;letter-spacing:.06em;margin-top:8px'>ON THIS NETWORK (LAN)</div>" +
+      "<button class='ghost' id='dhd-copy-lan' aria-label='Copy the LAN DHD address " + esc(d.lanUrl) + "' style='margin-top:4px;display:block;width:100%;text-align:left;font-weight:700;color:var(--cy);border-color:var(--cy);word-break:break-all;min-height:44px'>" + esc(d.lanUrl) + "</button>" +
+      "<div style='color:var(--dim);font-size:12px;margin-top:2px'>Works only on this network.</div>";
   }
   var modeLine = !d.active ? "Off" : d.mode === "domain" ? "Domain certificate (Let's Encrypt)" : "Self-signed certificate";
   var certLine = !d.active ? "-" : d.certPending ? "Domain saved - certificate pending; the self-signed door answers meanwhile" : d.certExpiresAt ? "Expires " + String(d.certExpiresAt).slice(0, 10) + (d.certDaysLeft != null ? " - " + d.certDaysLeft + " days left" : "") : "Self-signed, generated by Apex";
-  h += "<div class='label mt-8'>MODE</div><div class='mono text-sm'>" + esc(modeLine) + "</div>" +
-    "<div class='label mt-8'>CERTIFICATE</div><div class='text-sm'>" + esc(certLine) + "</div>" +
+  h += "<div style='color:var(--dim);font-size:11px;letter-spacing:.06em;margin-top:8px'>MODE</div><div class='mono' style='font-size:12px'>" + esc(modeLine) + "</div>" +
+    "<div style='color:var(--dim);font-size:11px;letter-spacing:.06em;margin-top:8px'>CERTIFICATE</div><div style='font-size:12px'>" + esc(certLine) + "</div>" +
     "</div></details>";
-  h += "<button class='ghost mt-6 block w-full center bold tap' id='dhd-open' aria-label='Open the DHD page - public access to Apex'>Open DHD</button></div>";
+  h += "<button class='ghost' id='dhd-open' aria-label='Open the DHD page - public access to Apex' style='margin-top:6px;display:block;width:100%;text-align:center;font-weight:700;min-height:44px'>Open DHD</button></div>";
   return h;
 }
 function wireApexNode() {
@@ -547,156 +638,4 @@ function wireDhdStatus() {
     if (!d.lanUrl) return;
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(d.lanUrl).catch(function () {});
   };
-}
-function meshViewState() {
-  // One shape for both sources: the bridge's /api/status mesh
-  // report (live) and the baked CONFIG.mesh block (mock mode and
-  // the first paint before the first poll lands).
-  if (meshState) return meshState;
-  var m = CONFIG.mesh || {};
-  var b = m.borrow || {}, l = m.lend || {};
-  return {
-    enabled: !!m.enabled, role: m.role || "both", nodeName: m.nodeName || "", nodeId: m.nodeId || "",
-    publicEndpoint: m.publicEndpoint || "",
-    listenPorts: (m.listenPorts && m.listenPorts.length) ? m.listenPorts : [8765, 8443, 2475],
-    tunnelPublicKey: m.tunnelPublicKey || "",
-    borrowEnabled: b.enabled !== false, graceMs: b.graceMs != null ? b.graceMs : 2000,
-    lendEnabled: !!l.enabled,
-    lend: { maxSharePercent: l.maxSharePercent != null ? l.maxSharePercent : 25, maxGenerationsPerHour: l.maxGenerationsPerHour != null ? l.maxGenerationsPerHour : 20, perPeerPerHour: l.perPeerPerHour != null ? l.perPeerPerHour : 10, idleOnly: l.idleOnly !== false, idleAfterSeconds: l.idleAfterSeconds != null ? l.idleAfterSeconds : 60 },
-    ledgerInBackup: !!m.ledgerInBackup, certNoticeSeen: !!m.certNoticeSeen, borrowing: false, lendingNow: false,
-    headline: "",
-    viaDhd: false,
-    state: m.enabled ? ((b.peers || []).length ? "on" : "no-peers") : "off", warning: "",
-    peers: (b.peers || []).map(function (p) { var t = p.tunnel || {}; return { name: p.name || "Unnamed peer", nodeId: p.nodeId || "", short: String(p.nodeId || "").slice(0, 12), canBorrow: p.canBorrow !== false, reachable: null, status: "unknown", lastProbeError: "", lastProbeReason: "", lastProbeAgeSec: null, balanceSec: 0, lastTs: 0, publicEndpoint: p.publicEndpoint || "", tunnel: { enabled: !!t.enabled, sshHost: t.sshHost || "", sshPort: t.sshPort || 227, sshUser: t.sshUser || "", localPort: t.localPort || null }, hasTunnelKey: !!p.tunnelPublicKey, tunnelKeyAuthorized: false, tunnelState: "off", tunnelSentence: "", tunnelSuggestion: p.tunnelSuggestion || { sshHost: "" }, relayCarryTo: p.relayCarryTo || [], relayAcceptFrom: p.relayAcceptFrom || [], relayWillCarryTo: p.relayWillCarryTo || [] }; })
-  };
-}
-function meshDotColor(m) {
-  // Build .87: the payload's summary state drives the dot, in
-  // the status column's established dot language only — grey
-  // off / no peers, green reachable, amber borrowing/lending or
-  // any warning (an unreachable OR a dropped peer; the row's
-  // line carries which, in words). No new dot color is invented
-  // for Mesh: the warning surfaces through the same language
-  // every other Servers row speaks. Payloads from before .87
-  // (no state field) fall through to the older derivation.
-  if (!m.enabled) return "var(--dim)";
-  if (m.state === "warning") return "var(--warn)";
-  if (m.state === "no-peers") return "var(--dim)";
-  if (m.borrowing || m.lendingNow) return "var(--warn)";
-  if (m.peers && m.peers.length && m.peers.every(function (p) { return p.reachable === false; })) return "var(--warn)";
-  return "var(--ok)";
-}
-function meshFmtSec(sec) {
-  var s = Math.round(sec || 0);
-  return (s > 0 ? "+" : s < 0 ? "−" : "") + Math.abs(s) + "s";
-}
-function meshAgeText(sec) {
-  // Build 7 (#87): the age of a peer's last probe, the way the
-  // roster speaks it — "42s", "3m", "2h" — inside "(last checked
-  // … ago)". Null (never probed) renders nothing.
-  if (sec == null) return "";
-  var s = Math.max(0, Math.round(sec));
-  if (s < 60) return s + "s";
-  if (s < 3600) return Math.round(s / 60) + "m";
-  return Math.round(s / 3600) + "h";
-}
-function meshUnreachableText(p) {
-  // Build 7 (#87): a failed check keeps its reason and its age —
-  // "unreachable — unauthorized (last checked 42s ago)" — and
-  // never decays back to "not checked yet"; that phrase is
-  // reserved for a peer no probe has ever completed for.
-  var t = "unreachable";
-  if (p.lastProbeError) t += " — " + p.lastProbeError;
-  var age = meshAgeText(p.lastProbeAgeSec);
-  if (age) t += " (last checked " + age + " ago)";
-  return t;
-}
-function meshPillHtml(mesh) {
-  // The Mesh attribution pill itself (Build 3), BARE since
-  // Build 8 (#88): pillRow() owns the one row under a reply and
-  // puts this pill first in it, ahead of any source pills.
-  return "<span class='meshpill' aria-label='Answered by " + esc(mesh.node || "a paired machine") + " via Apex | Mesh'><svg aria-hidden='true' focusable='false' width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>" + meshGlyphSvg() + "</svg>via " + esc(mesh.node || "a paired machine") + "</span>";
-}
-function pillRow(mesh, sources) {
-  // Build 8 (#88): ONE row under a reply carries every pill —
-  // the Mesh attribution FIRST, then the source pills. Before,
-  // each kind rendered its own wrapping .srcs row, so a reply
-  // that was both borrowed and pack-informed stacked two rows
-  // with the Mesh pill on the bottom — the field report that
-  // filed #88. The row never wraps (flex-nowrap): on a phone the
-  // pills shrink and ellipsize inside it instead of pushing the
-  // page sideways or stacking.
-  var pills = "";
-  if (mesh && mesh.servedBy === "mesh") pills += meshPillHtml(mesh);
-  pills += srcPills(sources);
-  if (!pills) return "";
-  var hasMesh = !!(mesh && mesh.servedBy === "mesh");
-  var hasSrc = !!(sources && sources.length);
-  var label = hasMesh && hasSrc ? "Answered by a paired machine — sources" : hasMesh ? "Answered by a paired machine" : "Sources";
-  return "<div class='srcs pillrow' aria-label='" + label + "'>" + pills + "</div>";
-}
-function meshLineHtml(mesh) {
-  // The quiet line under a reply Mesh touched (build .85): who
-  // answered, or why this machine answered instead. Same register
-  // as the source pills — metadata, never part of the reply.
-  // Build 3: a mesh-served reply carries its attribution as a
-  // PILL — Hexlink glyph + "via <name>" in Mesh Cyan, one glance,
-  // no prose line — rendered by pillRow() since Build 8, never
-  // from here. The fallback lines below stay plain text: a
-  // dropped or busy lender is a notice, not an attribution, and
-  // local replies carry nothing at all — absence means local.
-  if (!mesh) return "";
-  if (mesh.servedBy === "mesh") {
-    // 0.2.0e Build 7 (#154): the pill names the machine that
-    // ANSWERED; the road it took gets its own quiet line.
-    if (mesh.viaRelay) return "<div class='note-sm mt-2'>via relay " + esc(mesh.viaRelay) + "</div>";
-    return "";
-  }
-  if (mesh.notice) return "<div class='note-sm mt-2'>" + esc(mesh.notice) + "</div>";
-  if (mesh.fellBack && mesh.path === "relay") {
-    // 0.2.0e Build 7 (#154): the relay road was tried and the
-    // failure keeps its stage's name — never a bare code.
-    var bn = mesh.node || "The paired machine";
-    var rn = mesh.viaRelay || "the relay";
-    var line = mesh.reason === "no-consent"
-      ? (mesh.missing === "asker" ? "This machine's own relay consent for the road to " + bn + " is not ticked"
-        : mesh.missing === "lender" ? bn + " has not ticked that it accepts relayed envelopes from " + rn
-        : rn + " has not ticked that it will carry between this machine and " + bn)
-      : mesh.reason === "relay-dark" ? rn + " could not be reached to carry the envelope"
-      : mesh.reason === "dest-dark" ? bn + " could not be reached through " + rn
-      : mesh.reason === "dest-refused" ? bn + " refused the relayed envelope — " + rn + "'s road to it did not check out"
-      : mesh.reason === "dest-unknown" ? rn + " is not paired with " + bn + ", so it cannot carry there"
-      : mesh.reason === "hop-limit" ? "The envelope could not be carried — a relayed envelope is never re-relayed"
-      : "";
-    if (line) return "<div class='note-sm mt-2'>" + esc(line + " — answered locally") + "</div>";
-  }
-  if (mesh.fellBack) {
-    var why = mesh.reason === "busy" ? " was busy"
-      : mesh.reason === "cap" ? " is at its lending cap for the hour"
-      : mesh.reason === "idle" ? " is not idle yet"
-      : mesh.reason === "lending-off" ? " is not lending right now"
-      : mesh.reason === "fingerprint" ? " presented a certificate that does not match its card"
-      : mesh.reason === "unauthorized" ? " did not accept this machine's signature"
-      : mesh.reason === "tls" ? " answered, but the secure handshake failed"
-      : mesh.reason === "timeout" ? " did not answer in time"
-      : mesh.reason === "too-large" ? " could not fit this chat in its context"
-      : mesh.reason === "unreachable" ? " could not be reached"
-      : "";
-    return "<div class='note-sm mt-2'>" + esc((mesh.node || "The paired machine") + why + " — answered locally") + "</div>";
-  }
-  return "";
-}
-function wireLocalNetwork() {
-  var det = document.getElementById("local-net-details");
-  if (det) det.addEventListener("toggle", function () { localNetOpen = det.open; });
-  var copyWith = function (text, which) {
-    var done = function () { localNetCopied = which; render(); setTimeout(function () { if (localNetCopied === which) { localNetCopied = ""; render(); } }, 2000); };
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done).catch(function () {});
-  };
-  var lanBtn = document.getElementById("local-net-copy-lan");
-  if (lanBtn) lanBtn.onclick = function () { var ps = publicState || CONFIG.publicServer || {}; if (ps.lanUrl) copyWith(ps.lanUrl, "lan"); };
-  var codeBtn = document.getElementById("local-net-copy-code");
-  if (codeBtn) codeBtn.onclick = function () { var ps = publicState || CONFIG.publicServer || {}; if (ps.accessCode) copyWith(ps.accessCode, "code"); };
-  var setBtn = document.getElementById("local-net-settings");
-  if (setBtn) setBtn.onclick = function () { view = "DHD"; dockOpen = false; render(); };
 }

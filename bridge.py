@@ -4,6 +4,9 @@ local powers.
 
 Stdlib only. Endpoints:
   GET  /              the dashboard (app/index.html)
+  GET  /css/<name>.css, /js/<name>.js
+                      the dashboard's styles and scripts (app/css,
+                      app/js), which index.html links in order
   GET  /api/status    backend, model, version, llamafile reachability
   GET  /api/update/check -> the Updater's real check: the newest
                       GitHub release on the install's channel
@@ -891,10 +894,21 @@ def generate_access_code():
     return raw[:4] + "-" + raw[4:]
 
 
+# The one access code the seed config ever shipped, readable by anyone
+# in the repo's history. Every install seeded from that config shares
+# it, so a seat still holding it is treated as having no code: the
+# next time a door opens, ensure_access_code mints the seat its own.
+# Devices already trusted keep their own tokens; only a new device's
+# first knock needs the new code, which Settings and the DHD page
+# show on this machine.
+PUBLISHED_ACCESS_CODES = frozenset(["T6BB-HS8Q"])
+
+
 def ensure_access_code(cfg):
     code = public_settings(cfg)["access_code"]
-    if code:
+    if code and code.upper() not in PUBLISHED_ACCESS_CODES:
         return code
+    replaced = bool(code)
     code = generate_access_code()
     block = cfg.get("public_server") if isinstance(cfg.get("public_server"), dict) else {}
     block = dict(block)
@@ -903,6 +917,13 @@ def ensure_access_code(cfg):
         block["enabled"] = False
     cfg["public_server"] = block
     save_config(cfg)
+    if replaced:
+        # Said once, on stderr (the bridge's log, and never mixed into
+        # what --dhd-code prints), and without the code: ordinary
+        # boots never print the code anywhere.
+        print("Apex: this seat's door access code was the one the repo "
+              "once shipped, so a new one was minted. Settings and the "
+              "DHD page show it on this machine.", file=sys.stderr, flush=True)
     return code
 
 
@@ -2497,8 +2518,16 @@ class DhdProxyHandler(BaseHTTPRequestHandler):
             lk = k.lower()
             if lk in ("host", "connection", "content-length", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"):
                 continue
+            # The headers this proxy stamps below are its own word
+            # alone; a client's copy of one is dropped, never sent
+            # beside it.
+            if lk in ("x-forwarded-for", "x-forwarded-proto", "x-forwarded-host", "x-apex-via"):
+                continue
             headers[k] = v
         headers["Host"] = "127.0.0.1:" + str(BRIDGE_PORT)
+        # The address the visitor's browser reached, which its
+        # Origin must match (see "Who may ask the bridge").
+        headers["X-Forwarded-Host"] = self.headers.get("Host") or ""
         headers["X-Forwarded-For"] = self._client_ip()
         headers["X-Forwarded-Proto"] = "https"
         headers["X-Apex-Via"] = "dhd"
@@ -55077,15 +55106,21 @@ def _row_updates_block(record):
 def docs_index_block():
     """The shipped documentation's own index — page titles
     and section heads read out of the very page the bridge
-    serves (DOC_PAGES in app/index.html), so 'what can you
-    do' is answered from the corpus that actually shipped
-    with this build, never from a list kept elsewhere."""
-    try:
-        with open(os.path.join(ROOT, "app", "index.html"),
-                  encoding="utf-8") as f:
-            page = f.read()
-    except Exception:
-        return ""
+    serves (DOC_PAGES in app/js/docs-pages.js), so 'what can
+    you do' is answered from the corpus that actually shipped
+    with this build, never from a list kept elsewhere. A tree
+    from before the dashboard was split keeps DOC_PAGES in
+    app/index.html, so that is read when the script is not
+    there."""
+    page = ""
+    for rel in (("app", "js", "docs-pages.js"), ("app", "index.html")):
+        try:
+            with open(os.path.join(ROOT, *rel), encoding="utf-8") as f:
+                page = f.read()
+        except Exception:
+            continue
+        if "var DOC_PAGES = [" in page:
+            break
     start = page.find("var DOC_PAGES = [")
     if start < 0:
         return ""
@@ -59542,6 +59577,113 @@ def presence_extra_lines(cfg=None):
     return lines[:6]
 
 
+# -- Who may ask the bridge ---------------------------------------------
+#
+# The dashboard this bridge serves can run shell commands, write
+# files and change every setting, and loopback callers are never
+# gated. So without a check, any web page open in a browser on this
+# machine could post to 127.0.0.1:8675 and be answered as if it were
+# the dashboard: a plain-text POST needs no CORS preflight, and
+# _body() reads JSON whatever the content type says. Three checks
+# run before any route does:
+#
+#   1. Host. A page whose own name was re-pointed at 127.0.0.1 (DNS
+#      rebinding) reaches the bridge as a loopback caller, with that
+#      foreign name in Host. A loopback caller must name the bridge
+#      by an address literal, localhost, this machine's own name, or
+#      a name /etc/hosts maps to a loopback address.
+#   2. Sec-Fetch-Site. A browser that sends it says outright whether
+#      the request came from another site. Only a GET navigation (a
+#      link, a bookmark, the Row Account sign-in's redirect back) may
+#      come from elsewhere; a fetch, a form post or an image tag may
+#      not.
+#   3. Origin. A browser stamps every POST, and every cross-origin
+#      fetch, with the page's origin. It must be the address the
+#      browser actually reached: Host, or for the DHD door the
+#      X-Forwarded-Host its proxy stamps. "null" (a sandboxed frame,
+#      a file:// page) is refused.
+#
+# Callers that are not browsers (the window shell's own requests,
+# scripts, curl) send neither header and are judged on Host alone.
+
+_LOOPBACK_HOSTS_FILE = "/etc/hosts"
+_loopback_hosts_cache = {"mtime": None, "names": frozenset()}
+
+
+def split_host_port(value):
+    # "name:8675", "[::1]:8675" or "name" -> ("name", 8675 or None),
+    # lowercased, without a trailing dot. A port that is not a number
+    # comes back as -1, so it can never match a real one.
+    value = str(value or "").strip().lower()
+    if value.startswith("["):
+        end = value.find("]")
+        if end < 0:
+            return value, -1
+        name, rest = value[1:end], value[end + 1:]
+        port = rest[1:] if rest.startswith(":") else ""
+    elif value.count(":") == 1:
+        name, port = value.split(":", 1)
+    else:
+        name, port = value, ""
+    if not port:
+        return name.rstrip("."), None
+    return name.rstrip("."), int(port) if port.isascii() and port.isdigit() else -1
+
+
+def _hosts_file_loopback_names():
+    # The names /etc/hosts maps to a loopback address. Debian maps
+    # the machine's own name to 127.0.1.1 there, and an operator may
+    # add an alias of their own. Read again only when the file
+    # changes.
+    try:
+        mtime = os.stat(_LOOPBACK_HOSTS_FILE).st_mtime
+    except OSError:
+        return frozenset()
+    if _loopback_hosts_cache["mtime"] == mtime:
+        return _loopback_hosts_cache["names"]
+    names = set()
+    try:
+        with open(_LOOPBACK_HOSTS_FILE, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                fields = line.split("#", 1)[0].split()
+                if len(fields) < 2:
+                    continue
+                try:
+                    if not ipaddress.ip_address(fields[0].split("%", 1)[0]).is_loopback:
+                        continue
+                except ValueError:
+                    continue
+                names.update(n.lower().rstrip(".") for n in fields[1:])
+    except OSError:
+        return frozenset()
+    _loopback_hosts_cache["names"] = frozenset(names)
+    _loopback_hosts_cache["mtime"] = mtime
+    return _loopback_hosts_cache["names"]
+
+
+def bridge_host_name_allowed(name):
+    # Check 1 above, for the name half of a Host header (from
+    # split_host_port). No Host at all is not a browser, since every
+    # browser sends one; an address literal can't be re-pointed.
+    if not name:
+        return True
+    try:
+        ipaddress.ip_address(name.split("%", 1)[0])
+        return True
+    except ValueError:
+        pass
+    if name == "localhost" or name.endswith(".localhost"):
+        return True
+    try:
+        own = socket.gethostname().lower().rstrip(".")
+    except Exception:
+        own = ""
+    if own:
+        short = own.split(".", 1)[0]
+        if name in (own, short, short + ".local"):
+            return True
+    return name in _hosts_file_loopback_names()
+
 
 class Handler(BaseHTTPRequestHandler):
     def _send(self, code, payload, ctype="application/json"):
@@ -59570,6 +59712,57 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             return False
         return host == "::1" or host.startswith("127.")
+
+    def _foreign_request_refusal(self):
+        # The three checks under "Who may ask the bridge", in order.
+        # Returns "" when the request may go on, else the reason it
+        # was refused, in words.
+        loopback = self._client_is_loopback()
+        host_name, _host_port = split_host_port(self.headers.get("Host"))
+        if loopback and not bridge_host_name_allowed(host_name):
+            return "this bridge does not answer to the name " + host_name
+        site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if site in ("cross-site", "same-site"):
+            mode = (self.headers.get("Sec-Fetch-Mode") or "").strip().lower()
+            if not (self.command in ("GET", "HEAD") and mode == "navigate"):
+                return "the request came from another site"
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return ""
+        if origin.lower() == "null":
+            return "the request came from a page with no origin"
+        try:
+            parts = urllib.parse.urlsplit(origin)
+            origin_name = (parts.hostname or "").lower().rstrip(".")
+            origin_port = parts.port
+        except ValueError:
+            return "the request's Origin could not be read"
+        default_port = 443 if (parts.scheme or "").lower() == "https" else 80
+        addressed = self.headers.get("Host")
+        if loopback and (self.headers.get("X-Apex-Via") or "") == "dhd" \
+                and self.headers.get("X-Forwarded-Host"):
+            addressed = self.headers.get("X-Forwarded-Host")
+        addr_name, addr_port = split_host_port(addressed)
+        if (origin_name, origin_port or default_port) != \
+                (addr_name, addr_port or default_port):
+            return "the request came from another site (" + origin + ")"
+        return ""
+
+    def _refused_as_foreign(self):
+        # Answers 403 and returns True when _foreign_request_refusal
+        # names a reason. A small body is read off first, so the
+        # caller gets the answer rather than a reset connection.
+        reason = self._foreign_request_refusal()
+        if not reason:
+            return False
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            if 0 < length <= 1 << 20:
+                self.rfile.read(length)
+        except Exception:
+            pass
+        self._send(403, {"ok": False, "error": "Refused: " + reason + ". This bridge answers only its own dashboard and local tools."})
+        return True
 
     def _seat_account(self):
         # v0.7.9e (#426): this request's account, resolved
@@ -59639,6 +59832,8 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def do_DELETE(self):
+        if self._refused_as_foreign():
+            return
         # The only DELETE on the dashboard surface: removing a
         # paired Mesh peer (spec section 3.1). Behind the same
         # public gate as every other dashboard write.
@@ -59663,6 +59858,8 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, {"ok": False, "error": "not found"})
 
     def do_GET(self):
+        if self._refused_as_foreign():
+            return
         _path = self.path.split("?")[0]
         if _path == "/__gate":
             self._send(200, gate_page_html(approval_mode=bool(door_approved_devices(load_config()))).encode(), "text/html; charset=utf-8")
@@ -59806,6 +60003,26 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, _pdata, "image/jpeg")
             except OSError:
                 self._send(404, {"ok": False, "error": "portrait not found"})
+            return
+        if _path.startswith(("/css/", "/js/")):
+            # The dashboard's stylesheets and scripts (app/css and
+            # app/js), which index.html links in order. Plain app
+            # files behind the same public gate as every other
+            # dashboard byte. Only a bare lowercase name with its own
+            # folder's extension is served, so no request can name a
+            # file outside those two folders; anything else, or a
+            # missing file, answers 404.
+            _am = re.fullmatch(r"/(css|js)/([a-z0-9][a-z0-9-]*)\.(css|js)", _path)
+            if not _am or _am.group(1) != _am.group(3):
+                self._send(404, {"ok": False, "error": "not found"})
+                return
+            try:
+                with open(os.path.join(ROOT, "app", _am.group(1), _am.group(2) + "." + _am.group(3)), "rb") as _af:
+                    _adata = _af.read()
+            except OSError:
+                self._send(404, {"ok": False, "error": "not found"})
+                return
+            self._send(200, _adata, "text/css; charset=utf-8" if _am.group(1) == "css" else "text/javascript; charset=utf-8")
             return
         if self.path.split("?")[0] in ("/", "/index.html"):
             with open(os.path.join(ROOT, "app", "index.html"), "rb") as f:
@@ -62225,6 +62442,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(502, {"error": str(e), "exec": exec_block})
 
     def do_POST(self):
+        if self._refused_as_foreign():
+            return
         cfg = load_config()
         if self.path.split("?")[0] == "/__gate":
             # The gate page's form: a remote visitor proving the

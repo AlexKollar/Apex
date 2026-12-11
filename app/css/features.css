@@ -1,0 +1,228 @@
+/* features.css: Potato mode and later feature rules: the sync bar, Quick Sync,
+   Federation, notifications, Home's cards, chat tools, scrollbars.
+   Loaded last, so it wins ties. */
+
+/* Potato mode (0.1.9e Build 6, issue #109): the Appearance
+   switch for low-power machines. Every transition and
+   animation in the app collapses to effectively instant —
+   state changes stay honest, they just stop traveling —
+   stagger delays (set inline per nav child) are zeroed, the
+   functional loops stop and hold their static state, and
+   the Glass theme's backdrop blur is suspended (its colors
+   stay): on a potato the blur costs more than the motion
+   does. prefers-reduced-motion reaches the same place
+   through the tokens themselves, and wins over this switch
+   either way. */
+body[data-motion="potato"] *, body[data-motion="potato"] *::before, body[data-motion="potato"] *::after { transition-duration:.01ms !important; transition-delay:0s !important; animation-duration:.01ms !important; animation-delay:0s !important; animation-iteration-count:1 !important; }
+body[data-motion="potato"] .pdot, body[data-motion="potato"] .wave i, body[data-motion="potato"] .tdots i, body[data-motion="potato"] .glitching { animation:none !important; }
+/* v0.9.4e: potato zeroes the view-in family outright — the
+   standing rule above only crushed its duration to .01ms,
+   so the entrance still ran (a frame of fade and the
+   transform jump) on every replay. */
+body[data-motion="potato"] #view-root.view-in, body[data-motion="potato"] .status-pane-in, body[data-motion="potato"] .msg-in, body[data-motion="potato"] .wire-pills-body { animation:none !important; }
+body[data-motion="potato"][data-theme="glass"] nav, body[data-motion="potato"][data-theme="glass"] aside, body[data-motion="potato"][data-theme="glass"] .ac, body[data-motion="potato"][data-theme="glass"] .acsearch { backdrop-filter:none !important; -webkit-backdrop-filter:none !important; }
+/* The sync bar (v0.4.10e, #254; placement ruled by the
+   operator): the head of the status pane — the seat the old
+   STATUS header vacated in #250. At rest it reads "System
+   Synced"; while a round runs it becomes the progress bar —
+   three phase segments (fetch, merge, write) lit by the
+   bridge's own recorded phase, the running segment pulsing,
+   counts only where the bridge measures them (the write
+   leg's files), never a fabricated percentage. A stall or a
+   failure names itself on the bar; the landing receipt
+   hangs beneath it as its sub-line. The phone's Status tab
+   renders this same body, so the bar's phone shape is this
+   shape. */
+.sync-bar { display:flex; align-items:center; gap:8px; }
+.sync-bar-label { font-weight:700; font-size:13px; }
+.sync-bar-ago { color:var(--dim); font-size:12px; }
+.sync-track { display:flex; gap:4px; margin:8px 0 4px; }
+.sync-seg { flex:1; height:4px; border-radius:2px; background:var(--line); }
+.sync-seg.done { background:var(--cy); }
+.sync-seg.now { background:var(--cy); opacity:.55; animation:sync-pulse 1.2s ease-in-out infinite; }
+@keyframes sync-pulse { 50% { opacity:.25; } }
+@media (prefers-reduced-motion: reduce) { .sync-seg.now { animation:none; } }
+.sync-bar-sub { color:var(--dim); font-size:12px; line-height:1.5; margin-top:4px; }
+.sync-bar.stalled .sync-bar-label { color:var(--am); }
+.sync-bar.failed .sync-bar-label { color:var(--red); }
+/* Quick Sync card (0.2.0e Build 3, #176): an in-place overlay,
+   never a page — bottom-right on the desktop canvas, a bottom
+   sheet under the phone chrome. Essentials only: state, what
+   moved, the route, at most one action. No backdrop blur, per
+   the standing potato rule for animated surfaces. */
+#syncShade { position:fixed; inset:0; z-index:120; background:transparent; }
+#syncCard { position:fixed; right:16px; bottom:16px; z-index:121; width:min(360px, calc(100vw - 24px)); background:var(--panel2); border:1px solid var(--line); border-radius:12px; box-shadow:0 14px 40px rgba(0,0,0,.45); padding:12px 16px 14px; }
+#syncCard .sc-head { display:flex; align-items:center; gap:8px; }
+#syncCard .sc-title { font-weight:700; font-size:15px; flex:1; }
+#syncCard .sc-x { min-width:44px; min-height:44px; margin:-6px -10px 0 0; background:none; border:0; color:var(--dim); font-size:20px; cursor:pointer; }
+#syncCard .sc-state { font-size:14px; margin-top:2px; }
+#syncCard .sc-moved { color:var(--dim); font-size:13px; margin-top:6px; line-height:1.5; }
+#syncCard .sc-route { color:var(--dim); font-size:12px; margin-top:8px; }
+#syncCard .sc-act { min-height:44px; margin-top:10px; padding:8px 16px; border-radius:8px; border:1px solid var(--line); background:var(--panel); color:var(--ink); font-size:13px; cursor:pointer; }
+@media (max-width: 800px) {
+  #syncCard { left:12px; right:12px; bottom:12px; width:auto; }
+}
+
+/* Federation page (Build 8): the fedinet cards sit two-up on
+   the desktop canvas and stack in the dedicated phone
+   arrangement — one column, full-width cards, nothing squeezed. */
+.fed-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
+.fed-grid .card { margin-top:0; }
+@media (max-width: 800px) { .fed-grid { grid-template-columns:1fr; } }
+
+/* Notifications (v0.4.7e, #242; placement v0.4.8e, #247;
+   the pair v0.4.10e, #249): the bell rides in #rail-head at
+   the head of the column beside the Home tile, so it rides BOTH canvases — the
+   desktop rail and the phone top bar the nav becomes at
+   ≤800px — and never hides inside the collapsible #nav-menu.
+   On the phone a scoped order in the ≤800px block keeps it in
+   its #242 slot at the bar's right end. Its badge is a calm
+   accent chip. The panel follows the Quick Sync card idiom
+   (#176): shade + card, bottom-right on desktop, a bottom
+   sheet on a phone, the house easing on the way in, and no
+   backdrop blur, per the standing potato rule. */
+#notif-bell { position:relative; min-width:44px; min-height:44px; }
+/* The rail head as an icon pair (v0.4.10e, #249): the bell
+   and Home side by side at the head of the column, icon-only
+   — their words ride tooltips and aria-labels. They live in
+   #rail-head, seated where the bell sat alone. The labeled
+   Home row retires on the wide canvas (the pair's tile IS
+   Home there, active state and all); on the collapsed rail
+   the pair stacks in the icon column, bell over Home; on
+   the phone the head dissolves back into the top bar — the
+   bell keeps its #242 slot via the order guard below and
+   the labeled Home stays in the menu, exactly as before. */
+#rail-head { display:flex; flex-direction:row; gap:6px; }
+#rail-head > button { flex:1 1 0; width:auto; justify-content:center; }
+#rail-home { position:relative; min-width:44px; min-height:44px; }
+#app.closed #rail-head { flex-direction:column; }
+/* v0.5.2e (#255): one centerline, collapsed. The rail is
+   72px wide now (the grid rules above), so the content box
+   is 52px — the 44px head pair fits it whole instead of
+   overflowing it by 10px and painting right of the column's
+   center. In the collapsed stack the pair is centered on
+   the same centerline the single-icon buttons below use
+   (their icons center in the full-width button), and the
+   version stamp at the foot takes the whole column,
+   centered and unclipped. Expanded geometry is untouched;
+   the phone's top-bar layout is a different block entirely. */
+#app.closed #rail-head { align-items:center; }
+#app.closed #rail-head > button { flex:0 0 auto; width:44px; margin:0 auto; }
+#app.closed #nav-version { width:100%; box-sizing:border-box; overflow:visible; }
+@media (min-width: 801px) { #nav-Home { display:none; } }
+@media (max-width: 800px) {
+  #rail-head { display:contents; }
+  #rail-home { display:none; }
+}
+#notif-badge { position:absolute; top:2px; right:2px; min-width:18px; height:18px; padding:0 5px; border-radius:999px; background:var(--cy); color:#000; font-size:10px; font-weight:700; line-height:18px; text-align:center; box-sizing:border-box; }
+#notifShade { position:fixed; inset:0; z-index:122; background:transparent; }
+#notifPanel { position:fixed; right:16px; bottom:16px; z-index:123; width:min(380px, calc(100vw - 24px)); max-height:min(70vh, 560px); overflow-y:auto; background:var(--panel2); border:1px solid var(--line); border-radius:12px; box-shadow:0 14px 40px rgba(0,0,0,.45); padding:12px 16px 14px; animation:notif-in .65s cubic-bezier(.22,.8,.3,1); }
+@keyframes notif-in { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
+#notifPanel .notif-head { display:flex; align-items:center; gap:8px; }
+#notifPanel .notif-title { font-weight:700; font-size:15px; flex:1; }
+#notifPanel .notif-x { min-width:44px; min-height:44px; margin:-6px -10px 0 0; background:none; border:0; color:var(--dim); font-size:20px; cursor:pointer; }
+.notif-row { display:flex; gap:8px; align-items:flex-start; padding:8px 0; border-bottom:1px solid var(--line); }
+.notif-row .notif-main { flex:1; min-width:0; }
+.notif-item-title { font-weight:700; font-size:13px; }
+.notif-item-body { color:var(--dim); font-size:13px; margin-top:2px; line-height:1.45; }
+.notif-when { color:var(--dim); font-size:11px; margin-top:3px; }
+.notif-row.read .notif-item-title { font-weight:400; color:var(--dim); }
+.notif-empty { color:var(--dim); font-size:13px; padding:10px 0 4px; }
+@media (max-width: 800px) {
+  #notifPanel { left:12px; right:12px; bottom:12px; width:auto; }
+  #notif-bell { width:auto; justify-content:center; order:2; }
+}
+/* Home's Needs-your-eyes card (v0.4.7e, #242): the panel's
+   twin on the board, in the Brief/Situation family — the
+   amber left edge is the honest part: it needs eyes. */
+.eyes-card { border-left:3px solid var(--am); margin-bottom:12px; }
+.eyes-title { font-weight:700; font-size:15px; margin-bottom:4px; }
+.eyes-row { display:flex; gap:8px; align-items:center; padding:6px 0; border-bottom:1px solid var(--line); }
+.eyes-main { flex:1; min-width:0; font-size:13px; }
+.eyes-body { color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.eyes-more { color:var(--dim); font-size:12px; padding-top:6px; }
+/* The Brief and the Situation, designed (v0.4.7e, #243):
+   her portrait and a headline greeting up top, her first
+   line as the lead and the rest quiet; the Situation as
+   glanceable tiles — a figure over a caps micro-label —
+   built only from data the page already holds. Theme vars
+   only, no backdrop blur, house easing where anything moves. */
+.brief-card { margin-bottom:12px; }
+.brief-head { display:flex; gap:10px; align-items:center; }
+.brief-av { width:40px; height:40px; }
+.brief-label { font-size:11px; letter-spacing:.14em; color:var(--dim); }
+.brief-greet { font-size:20px; font-weight:700; line-height:1.2; }
+.brief-line { font-size:13px; color:var(--dim); margin-top:6px; line-height:1.5; }
+.brief-lead { font-size:15px; color:var(--text); }
+/* Brief v2 (v0.6.2e, #304): the list drawn from the brief's
+   markdown — sections as headers, items as rows, her quips
+   as rows in her name under their items. */
+.brief-list { margin-top:6px; }
+.brief-sec { font-size:11px; letter-spacing:.14em; color:var(--dim); margin:10px 0 4px; }
+.brief-row { display:flex; gap:8px; align-items:baseline; padding:3px 0; font-size:13.5px; line-height:1.45; }
+.brief-row .b-time { font-family:var(--mono); font-size:11.5px; color:var(--cy); white-space:nowrap; }
+.brief-row .b-state { font-size:10.5px; letter-spacing:.06em; color:var(--am); white-space:nowrap; }
+.brief-row .b-count { font-size:10.5px; color:var(--dim); white-space:nowrap; }
+.brief-row.gap { color:var(--am); }
+.brief-quip { display:flex; gap:8px; align-items:baseline; padding:2px 0 4px 18px; font-size:13px; font-style:italic; color:var(--text); }
+.brief-quip .b-who { font-style:normal; font-size:10.5px; letter-spacing:.1em; color:var(--cy); white-space:nowrap; }
+.brief-doc { border:1px solid var(--line); border-radius:8px; padding:10px 12px; margin-top:4px; background:var(--panel2); }
+.sit-head { margin-bottom:8px; }
+.sit-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:10px; }
+.sit-tile { background:var(--panel2); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+.sit-fig { font-size:22px; font-weight:700; line-height:1.15; color:var(--text); }
+.sit-label { font-size:10px; letter-spacing:.12em; color:var(--dim); text-transform:uppercase; margin-top:3px; }
+.sit-stamp { color:var(--dim); font-size:11px; margin-top:10px; }
+/* Chat tools (v0.4.7e, #246, final shape ruled 2026-11-16;
+   v0.6.20e, #364: ONE list, both form factors; v0.6.21e,
+   #367: the tidy bar): the burger stands at the end of the
+   composer bar on desktop and phone alike, and the list it
+   opens is the same list — the three tools (New case,
+   Attach, Call) and, below them, the Knowledge packs
+   section. The bar itself is the input and the burger
+   alone on EVERY surface — the menu exists so the bar can
+   be tidy, and the tools' only home is the list. On a
+   phone the list is a bottom sheet above the composer
+   riding the house easing; on desktop the sheet anchors
+   to the bottom right. The composer mic is retired on
+   every surface (the phone never had one; the desktop's
+   left in v0.6.20e): the Call row is the voice door, and
+   the call card's own Push to talk is untouched. A pack
+   row carries its state as the theme's own green
+   (--green, defined by every theme) — never a hardcoded
+   color: active wears the highlight, inactive wears
+   none, and a refusal the bridge names is written on the
+   row itself. */
+#chat-tools { display:inline-flex; width:44px; height:44px; min-height:44px; padding:0; align-items:center; justify-content:center; border-radius:6px; flex:0 0 auto; font-size:18px; }
+/* v0.7.10e (#430): the Spellbook button rides beside
+   #chat-tools in the composer row, in its exact shape.
+   v0.7.15e (#430, the field's geometry): it leaves the
+   composer row for the mode-pills line under it — the
+   margin pushes it to that line's right end, in the
+   same shape, beside no one. */
+#chat-spellbook { display:inline-flex; width:44px; height:44px; min-height:44px; padding:0; align-items:center; justify-content:center; border-radius:6px; flex:0 0 auto; font-size:18px; margin-left:auto; }
+#tools-shade { position:fixed; inset:0; z-index:116; background:transparent; }
+#tools-menu { position:fixed; left:12px; right:12px; bottom:calc(108px + env(safe-area-inset-bottom, 0px)); z-index:117; background:var(--panel2); border:1px solid var(--line); border-radius:12px; box-shadow:0 14px 40px rgba(0,0,0,.45); padding:6px; animation:notif-in .65s cubic-bezier(.22,.8,.3,1); max-height:calc(100vh - 140px); overflow-y:auto; }
+.tools-row { display:flex; align-items:center; gap:10px; width:100%; min-height:44px; padding:8px 10px; background:none; border:0; border-radius:8px; color:var(--text); font:inherit; font-size:14px; text-align:left; cursor:pointer; }
+.tools-row .tools-ic { display:inline-flex; flex:0 0 auto; }
+.tools-sect { padding:10px 10px 4px; font-size:11px; font-weight:700; letter-spacing:.12em; color:var(--dim); text-transform:uppercase; }
+.tools-rag-row .tools-rag-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.tools-rag-row .tools-rag-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.tools-rag-row .tools-rag-state { flex:0 0 auto; font-size:12px; color:var(--dim); }
+.tools-rag-row.on { background:color-mix(in srgb, var(--green) 14%, transparent); box-shadow:inset 3px 0 0 var(--green); }
+.tools-rag-row.on .tools-rag-state { color:var(--green); }
+.tools-rag-row.busy { opacity:.55; }
+.tools-rag-note { font-size:12px; color:var(--am); white-space:normal; }
+.tools-rag-line { padding:2px 10px 8px; font-size:13px; color:var(--dim); }
+@media (min-width: 801px) { #tools-menu { left:auto; right:16px; width:min(340px, calc(100vw - 32px)); } }
+/* v0.7.3e (#398): one law — no visible scrollbars
+   anywhere in the app, in either spelling. Scrolling
+   itself is untouched (wheel, touch, keyboard,
+   programmatic); only the chrome goes. The !important
+   is deliberate: two stray class-level
+   scrollbar-width:thin declarations (.chipsrow,
+   .dz-tabs) would otherwise outrank a universal rule
+   in the standard spelling, and the LCARS styled bars
+   stand under this law like everything else. */
+* { scrollbar-width:none !important; }
+*::-webkit-scrollbar { display:none !important; }

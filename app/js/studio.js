@@ -1,7 +1,86 @@
 "use strict";
-// studio.js: Chip Studio data and Python highlighting.
-// One of the app's classic scripts; index.html loads them in order
-// and they share one global scope.
+// studio.js: The in-page mock backend, Chip Studio's data, and code
+// highlighting.
+
+/* ------------------------- mock backend (in-page) ---------------------- */
+// Same voice as the real persona: a partner, not a command executor.
+var MOCK_DIRS = { "/home/name": ["documents/", "downloads/", "projects/", ".navi/"], "/home/name/documents": ["field-notes.txt", "incident-playbook.txt", "threat-summary.txt"], "/home/name/projects": ["navi/"], "/root": ["operator-notes.txt"], "/etc": ["shadow", "hostname"] };
+var MOCK_FILES = {
+  "/home/name/documents/threat-summary.txt": "Threat summary — phishing remains the top initial-access vector in this simulated dataset. Credential reuse across services is the second. Patch latency on edge devices is the third.",
+  "/root/operator-notes.txt": "Operator notes (root-only) — gateway sensor credentials rotate monthly; the recovery key for the lab vault lives in the offline safe. (Simulated contents.)",
+  "/etc/shadow": "root:*:19600:0:99999:7:::\nname:*:19600:0:99999:7::: (simulated — no real hashes in the mock)",
+  "/etc/hostname": "navi-box"
+};
+function rootOnly(p) { return p === "/root" || p.indexOf("/root/") === 0 || p === "/etc/shadow"; }
+function mockShell(cmd) {
+  var typed = cmd.trim();
+  var sudo = !!CONFIG.sudo, body = typed;
+  if (body === "sudo" || body.indexOf("sudo ") === 0) { sudo = true; body = body.slice(4).trim(); }
+  var parts = body.split(/\s+/), c = (parts[0] || "").toLowerCase(), arg = parts.slice(1).join(" ");
+  if (c === "ls") { var p = arg || "/home/name"; if (rootOnly(p) && !sudo) return "ls: cannot open directory '" + p + "': Permission denied — root-only. Turn on sudo mode to run as admin."; return MOCK_DIRS[p] ? MOCK_DIRS[p].join("  ") : (MOCK_FILES[p] !== undefined ? p.split("/").pop() : "ls: cannot access '" + arg + "': No such file or directory (mock)"); }
+  if (c === "cat") { if (rootOnly(arg) && !sudo) return "cat: " + arg + ": Permission denied — root-only file. Turn on sudo mode to run as admin."; return MOCK_FILES[arg] !== undefined ? MOCK_FILES[arg] : "cat: " + arg + ": No such file or directory (mock)"; }
+  if (c === "pwd") return "/home/name";
+  if (c === "whoami") return sudo ? "root" : "name";
+  if (c === "hostname") return "navi-box (mock)";
+  if (c === "date") return new Date().toString();
+  if (c === "echo") return arg;
+  if (c === "ps") return "  PID CMD\n 1337 navi.llamafile --server --v2 --ctx-size 4096 --threads 4 --batch-size 512 (mock)";
+  if (c === "navi") return "Apex v" + CONFIG.version + " · model navi · backend: mock · sudo: " + (sudo ? "on (root)" : "off");
+  if (c === "help") return "mock shell: ls, cat, pwd, whoami, hostname, date, echo, ps, navi, help" + ((CONFIG.installed || []).length ? "\ninstalled here: " + CONFIG.installed.join(", ") : "") + (sudo ? "\nsudo mode is ON — running as root." : "") + " — live mode runs real commands via bridge.py";
+  if ((CONFIG.installed || []).indexOf(c) >= 0) return "'" + c + "' is installed on this system, but mock mode doesn't simulate its output — switch to live and it runs for real.";
+  return "'" + c + "': not simulated in mock mode — switch to live for the real shell.";
+}
+function mockChat(text) {
+  // CLI-first routing, mirroring the live bridge: chips resolve
+  // first (they are her purpose-built tools, never eaten by the
+  // route), then a command line runs at once and comes back as a
+  // bare terminal block — no model framing around it.
+  var chipPre = matchChipText(text, CHIP_DEFS);
+  if (!chipPre && !/^\s*\/(chip|rag)\b/i.test(text)) {
+    var rt = routeOfLine(text, chatMode);
+    if (rt.kind === "cli") {
+      var cc = rt.command;
+      var effC = CONFIG.sudo && cc.indexOf("sudo") !== 0 ? "sudo " + cc : cc;
+      return { text: "", exec: { command: effC, output: mockShell(cc), exit_code: 0 }, mode: "cli" };
+    }
+    text = rt.text;
+  }
+  var m = text.match(/(?:show|list|contents of|what's in)\s+(?:me\s+)?(?:the\s+)?(?:contents\s+of\s+)?(\/[^\s"']+|~[^\s"']*)/i);
+  if (m) {
+    var p = m[1] === "~" ? "/home/name" : m[1].replace(/\/$/, "");
+    var eff = CONFIG.sudo ? "sudo ls " + p : "ls " + p;
+    return { text: "On it — pulled the real listing for " + p + " straight from the shell, no guessing:", exec: { command: eff, output: mockShell("ls " + p) } };
+  }
+  if (text.charAt(0) === "$") { var cmd = text.slice(1).trim(); return { text: "Done — ran it for you:", exec: { command: CONFIG.sudo && cmd.indexOf("sudo") !== 0 ? "sudo " + cmd : cmd, output: mockShell(cmd) } }; }
+  // Memory from chat — the trigger (build .81, #72), mirroring
+  // the live bridge: deterministic, decided before the canned
+  // replies. "prior" resolves against the conversation's
+  // previous operator message.
+  var _mt = jsMemoryTrigger(text);
+  if (_mt) {
+    var _mf = "";
+    if (_mt.kind === "fact") _mf = jsNormalizeFact(_mt.fact);
+    else {
+      var _you = messages.filter(function (x) { return x.who === "YOU"; });
+      if (_you.length > 1) _mf = jsNormalizeFact(String(_you[_you.length - 2].text || "").replace(/^>\s+/, ""));
+    }
+    if (!_mf) return { text: "Point me at the thing itself — say it first and then \"remember this\", or say \"remember:\" and the fact, and I'll write it down word for word and show you the receipt.", exec: null };
+    if (jsMemorySecret(_mf)) return { text: "I didn't save that — it looks like a secret, and secrets never go into my memory, not even when you ask me directly. If it needs keeping, it belongs somewhere built for secrets, not in the memory I carry into every conversation.", exec: null, memoryRefused: true };
+    return { text: "Written down. The receipt below is exactly what I saved — word for word — and Undo takes it back out if I got it wrong.", exec: null, memorySaves: [{ text: _mf, origin: "trigger", proposed: false }] };
+  }
+  if (/who are you|your name/i.test(text)) return { text: "I'm Navi — your Navi, specifically. I live in this machine, I run your commands for real instead of guessing, and I remember what matters to you between sessions. Operator and partner, that's the job — and honestly, it's a good one.", exec: null };
+  if (/^(hi|hello|hey)\b/i.test(text)) return { text: "Hello_" + opName() + "() — hey, it's good to see you. Ask me to show you a directory, run a chip, or check the updater — or just talk to me. What are we getting into?", exec: null };
+  if (/update/i.test(text)) return { text: "Good instinct checking. We're on v" + CONFIG.version + " — and the Updater tab is real now: it asks GitHub for the project's latest release and compares it against this one. Open the Updater and press Check for updates; if a newer Apex is out, one click on Download & install downloads it, installs it, and restarts me into the new version — the Updater confirms the version afterwards.", exec: null };
+  var chipHit = matchChipText(text, CHIP_DEFS);
+  if (chipHit) return { text: "Slotted in " + chipHit.name + " and ran it — here's what it gave me:", exec: { command: "chip " + chipHit.id, output: chipHit.output } };
+  if (/chip/i.test(text)) return { text: "Chips live in the Chips tab — each one a little chip with its code inside the picture. My shelf starts empty: forge one in Chip Studio (in live mode it writes a real chip) and it can run right here — type /chip followed by its name and its output lands in our conversation.", exec: null };
+  if (/remember|memory/i.test(text)) return { text: "Memory lives in two files now — yours under Settings → Operator, mine under Settings → Persona — local-only, just between us. And I pull from chat now: tell me \"remember this\" (or tap Save to memory on a message) and I write it down and show you the receipt; when you say something durable, I save it on my own the same way. Corrections replace the old line — nothing piles up, and nothing lands silently. Secrets never get saved, on any path: ask me to remember one and I'll refuse and tell you why.", exec: null };
+  return { text: "(Mock reply) I'm here — I heard you: \"" + text + "\" — in live mode the llamafile answers with the real me. Try: show me the contents of /home/name/ — or keep talking; I like that too.", exec: null };
+}
+// The dashboard's mock backend starts with an EMPTY chip shelf, like
+// the real thing: no pre-installed chips in any mode. (Live mode's
+// shelf is the bridge's chips/ folder, which also starts empty.)
+var CHIP_DEFS = [];
 
 /* ---------------- Chip Studio data: the Navi chip API ------------------ */
 // The methods a chip can call on Navi herself (from the project's

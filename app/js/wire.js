@@ -1,9 +1,14 @@
 "use strict";
-// wire.js: wire(): every view's event wiring.
-// One of the app's classic scripts; index.html loads them in order
-// and they share one global scope.
+// wire.js: wire(): every view's event handlers, bound after each render.
 
 function wire() {
+  wireNotifications();
+  wireDay();
+  // v0.9.2e: the render fallback's way back (see render()'s
+  // fault isolation) — the button exists only on a fallback
+  // pane.
+  var vfb = document.getElementById("view-fallback-back");
+  if (vfb) vfb.onclick = function () { goView(lastGoodView || "Chat"); };
   mainEl.querySelectorAll("[data-docpage]").forEach(function (b) { b.onclick = function () { docsPage = b.getAttribute("data-docpage") || "getting-started"; try { localStorage.setItem("navi.docs.page", docsPage); } catch (e) {} if (view !== "Docs") view = "Docs"; render(); }; });
   wireDocTopics(mainEl);
   var docsPicker = document.getElementById("docs-picker");
@@ -13,6 +18,23 @@ function wire() {
   var docsIn = document.getElementById("docs-pop-in");
   if (docsIn) docsIn.onclick = function () { dockDocs(); };
   if (view === "Chat") {
+    // Case intake receipts (v0.4.5e, #241): the "Open the case
+    // chat" button on a born case's receipt walks the same
+    // jump the case page uses (jumpToCaseChat) and lands the
+    // operator in the bound chat. If the bridge door somehow
+    // refuses, a record already in the local store still
+    // lands — the button is rigged to open, never decorative.
+    mainEl.querySelectorAll("[data-caseintake-open]").forEach(function (b) { b.onclick = function () {
+      var slug = b.getAttribute("data-caseintake-slug") || "";
+      var cid = b.getAttribute("data-caseintake-open") || "";
+      var land = function () {
+        var c = chats.filter(function (x) { return String(x.id) === String(cid); })[0];
+        if (c) { activeChatId = c.id; messages = c.messages; persist(); landOnChat(); return true; }
+        return false;
+      };
+      if (slug) jumpToCaseChat(slug, function () { if (!land()) hydrateChatsFromServer(); });
+      else land();
+    }; });
     // Memory receipts (build .81, #72): Undo and proposal
     // decisions act on the receipt object stored on the message,
     // then persist and re-render so the store, the receipt, and
@@ -20,6 +42,84 @@ function wire() {
     mainEl.querySelectorAll("[data-memundo]").forEach(function (b) { b.onclick = function () { var parts = (b.getAttribute("data-memundo") || "").split(":"); var mm = messages[Number(parts[0])]; var rc = mm && mm.memoryReceipts && mm.memoryReceipts[Number(parts[1])]; if (rc && undoMemoryReceipt(rc)) { persist(); render(); } }; });
     mainEl.querySelectorAll("[data-memsave]").forEach(function (b) { b.onclick = function () { var parts = (b.getAttribute("data-memsave") || "").split(":"); var mm = messages[Number(parts[0])]; var rc = mm && mm.memoryReceipts && mm.memoryReceipts[Number(parts[1])]; if (rc) { resolveMemoryProposal(rc, true); persist(); render(); } }; });
     mainEl.querySelectorAll("[data-memdismiss]").forEach(function (b) { b.onclick = function () { var parts = (b.getAttribute("data-memdismiss") || "").split(":"); var mm = messages[Number(parts[0])]; var rc = mm && mm.memoryReceipts && mm.memoryReceipts[Number(parts[1])]; if (rc) { resolveMemoryProposal(rc, false); persist(); render(); } }; });
+    // File into this case (v0.5.2e, #261): the deterministic
+    // door on Navi's replies in a case chat. The bridge files
+    // the exact reply and appends its own receipt message to
+    // the stored chat — on success the room rehydrates and the
+    // receipt is simply there; on failure the refusal is named
+    // in the room, never swallowed.
+    mainEl.querySelectorAll("[data-file-reply]").forEach(function (b) { b.onclick = function () {
+      var mm = messages[Number(b.getAttribute("data-file-reply"))];
+      if (!mm || !mm.text) return;
+      b.disabled = true;
+      casePost("/api/cases/file-reply", { chatId: activeChatId, text: mm.text, part: b.getAttribute("data-file-part") || undefined }, function (j) {
+        if (j && j.ok) {
+          hydrateChatsFromServer();
+        } else {
+          b.disabled = false;
+          messages.push({ who: "NAVI", ts: Date.now(), text: "That filing did not land — " + ((j && j.error) || "the bridge could not file it.") + " Nothing was written to the case.", exec: null });
+          persist(); render();
+        }
+      });
+    }; });
+    // Start a case from this (v0.5.14e, #289): the
+    // deterministic door on Navi's replies in a chat that is
+    // not a case room. The bridge composes the case from the
+    // exact reply and appends its own receipt message to the
+    // stored chat — on success the room rehydrates and the
+    // receipt is simply there; on failure the refusal is
+    // named in the room, never swallowed.
+    mainEl.querySelectorAll("[data-start-case]").forEach(function (b) { b.onclick = function () {
+      var mm = messages[Number(b.getAttribute("data-start-case"))];
+      if (!mm || !mm.text) return;
+      b.disabled = true;
+      casePost("/api/cases/start-from-reply", { chatId: activeChatId, text: mm.text, part: b.getAttribute("data-start-part") || undefined }, function (j) {
+        if (j && j.ok) {
+          hydrateChatsFromServer();
+        } else {
+          b.disabled = false;
+          messages.push({ who: "NAVI", ts: Date.now(), text: "That case did not start \u2014 " + ((j && j.error) || "the bridge could not start it.") + " Nothing was created.", exec: null });
+          persist(); render();
+        }
+      });
+    }; });
+    // Make a musing from this (v0.7.3e, #404): the
+    // deterministic door on her replies while Row's Own is
+    // on. The bridge expands the exact reply, posts it to
+    // her page and appends its own receipt to the stored
+    // chat — on success the room rehydrates and the receipt
+    // is simply there; on failure the refusal is named in
+    // the room and nothing posts.
+    mainEl.querySelectorAll("[data-musing-from]").forEach(function (b) { b.onclick = function () {
+      var mm = messages[Number(b.getAttribute("data-musing-from"))];
+      if (!mm || !mm.text) return;
+      b.disabled = true;
+      casePost("/api/rowsown/musing-from-reply", { chatId: activeChatId, text: mm.text }, function (j) {
+        if (j && j.ok) {
+          hydrateChatsFromServer();
+        } else {
+          b.disabled = false;
+          messages.push({ who: "NAVI", ts: Date.now(), text: "That musing did not post \u2014 " + ((j && j.error) || "the bridge could not post it.") + " Nothing went to her page.", exec: null });
+          persist(); render();
+        }
+      });
+    }; });
+    // Reference shelf removal (v0.5.10e, #283): shelf-local —
+    // the bridge drops the ref from this case's shelf only,
+    // and the room rehydrates with the shelf as it now stands.
+    // Reference shelf collapse (v0.6.7e, #333): the header
+    // is the toggle — per-case view state, re-rendered in
+    // place; the shelf's contents are untouched by folding.
+    mainEl.querySelectorAll("[data-shelf-toggle]").forEach(function (b) { b.onclick = function () {
+      shelfToggle(b.getAttribute("data-shelf-toggle"));
+    }; });
+    mainEl.querySelectorAll("[data-shelf-remove]").forEach(function (b) { b.onclick = function () {
+      b.disabled = true;
+      casePost("/api/cases/shelf", { case: b.getAttribute("data-shelf-case"), act: "remove", ref: b.getAttribute("data-shelf-remove") }, function (j) {
+        if (j && j.ok) hydrateChatsFromServer();
+        else { b.disabled = false; }
+      });
+    }; });
     mainEl.querySelectorAll("[data-memsg]").forEach(function (b) { b.onclick = function () {
       var mm = messages[Number(b.getAttribute("data-memsg"))];
       if (!mm || !mm.text) return;
@@ -38,14 +138,35 @@ function wire() {
     // While a call is live, the composer talks to the call —
     // the same routing the Voice panel's own input uses.
     var route = function (t) { if (!t) return; chatFocusWanted = true; if (call) callNaviTurn(t); else sendChat(t); };
-    var send = function () { if (input.dataset.acOpen === "1") return; route(input.value.trim()); };
+    // Build 6 (#223): a submitted line leaves the composer. The
+    // CLI/session path never re-renders the composer, so the
+    // fired line simply sat in the bar after Enter — looking
+    // unsent and one stray Enter away from firing twice. The
+    // clear happens here, at the one funnel every Enter-submit
+    // passes through, so the session path and the Navi path
+    // clear identically; the input event re-arms the
+    // autocomplete layer on the empty bar. (When the completion
+    // dropdown is open, Enter accepts a completion instead —
+    // that path returns above and clears nothing.)
+    var send = function () { if (input.dataset.acOpen === "1") return; var t = input.value.trim(); if (!t) return; input.value = ""; try { input.dispatchEvent(new Event("input", { bubbles: true })); } catch (e) {} route(t); };
     // No Send button (build .49): Enter sends, exactly as it always
     // could — the button was a second way to do the same thing.
     input.onkeydown = function (e) { if (e.key === "Enter") send(); };
-    var upBtn = document.getElementById("chat-upload");
+    // New case from chat (v0.4.5e, #241): the case door is
+    // the Chat tools list's New case row now (v0.6.21e,
+    // #367 — toolsAct calls openNewCaseForm directly); what
+    // stands here is the form's own controls.
+    mainEl.querySelectorAll("[data-nc-cancel]").forEach(function (b) { b.onclick = function () { newCaseState = null; render(); }; });
+    var ncShade = document.getElementById("nc-shade");
+    if (ncShade) ncShade.onclick = function () { newCaseState = null; render(); };
+    var ncSubmit = document.getElementById("nc-submit");
+    if (ncSubmit) ncSubmit.onclick = function () { submitNewCaseForm(); };
+    // Attach (v0.6.21e, #367): the bar's Attach button is
+    // retired into the Chat tools list — the list's row
+    // opens this very input, and the input's change handler
+    // is the whole of the machinery, as it always was.
     var fileIn = document.getElementById("chat-file");
-    if (upBtn && fileIn) {
-      upBtn.onclick = function () { fileIn.click(); };
+    if (fileIn) {
       fileIn.onchange = function () {
         var f = fileIn.files && fileIn.files[0];
         if (!f) return;
@@ -70,19 +191,33 @@ function wire() {
       fetch("/api/workflows").then(gateGuard).then(function (r) { return r.json(); }).then(function (j) { wfData = j; if (view === "Chat") render(); }).catch(function () {});
     }
     mainEl.querySelectorAll("details[data-fold]").forEach(function (d) { d.addEventListener("toggle", function () { chatFoldState[d.getAttribute("data-fold")] = d.open; }); });
-    var meshLocalBtnEl = document.getElementById("chat-mesh-local");
-    if (meshLocalBtnEl) meshLocalBtnEl.onclick = function () { meshLocal = !meshLocal; persistMeshLocal(); render(); };
-    var micBtn = document.getElementById("chat-mic");
-    if (micBtn) wireMicButton(micBtn, "chat");
-    var chatCallBtn = document.getElementById("chat-call");
-    if (chatCallBtn) chatCallBtn.onclick = function () {
-      var why = callBlockReason();
-      if (why) { voiceMsg = why; render(); return; }
-      warmVoice();
-      startCall();
-      render();
-    };
-    wireCallControls();
+    var routePillEl = document.getElementById("chat-route-pill");
+    if (routePillEl) routePillEl.onclick = function () { cycleChatRoute(); };
+    if (CONFIG.backend === "live" && String(chatRouteChatId) !== String(activeChatId)) refreshChatRoute();
+    // The bar's Call button is retired into the Chat tools
+    // list too (v0.6.21e, #367): the list's Call row runs
+    // the identical start path in toolsAct — block reason,
+    // warm-up, startCall — and no button stands here.
+    // Chat tools (v0.4.7e, #246, as amended): the burger at the
+    // end of the composer row toggles the tools list; the shade
+    // dismisses it; Esc dismisses it; and a re-render that lands
+    // while the list is open repaints its rows from the live DOM.
+    var toolsBtn = document.getElementById("chat-tools");
+    if (toolsBtn) toolsBtn.onclick = function () { if (chatToolsOpen) closeChatTools(); else openChatTools(); };
+    // The Spellbook (v0.7.10e, #430): the composer-row
+    // button beside #chat-tools opens the same popup the
+    // tools list's Spellbook row opens.
+    var spellBtn = document.getElementById("chat-spellbook");
+    if (spellBtn) spellBtn.onclick = function () { openSpellbook(); };
+    wireSpellbook();
+    var toolsShade = document.getElementById("tools-shade");
+    if (toolsShade) toolsShade.onclick = function () { closeChatTools(); };
+    ensureToolsEsc();
+    if (chatToolsOpen) paintToolsMenu();
+    var chatEndBtn = document.getElementById("call-end");
+    if (chatEndBtn) chatEndBtn.onclick = function () { endCall(); };
+    var chatPttBtn = document.getElementById("call-ptt");
+    if (chatPttBtn) chatPttBtn.onclick = function () { pttToggle("call"); };
   } else if (view === "Chips") {
     mainEl.querySelectorAll("[data-chip]").forEach(function (b) { b.onclick = function () { var c = CHIP_DEFS.filter(function (x) { return x.id === b.getAttribute("data-chip"); })[0]; var pre = document.getElementById("chip-" + c.id); pre.style.display = "block"; if (CONFIG.backend === "mock") { pre.textContent = c.output; return; } pre.textContent = "Running " + c.name + " on the bridge…"; fetch("/api/chips/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: c.id }) }).then(function (r) { return r.json(); }).then(function (j) { pre.textContent = j.ok ? j.output : (j.error || "The chip could not be run."); }).catch(function () { pre.textContent = "The bridge could not be reached."; }); }; });
     mainEl.querySelectorAll("[data-lchip]").forEach(function (b) { b.onclick = function () { var id = b.getAttribute("data-lchip"); var pre = document.getElementById("lchip-" + id); if (!pre) return; pre.style.display = "block"; pre.textContent = "Running on the bridge…"; fetch("/api/chips/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ query: id }) }).then(function (r) { return r.json(); }).then(function (j) { pre.textContent = j.ok ? j.output : (j.error || "The chip could not be run."); }).catch(function () { pre.textContent = "The bridge could not be reached."; }); }; });
@@ -705,8 +840,18 @@ function wire() {
     wireDhd();
   } else if (view === "Mesh") {
     wireMeshCard();
+  } else if (view === "Doors") {
+    wireDoors();
+  } else if (view === "WarRoom") {
+    wireWarRoom();
+  } else if (view === "NocturneRow") {
+    wireRow();
   } else if (view === "Federation") {
     wireFederation();
+  } else if (view === "FediChat") {
+    wireFedichat();
+  } else if (view === "Dossier") {
+    wireDossier();
   } else if (view === "Vault") {
     var vq = function (sel) { return mainEl.querySelector(sel); };
     var vqa = function (sel) { return mainEl.querySelectorAll(sel); };
@@ -736,7 +881,6 @@ function wire() {
     vqa("[data-vault-foldelok]").forEach(function (b) { b.onclick = function () { var f = decodeURIComponent(b.getAttribute("data-vault-foldelok")); vaultConfirmFolder = null; vaultApply("delfolder", { path: f }); }; });
     vqa("[data-vault-foldelcancel]").forEach(function (b) { b.onclick = function () { vaultConfirmFolder = null; render(); }; });
     vqa("[data-vault-newin]").forEach(function (b) { b.onclick = function () { vaultFolderMenuPath = null; var sel = document.getElementById("vault-new-folder"); if (sel) sel.value = decodeURIComponent(b.getAttribute("data-vault-newin")); var nm = document.getElementById("vault-new-name"); if (nm) nm.focus(); }; });
-    vqa("button[data-vault-mode]").forEach(function (b) { b.onclick = function () { vaultMode = b.getAttribute("data-vault-mode"); render(); }; });
     vqa("[data-vault-focus]").forEach(function (b) { b.onclick = function () { vaultFocus = !vaultFocus; render(); }; });
     vqa("[data-vault-createmissing]").forEach(function (b) { b.onclick = function () { var t = vaultMissing; vaultMissing = null; if (t) { vaultSel = t + ".md"; vaultApply("save", { path: t + ".md", content: "# " + t + "\n\n" }); } }; });
     vqa("[data-vault-dismissmissing]").forEach(function (b) { b.onclick = function () { vaultMissing = null; render(); }; });
@@ -782,7 +926,7 @@ function wire() {
       if (!box || !vaultState) return;
       if (!q) { box.innerHTML = ""; return; }
       var hits = vaultState.notes.filter(function (n) { return n.title.toLowerCase().indexOf(q) !== -1 || n.content.toLowerCase().indexOf(q) !== -1; });
-      box.innerHTML = "<div class='card'>" + (hits.length ? hits.map(function (n) { return "<button class='ghost' data-vault-open='" + vaultEnc(n.path) + "'>" + esc(n.path) + "</button>"; }).join(" ") : "<span class='t-dim'>Nothing in the vault matches.</span>") + "</div>";
+      box.innerHTML = "<div class='card'>" + (hits.length ? hits.map(function (n) { return "<button class='ghost' data-vault-open='" + vaultEnc(n.path) + "'>" + esc(n.path) + "</button>"; }).join(" ") : "<span style='color:var(--dim)'>Nothing in the vault matches.</span>") + "</div>";
       box.querySelectorAll("[data-vault-open]").forEach(function (b) { b.onclick = function () { vaultOpenPath(decodeURIComponent(b.getAttribute("data-vault-open"))); }; });
     };
     var createBtn = vq("#vault-new-create");
@@ -807,12 +951,68 @@ function wire() {
     };
     var exportBtn = vq("#vault-export");
     if (exportBtn) exportBtn.onclick = function () {
-      if (CONFIG.backend === "live") { window.open("/api/vault/export", "_blank"); vaultMsg = "Exported the vault as a .zip of the folder — unzip it and Obsidian opens it as-is."; render(); return; }
+      if (CONFIG.backend === "live") { vaultExportLive(); return; }
       var bundle = vaultState.notes.map(function (n) { return "<!-- " + n.path + " -->\n\n" + n.content; }).join("\n\n---\n\n");
       var url = URL.createObjectURL(new Blob([bundle], { type: "text/markdown" }));
       var a = document.createElement("a"); a.href = url; a.download = "apex-vault-export.md"; a.click(); URL.revokeObjectURL(url);
       vaultMsg = "Mock mode exports a single markdown bundle; the live bridge exports the real .zip of the folder.";
       render();
+    };
+    // The mobile furniture (#279): the New button opens
+    // the create sheet; the reader's back button returns to
+    // the list with its scroll and the selection intact.
+    var newOpen = vq("#vault-new-open");
+    if (newOpen) newOpen.onclick = function () { vaultSheetOpen = true; render(); };
+    var backBtn = vq("#vault-back");
+    if (backBtn) backBtn.onclick = function () {
+      vaultReader = false; render();
+      window.scrollTo(0, vaultListScroll || 0);
+    };
+    // The Vault door of the element delete (#280): arm,
+    // disarm, fire — the confirm names the blast radius
+    // inline, the fire goes to the same bridge act the
+    // dossier door uses, with the door marked "vault".
+    vqa("[data-vault-el-del]").forEach(function (b) { b.onclick = function () { vaultElArm = b.getAttribute("data-vault-el-del"); render(); }; });
+    vqa("[data-vault-el-delno]").forEach(function (b) { b.onclick = function () { vaultElArm = ""; render(); }; });
+    vqa("[data-vault-el-delok]").forEach(function (b) { b.onclick = function () {
+      var eid = b.getAttribute("data-vault-el-delok");
+      vaultElArm = "";
+      fetch("/api/dossier", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "delete-element", elementId: eid, from: "vault" }) }).then(function (r) { return r.json(); }).then(function (j) {
+        vaultCaseEls = null;
+        if (j && j.ok) vaultMsg = "Deleted the element everywhere — the dossier, every case, the Vault.";
+        else vaultMsg = (j && j.error) || "The element could not be deleted.";
+        refreshVault();
+      }).catch(function () { vaultMsg = "The element could not be deleted — the bridge did not answer."; render(); });
+    }; });
+    // Press-inside opens the editor (v0.5.11e, #284): a
+    // press in the rendered note's text swaps the viewer
+    // for the editor on the same words — the draft is
+    // untouched by the swap. Presses on the note's own
+    // working furniture (wikilinks, links, buttons) keep
+    // their acts, and a press that ends as a text
+    // selection is a read, not an edit.
+    var vp = vq("[data-vault-pressedit]");
+    if (vp) vp.onclick = function (ev) {
+      var t = ev.target;
+      if (t.closest && t.closest("a, button, input, select, textarea, label, [data-wikilink]")) return;
+      var selTx = window.getSelection ? String(window.getSelection()) : "";
+      if (selTx) return;
+      var r0 = vp.getBoundingClientRect();
+      var frac = r0.height > 0 ? Math.min(1, Math.max(0, ((ev.clientY || 0) - r0.top) / r0.height)) : 0;
+      vaultEditing = true; render();
+      var ed2 = document.getElementById("vault-ed");
+      if (ed2) {
+        ed2.focus();
+        // Best-effort caret: the pressed point's depth in
+        // the rendered note maps to the same depth in the
+        // source's lines — the neighborhood, not the letter.
+        try {
+          var dlines = String(vaultDraft || "").split("\n");
+          var li = Math.min(dlines.length - 1, Math.floor(frac * dlines.length));
+          var off = 0; for (var di = 0; di < li; di++) off += dlines[di].length + 1;
+          ed2.setSelectionRange(off, off);
+        } catch (e) {}
+      }
     };
     var ed = vq("#vault-ed");
     if (ed) ed.oninput = function () {
@@ -951,6 +1151,8 @@ function wire() {
         .then(function (j) { ragForgeMsg = j.ok ? "Packaged — the pack is in rag-packs/, active and ready. Ask her something it knows, or list packs with /rag in chat." : (j.error || "Packaging failed."); if (j.ok) { ragForgeDocs = []; ragPacksState = null; ragTab = "packs"; } render(); })
         .catch(function () { ragForgeMsg = "The bridge didn't answer."; render(); });
     };
+  } else if (view === "PersonaStudio") {
+    wirePersonaStudio(mainEl);
   } else if (view === "ChipDeck") {
     if (CONFIG.backend === "live" && !deckData) {
       fetch("/api/deck").then(gateGuard).then(function (r) { return r.json(); }).then(function (j) { deckData = j; if (view === "ChipDeck") render(); }).catch(function () {});
@@ -985,10 +1187,15 @@ function wire() {
     mainEl.querySelectorAll("[data-deckstudio]").forEach(function (b) { b.onclick = function () { loadChipIntoStudio(b.getAttribute("data-deckstudio"), function () { view = "Chips"; chipsTab = "studio"; deckMsg = ""; render(); }, function (msg) { deckMsg = msg; render(); }); }; });
     mainEl.querySelectorAll("[data-deckuninstall]").forEach(function (b) { b.onclick = function () { var full = b.getAttribute("data-deckuninstall"); var lc = deckData && deckData.chips ? deckData.chips.filter(function (x) { return (x.sourceKey || ("local/" + String(x.file || "").replace(/.png$/i, ""))) === full; })[0] : null; if (lc && lc.locallyEdited && !window.confirm("This chip has local edits — uninstalling removes the cartridge and your edits with it. Uninstall anyway?")) return; deckPost("/api/chips/delete", { full_name: full }, function (j) { deckMsg = j.ok ? "Uninstalled — cartridge and record are gone." : (j.error || "Uninstall failed."); }); }; });
     mainEl.querySelectorAll("[data-deckunpair]").forEach(function (b) { b.onclick = function () { deckPost("/api/mesh/peers/remove", { nodeId: b.getAttribute("data-deckunpair") }, function (j) { deckMsg = j.ok ? "Unpaired — the card picture stays in the binder; the pairing is gone." : "Unpair failed."; }); }; });
+    mainEl.querySelectorAll("[data-deckshardapply]").forEach(function (b) { b.onclick = function () { deckPost("/api/shards/apply", { slug: b.getAttribute("data-deckshardapply") }, function (j) { deckMsg = j.ok ? "Applied — the shard shapes her from the next turn, and its pill receipts it under her posts." : (j.error || "Apply refused."); }); }; });
+    mainEl.querySelectorAll("[data-deckshardclear]").forEach(function (b) { b.onclick = function () { deckPost("/api/shards/apply", { slug: null }, function (j) { deckMsg = j.ok ? "Cleared — no shard is applied; she answers as herself, unadorned." : (j.error || "Clear failed."); }); }; });
+    mainEl.querySelectorAll("[data-deckshardremove]").forEach(function (b) { b.onclick = function () { deckPost("/api/shards/remove", { slug: b.getAttribute("data-deckshardremove") }, function (j) { deckMsg = j.ok ? "Removed — the shard's file, index, and record are gone." : (j.error || "Remove failed."); }); }; });
+    mainEl.querySelectorAll("[data-deckshardstudio]").forEach(function (b) { b.onclick = function () { openShardInStudio(b.getAttribute("data-deckshardstudio")); }; });
     mainEl.querySelectorAll("[data-deckragtoggle]").forEach(function (b) { b.onclick = function () { deckPost("/api/rag/toggle", { full_name: b.getAttribute("data-deckragtoggle"), active: !b.getAttribute("data-active") }, function (j) { deckMsg = j.ok ? "" : (j.error || "Toggle failed."); }); }; });
     mainEl.querySelectorAll("[data-deckragdelete]").forEach(function (b) { b.onclick = function () { deckPost("/api/rag/delete", { full_name: b.getAttribute("data-deckragdelete") }, function (j) { deckMsg = j.ok ? "Removed — the pack's documents and index are gone." : (j.error || "Remove failed."); }); }; });
   } else if (view === "Settings") {
-    if (settingsTab === "system") wireUpdaterFold();
+    if (settingsTab === "system") { wireUpdaterFold(); wireDoorsSettings(); }
+    if (settingsTab === "persona" || settingsTab === "engine") { if (!engineState) fetchEngineState(); wireEngineCards(); }
     mainEl.querySelectorAll("[data-settab]").forEach(function (b) { b.onclick = function () { settingsTab = b.getAttribute("data-settab"); render(); }; });
     if (settingsTab === "operator" || settingsTab === "persona") {
       // The two memory files' wiring (Build 6, #110; the handlers
@@ -997,7 +1204,7 @@ function wire() {
       // list), the add row only on Operator, the leash and the
       // proposal queue only on Persona. Each handler
       // binds only where its element rendered.
-      mainEl.querySelectorAll("[data-del]").forEach(function (b) { b.onclick = function () { memory.splice(Number(b.getAttribute("data-del")), 1); persist(); render(); }; });
+      mainEl.querySelectorAll("[data-del]").forEach(function (b) { b.onclick = function () { var gone = memory[Number(b.getAttribute("data-del"))]; if (gone && gone.t) seatForgotten.push(gone.t); memory.splice(Number(b.getAttribute("data-del")), 1); persist(); render(); }; });
       var memAdd = document.getElementById("mem-add");
       if (memAdd) memAdd.onclick = function () { var inp = document.getElementById("mem-in"); var v = inp ? inp.value.trim() : ""; if (!v) return; memory.push({ t: v, o: "manual" }); persist(); render(); };
       mainEl.querySelectorAll("[data-memmode]").forEach(function (b) { b.onclick = function () { CONFIG.memoryMode = b.getAttribute("data-memmode") || "autonomous"; saveCfg(); render(); }; });
@@ -1017,7 +1224,7 @@ function wire() {
     var sttSel = document.getElementById("v-stt");
     if (sttSel) sttSel.onchange = function () { saveVoice({ stt_model: sttSel.value }); };
     var engSel = document.getElementById("v-engine");
-    if (engSel) engSel.onchange = function () { saveVoice({ tts_engine: engSel.value, tts_voice: engSel.value === "piper" ? "en_US-lessac-medium" : "bf_isabella" }); };
+    if (engSel) engSel.onchange = function () { saveVoice({ tts_engine: engSel.value, tts_voice: engSel.value === "piper" ? "en_US-lessac-medium" : "ff_siwis" }); };
     var voiceSel = document.getElementById("v-voice");
     if (voiceSel) voiceSel.onchange = function () { saveVoice({ tts_voice: voiceSel.value }); };
     var rateInp = document.getElementById("v-rate");
@@ -1032,9 +1239,12 @@ function wire() {
     // #voice-goto-settings binding went with the card.)
     var startBtn = document.getElementById("call-start");
     if (startBtn) startBtn.onclick = function () { startCall(); };
-    wireCallControls();
+    var endBtn = document.getElementById("call-end");
+    if (endBtn) endBtn.onclick = function () { endCall(); };
+    var pttBtn = document.getElementById("call-ptt");
+    if (pttBtn) pttBtn.onclick = function () { pttToggle("call"); };
     var sayBtn = document.getElementById("call-say");
-    if (sayBtn) sayBtn.onclick = function () { var inp = document.getElementById("call-type"); var t = inp ? inp.value.trim() : ""; if (t) callNaviTurn(t); };
+    if (sayBtn) sayBtn.onclick = function () { var inp = document.getElementById("call-type"); var t = inp ? inp.value.trim() : ""; if (t) { if (inp) inp.value = ""; callNaviTurn(t); } };
     var typeInp = document.getElementById("call-type");
     if (typeInp) typeInp.onkeydown = function (e) { if (e.key === "Enter") { e.preventDefault(); var b = document.getElementById("call-say"); if (b) b.click(); } };
     var testBtn = document.getElementById("voice-test");
@@ -1053,8 +1263,18 @@ function wire() {
     bind("gh-complete", ghSignInCompleteMock);
     bind("gh-cancel", function () { ghStopPolling(); githubDevice = null; ghSetMsg("", false); render(); });
     bind("gh-signout", ghSignOut);
+    bind("ra-signin", raSignInStart);
+    bind("ra-retry", raRetry);
+    bind("gh-retry-state", ghRetryState);
+    bind("ra-link", raLink);
+    bind("ra-unlink", raUnlink);
+    bind("ra-cancel", raCancel);
+    bind("ra-save-config", raSaveConfig);
+    bind("ra-edit-config", function () { if (rowState) rowState._raEdit = true; render(); });
     bind("gh-settings-save", ghSaveBackupSettings);
     bind("gh-backup", ghBackupNow);
+    var scSw = document.getElementById("gh-sync-choice");
+    if (scSw) scSw.onclick = function () { syncChoiceFlip(); };
     bind("gh-preview", ghImportPreview);
     bind("gh-apply", ghImportApply);
     bind("gh-badge-sync", ghBadgeSync);
@@ -1075,16 +1295,22 @@ function wire() {
     var visSel = document.getElementById("gh-vis");
     var paintPubWarn = function () {
       var w = document.getElementById("gh-pubwarn");
-      if (w) w.innerHTML = visSel && visSel.value === "public" ? "<div class='card danger mt-8'>A public backup repo puts her Soul and Memory documents on the open internet for anyone to read. Only choose this if you truly mean to publish them.</div>" : "";
+      if (w) w.innerHTML = visSel && visSel.value === "public" ? "<div class='card' style='border-color:var(--red);color:var(--red);margin-top:8px'>A public backup repo puts her Soul and Memory documents on the open internet for anyone to read. Only choose this if you truly mean to publish them.</div>" : "";
     };
     if (visSel) { visSel.onchange = paintPubWarn; paintPubWarn(); }
     var th = document.getElementById("th");
     if (th) th.onchange = function () { CONFIG.theme = th.value; saveCfg(); applyTheme(); render(); };
+    var lay = document.getElementById("lay");
+    if (lay) lay.onchange = function () { setLayout(lay.value); };
     var mp = document.getElementById("motion-potato");
     if (mp) mp.onclick = function () { CONFIG.motion = CONFIG.motion === "potato" ? "full" : "potato"; saveCfg(); applyMotion(); render(); };
     mainEl.querySelectorAll("[data-uiscale]").forEach(function (b) { b.onclick = function () { CONFIG.uiScale = Number(b.getAttribute("data-uiscale")) || 1; saveCfg(); applyUiScale(); render(); }; });
     var opSave = document.getElementById("op-save");
-    if (opSave) opSave.onclick = function () { var inp = document.getElementById("op-name"); CONFIG.operatorName = inp ? inp.value.trim() : ""; saveCfg(); refreshSeedGreeting(); render(); };
+    // The save also pushes the seat state, the way persist()
+    // does, so /api/sync/seat writes cfg.operator_name and the seat
+    // chip (which reads the registry's seatName, off operator_name)
+    // follows the name the greeting already uses.
+    if (opSave) opSave.onclick = function () { var inp = document.getElementById("op-name"); CONFIG.operatorName = inp ? inp.value.trim() : ""; saveCfg(); seatWriteThrough(); refreshSeedGreeting(); render(); };
     // Issue #116: the operator's picture and Operator Badge.
     var opPicPick = document.getElementById("op-pic-pick");
     var opPicFile = document.getElementById("op-pic-file");
@@ -1185,11 +1411,114 @@ function wire() {
       fetch("/api/status").then(function (r) { return r.json(); }).then(function (j) { bootFetching = false; if (j && j.boot) { bootStateCache = j.boot; if (view === "Settings" && settingsTab === "system") render(); } }).catch(function () { bootFetching = false; });
     }
     wireDoorDevices();
+    wireSudoCard();
     var savePersona = function () { saveCfg(); if (CONFIG.backend === "live") fetch("/api/persona", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ soul: CONFIG.soul, memory: CONFIG.memory }) }).catch(function () {}); };
     var soulSave = document.getElementById("soul-save");
     if (soulSave) soulSave.onclick = function () { var ta = document.getElementById("soul-doc"); if (ta) CONFIG.soul = ta.value; savePersona(); };
     var memSave = document.getElementById("memdoc-save");
     if (memSave) memSave.onclick = function () { var ta = document.getElementById("mem-doc"); if (ta) CONFIG.memory = ta.value; savePersona(); };
+    // Row's Own Mode (v0.6.12e, #347): the flip the operator
+    // sees is the bridge's stored answer, never a local guess —
+    // the switch gate's page half. A refusal re-renders from
+    // the last known state and names itself on the card.
+    // The Feed switch (Build D): the flip the operator sees
+    // is the bridge's stored answer, never a local guess —
+    // the switch gate's page half. A refusal re-renders from
+    // the last known state and names itself on the card.
+    var rowsTgl = document.getElementById("feed-toggle");
+    if (rowsTgl) rowsTgl.onclick = function () {
+      var want = !rowsOwnOn();
+      rowsOwnMsg = "";
+      rowsOwnRev++;
+      rowsOwnTogglePending = true;
+      fetch("/api/settings/feed", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: want }) }).then(function (r) { return r.json(); }).then(function (j) {
+        rowsOwnTogglePending = false;
+        rowsOwnRev++;
+        if (j && j.ok && j.feed) {
+          rowsOwnState.enabled = !!j.feed.enabled;
+          if (j.feed.enabled) fetchRowsOwn();
+        } else rowsOwnMsg = (j && j.error) || "The bridge refused the flip.";
+        render();
+      }).catch(function () { rowsOwnTogglePending = false; rowsOwnRev++; rowsOwnMsg = "The bridge did not answer — the switch did not move."; render(); });
+    };
+    // The context-weight switch (Build D): the same
+    // contract — the flip the operator sees is the bridge's
+    // stored answer (the setting plus the measured counts),
+    // never a local guess; a refusal re-renders from the
+    // last known state and names itself on the card.
+    var rowsLightTgl = document.getElementById("contextweight-toggle");
+    if (rowsLightTgl) rowsLightTgl.onclick = function () {
+      var want = !(rowsLightState && rowsLightState.light);
+      rowsLightMsg = "";
+      rowsLightRev++;
+      rowsLightTogglePending = true;
+      fetch("/api/settings/context-weight", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ light: want }) }).then(function (r) { return r.json(); }).then(function (j) {
+        rowsLightTogglePending = false;
+        rowsLightRev++;
+        if (j && j.ok && j.contextWeight) rowsLightState = j.contextWeight;
+        else rowsLightMsg = (j && j.error) || "The bridge refused the flip.";
+        render();
+      }).catch(function () { rowsLightTogglePending = false; rowsLightRev++; rowsLightMsg = "The bridge did not answer — the switch did not move."; render(); });
+    };
+    // Row content notifications (v0.7.8e, #419): the same
+    // switch-gate contract as the toggle above — the flip
+    // posts the want, the card re-renders from the bridge's
+    // answer (the setting that now stands), and a refusal
+    // keeps the last known state and names itself on the
+    // card. The race guard is rowsLightRev's shape.
+    var rowContentTgl = document.getElementById("rowcontent-toggle");
+    if (rowContentTgl) rowContentTgl.onclick = function () {
+      var want = !(rowContentState && rowContentState.enabled);
+      rowContentMsg = "";
+      rowContentRev++;
+      rowContentTogglePending = true;
+      fetch("/api/settings/row-content-notify", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: want }) }).then(function (r) { return r.json(); }).then(function (j) {
+        rowContentTogglePending = false;
+        rowContentRev++;
+        if (j && j.ok && j.notify) rowContentState = j.notify;
+        else rowContentMsg = (j && j.error) || "The bridge refused the flip.";
+        render();
+      }).catch(function () { rowContentTogglePending = false; rowContentRev++; rowContentMsg = "The bridge did not answer \u2014 the switch did not move."; render(); });
+    };
+    // Seat switch (v0.7.9e, #426): the switch posts the typed
+    // door code — a blank code never posts — and on the
+    // bridge's ok the page reloads into the new seat's own
+    // session; a refusal names itself on the seat card, the
+    // seat unmoved. seatSwitchPending makes a double-click
+    // during the POST a no-op, and holds the status poll's
+    // seat slice off while the switch is in flight.
+    document.querySelectorAll("[data-seat-switch]").forEach(function (b) { b.onclick = function () {
+      if (seatSwitchPending) return;
+      var account = b.getAttribute("data-seat-switch");
+      var inp = document.getElementById("seat-code-" + account);
+      var code = inp ? inp.value.trim() : "";
+      if (!code) { seatMsg = "Type the seat's door code first \u2014 a blank code opens nothing."; render(); return; }
+      seatMsg = "";
+      seatRev++;
+      seatSwitchPending = true;
+      fetch("/api/seat/switch", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code }) }).then(function (r) { return r.json(); }).then(function (j) {
+        seatSwitchPending = false;
+        seatRev++;
+        if (j && j.ok) { window.location.reload(); return; }
+        seatMsg = (j && j.error) || "The bridge refused the switch.";
+        render();
+      }).catch(function () { seatSwitchPending = false; seatRev++; seatMsg = "The bridge did not answer \u2014 the seat did not change."; render(); });
+    }; });
+    // Shotgun's door code (v0.7.9e, #426): Show and Regenerate
+    // ride /api/seat/code for account "ciel" — from the
+    // operator's seat he tends her code, from her seat she
+    // tends her own. The returned code renders into the row
+    // (seatCodeShown); a regen stands the new code with the
+    // note that the old one no longer opens her seat, and a
+    // refusal lands in seatMsg on the same card.
+    document.querySelectorAll("[data-seat-code-act]").forEach(function (b) { b.onclick = function () {
+      var act = b.getAttribute("data-seat-code-act");
+      fetch("/api/seat/code", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ account: "ciel", act: act }) }).then(function (r) { return r.json(); }).then(function (j) {
+        if (j && j.ok && j.code) { seatCodeShown = j.code; seatCodeNote = act === "regen" ? "Regenerated \u2014 the old code no longer opens her seat." : ""; seatMsg = ""; }
+        else seatMsg = (j && j.error) || "The bridge refused that.";
+        render();
+      }).catch(function () { seatMsg = "The bridge did not answer \u2014 the code did not change."; render(); });
+    }; });
     mainEl.querySelectorAll("[data-inst]").forEach(function (b) { b.onclick = function () { var n = b.getAttribute("data-inst"); if ((CONFIG.installed || []).indexOf(n) < 0) { CONFIG.installed = (CONFIG.installed || []).concat([n]); saveCfg(); } render(); }; });
     mainEl.querySelectorAll("[data-uninst]").forEach(function (b) { b.onclick = function () { var n = b.getAttribute("data-uninst"); CONFIG.installed = (CONFIG.installed || []).filter(function (x) { return x !== n; }); saveCfg(); render(); }; });
     var cmdAdd = document.getElementById("cmd-add");
@@ -1233,12 +1562,17 @@ function wire() {
     mainEl.querySelectorAll("[data-chippub]").forEach(function (b) { b.onclick = function () { var file = b.getAttribute("data-chippub"); var c = wfData && wfData.chips ? wfData.chips.find(function (x) { return x.file === file; }) : null; chipPub[file] = chipPub[file] && chipPub[file].open ? { open: false } : { open: true, repo: repoSlug(c ? c.name : String(file).replace(/\.png$/i, "")) }; render(); }; });
     mainEl.querySelectorAll("[data-pubrepo]").forEach(function (inp) { inp.oninput = function () { var parts = inp.getAttribute("data-pubrepo").split(":"); var st = pubStore(parts[0])[parts.slice(1).join(":")]; if (st) st.repo = inp.value; }; });
     mainEl.querySelectorAll("[data-pubgo]").forEach(function (b) { b.onclick = function () { var parts = b.getAttribute("data-pubgo").split(":"); var kind = parts[0]; var key = parts.slice(1).join(":"); var st = pubStore(kind)[key]; if (!st) return; st.busy = true; st.msg = ""; st.err = ""; render(); var url = kind === "rag" ? "/api/rag/publish" : "/api/chips/publish"; var body = kind === "rag" ? { slug: key, version: pubVersion(kind, key), repo_name: st.repo } : { file: key, version: pubVersion(kind, key), repo_name: st.repo }; fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }).then(function (j) { st.busy = false; if (j.ok) { st.msg = (j.created ? "Repo created: " : "Repo updated: ") + (j.repo || st.repo) + (j.release ? " — release " + j.release.tag + " is published" + (j.release.asset ? ", with " + j.release.asset + " attached" : "") + "." : " — files uploaded.") + (j.assetSkipped ? " " + j.assetSkipped : ""); st.url = (j.release && j.release.url) || j.repoUrl || ""; st.err = ""; } else { st.err = j.error || "Publish failed."; } render(); }).catch(function () { st.busy = false; st.err = "The bridge didn't answer."; render(); }); }; });
-    function openReadme(kind, key) { var st = readmeStore(kind)[key]; if (st && st.open) { readmeStore(kind)[key] = { open: false }; render(); return; } readmeStore(kind)[key] = { open: true, loading: true, text: "", edited: false, msg: "", err: "" }; render(); var url = kind === "rag" ? "/api/rag/readme" : "/api/chips/readme"; var body = kind === "rag" ? { slug: key, version: pubVersion(kind, key) } : { file: key, version: pubVersion(kind, key) }; fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }).then(function (j) { var cur = readmeStore(kind)[key]; if (!cur || !cur.open) return; cur.loading = false; if (j.ok) { cur.text = j.readme || ""; cur.edited = !!j.edited; } else { cur.err = j.error || "The README could not be loaded."; } render(); }).catch(function () { var cur = readmeStore(kind)[key]; if (cur) { cur.loading = false; cur.err = "The bridge didn't answer."; render(); } }); }
+    function openReadme(kind, key) { var st = readmeStore(kind)[key]; if (st && st.open) { readmeStore(kind)[key] = { open: false }; render(); return; } readmeStore(kind)[key] = { open: true, loading: true, preview: true, text: "", edited: false, msg: "", err: "" }; render(); var url = kind === "rag" ? "/api/rag/readme" : "/api/chips/readme"; var body = kind === "rag" ? { slug: key, version: pubVersion(kind, key) } : { file: key, version: pubVersion(kind, key) }; fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }).then(function (j) { var cur = readmeStore(kind)[key]; if (!cur || !cur.open) return; cur.loading = false; if (j.ok) { cur.text = j.readme || ""; cur.edited = !!j.edited; } else { cur.err = j.error || "The README could not be loaded."; } render(); }).catch(function () { var cur = readmeStore(kind)[key]; if (cur) { cur.loading = false; cur.err = "The bridge didn't answer."; render(); } }); }
     mainEl.querySelectorAll("[data-ragreadme]").forEach(function (b) { b.onclick = function () { openReadme("rag", b.getAttribute("data-ragreadme")); }; });
     mainEl.querySelectorAll("[data-chipreadme]").forEach(function (b) { b.onclick = function () { openReadme("chip", b.getAttribute("data-chipreadme")); }; });
     mainEl.querySelectorAll("[data-readmearea]").forEach(function (ta) { var pre = ta.parentElement ? ta.parentElement.querySelector("pre") : null; ta.oninput = function () { var parts = ta.getAttribute("data-readmearea").split(":"); var st = readmeStore(parts[0])[parts.slice(1).join(":")]; if (st) st.text = ta.value; if (pre) { pre.innerHTML = highlightMd(ta.value) + "\n"; pre.scrollTop = ta.scrollTop; pre.scrollLeft = ta.scrollLeft; } }; ta.onscroll = function () { if (pre) { pre.scrollTop = ta.scrollTop; pre.scrollLeft = ta.scrollLeft; } }; });
-    mainEl.querySelectorAll("[data-readmepreview]").forEach(function (b) { b.onclick = function () { var parts = b.getAttribute("data-readmepreview").split(":"); var st = readmeStore(parts[0])[parts.slice(1).join(":")]; if (st) { st.preview = !st.preview; render(); } }; });
-    mainEl.querySelectorAll("[data-readmesave]").forEach(function (b) { b.onclick = function () { var parts = b.getAttribute("data-readmesave").split(":"); var kind = parts[0]; var key = parts.slice(1).join(":"); var st = readmeStore(kind)[key]; if (!st) return; var url = kind === "rag" ? "/api/rag/readme-save" : "/api/chips/readme-save"; var body = kind === "rag" ? { slug: key, readme: st.text } : { file: key, readme: st.text }; fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }).then(function (j) { if (j.ok) { st.edited = true; st.msg = "Saved — this README now ships with it."; st.err = ""; } else { st.err = j.error || "Save failed."; } render(); }).catch(function () { st.err = "The bridge didn't answer."; render(); }); }; });
+    // Press-inside opens the README editor (v0.5.11e,
+    // #284): the README opens rendered, like every MD
+    // document in Apex now; a press in its text swaps to
+    // the editor, and Save returns it to the viewer.
+    // Presses on links and buttons inside keep their acts.
+    mainEl.querySelectorAll("[data-readmepress]").forEach(function (pv) { pv.onclick = function (ev) { var t = ev.target; if (t.closest && t.closest("a, button, input, select, textarea, label")) return; var parts = pv.getAttribute("data-readmepress").split(":"); var st = readmeStore(parts[0])[parts.slice(1).join(":")]; if (st) { st.preview = false; render(); mainEl.querySelectorAll("[data-readmearea]").forEach(function (ta) { if (ta.getAttribute("data-readmearea") === pv.getAttribute("data-readmepress")) ta.focus(); }); } }; });
+    mainEl.querySelectorAll("[data-readmesave]").forEach(function (b) { b.onclick = function () { var parts = b.getAttribute("data-readmesave").split(":"); var kind = parts[0]; var key = parts.slice(1).join(":"); var st = readmeStore(kind)[key]; if (!st) return; var url = kind === "rag" ? "/api/rag/readme-save" : "/api/chips/readme-save"; var body = kind === "rag" ? { slug: key, readme: st.text } : { file: key, readme: st.text }; fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(function (r) { return r.json(); }).then(function (j) { if (j.ok) { st.edited = true; st.preview = true; st.msg = "Saved — this README now ships with it."; st.err = ""; } else { st.err = j.error || "Save failed."; } render(); }).catch(function () { st.err = "The bridge didn't answer."; render(); }); }; });
     mainEl.querySelectorAll("[data-readmerestore]").forEach(function (b) { b.onclick = function () { var parts = b.getAttribute("data-readmerestore").split(":"); var kind = parts[0]; var key = parts.slice(1).join(":"); var url = kind === "rag" ? "/api/rag/readme-restore" : "/api/chips/readme-restore"; var body = kind === "rag" ? { slug: key } : { file: key }; fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).then(function () { readmeStore(kind)[key] = { open: false }; openReadme(kind, key); }).catch(function () { render(); }); }; });
     mainEl.querySelectorAll("[data-readmeclose]").forEach(function (b) { b.onclick = function () { var parts = b.getAttribute("data-readmeclose").split(":"); readmeStore(parts[0])[parts.slice(1).join(":")] = { open: false }; render(); }; });
   }

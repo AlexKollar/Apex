@@ -1,7 +1,6 @@
 "use strict";
-// vault.js: Markdown rendering and the Vault.
-// One of the app's classic scripts; index.html loads them in order
-// and they share one global scope.
+// vault.js: The Vault: notes, folders, the editor, moves, wiki links and
+// imports.
 
 /* ----------------------------- Markdown -------------------------------- */
 /* ------------------------------- The Vault ------------------------------- */
@@ -14,7 +13,12 @@ var vaultState = null;
 var vaultSel = null;
 var vaultDraft = null;
 var vaultDraftPath = null;
-var vaultMode = "split";
+// v0.5.11e (#284): the note's one state — rendered (the
+// viewer) or editing. There is no mode trio and no split
+// view anywhere in the MD system: a note opens rendered,
+// and pressing inside its text opens the editor on the
+// same words. Switching notes resets to the viewer.
+var vaultEditing = false;
 var vaultFocus = false;
 var vaultMsg = "";
 var vaultLoading = false;
@@ -24,6 +28,19 @@ var vaultConfirmPath = null;
 var vaultConfirmFolder = null;
 var vaultCollapsed = {};
 var vaultMissing = null;
+// v0.5.9e (#279): the mobile two-state furniture — the
+// reader state (list is the entry state; opening a note
+// enters the reader), the list's scroll memory for the way
+// back, and the create sheet's open flag. All three are
+// cleared by any view switch (render() owns that, beside
+// vaultFocus). vaultCaseEls caches a formed case document's
+// elements for the Vault door of #280's delete.
+var vaultReader = false;
+var vaultListScroll = 0;
+var vaultSheetOpen = false;
+var vaultCaseEls = null;
+var vaultCaseElsFetching = false;
+var vaultElArm = "";
 // The path of the note currently being dragged (build .73): tracked
 // in a variable, not only in the dataTransfer, whose custom type
 // some webviews drop. A drag that ends anywhere but on a folder
@@ -83,7 +100,13 @@ function vaultCompute(notes, folders) {
     n.backlinks = notes.filter(function (o) { return o.path !== n.path && o.outgoing.some(function (t) { return t.toLowerCase() === n.title.toLowerCase(); }); }).map(function (o) { return o.path; });
   });
   notes.sort(function (a, b) { return a.path < b.path ? -1 : 1; });
-  return { notes: notes, folders: Object.keys(fset).sort() };
+  // v0.6.6e (#328): the Cases section stands at the BOTTOM
+  // of the Vault — the same order the bridge's payload
+  // carries, mirrored here for the offline store.
+  var fl = Object.keys(fset).sort();
+  var rest = fl.filter(function (f) { return f !== "Cases" && f.indexOf("Cases/") !== 0; });
+  var cases = fl.filter(function (f) { return f === "Cases" || f.indexOf("Cases/") === 0; });
+  return { notes: notes, folders: rest.concat(cases) };
 }
 // Attribute encoding for vault paths (build .73): encodeURIComponent
 // leaves apostrophes bare, and every vault attribute is single-quoted
@@ -159,14 +182,14 @@ function vaultNoteHtml(n, depth) {
   if (vaultRenamePath === n.path) {
     h += "<div class='row' style='margin:2px 0'><input class='grow' id='vault-rename-in' type='text' value='" + esc(n.title) + "' aria-label='New name for " + esc(n.title) + "'><button class='ghost' data-vault-renamesave='" + enc + "'>Save</button></div>";
   } else if (vaultConfirmPath === n.path) {
-    h += "<p class='text-sm'>Delete <b>" + esc(n.title) + "</b>? This can't be undone. <button class='ghost t-danger' data-vault-delok='" + enc + "'>Delete</button> <button class='ghost' data-vault-delcancel='1'>Cancel</button></p>";
+    h += "<p style='font-size:12px'>Delete <b>" + esc(n.title) + "</b>? This can't be undone. <button class='ghost' data-vault-delok='" + enc + "' style='color:var(--red)'>Delete</button> <button class='ghost' data-vault-delcancel='1'>Cancel</button></p>";
   } else if (vaultMovePath === n.path) {
     var curDir = n.path.indexOf("/") === -1 ? "" : n.path.slice(0, n.path.lastIndexOf("/"));
     h += "<div class='row' style='margin:2px 0'><select class='grow' id='vault-move-sel' aria-label='Move " + esc(n.title) + " to folder'><option value=''" + (curDir === "" ? " selected" : "") + ">Vault root</option>" + vaultState.folders.map(function (f) { return "<option value='" + esc(f) + "'" + (f === curDir ? " selected" : "") + ">" + esc(f) + "</option>"; }).join("") + "</select><button class='ghost' data-vault-movego='" + enc + "'>Move here</button><button class='ghost' data-vault-movecancel='1'>Cancel</button></div>";
   } else {
-    h += "<div draggable='true' data-vault-drag='" + enc + "' class='flex gap-4 items-center' style='padding:1px 0'>" +
+    h += "<div draggable='true' data-vault-drag='" + enc + "' style='display:flex;gap:4px;align-items:center;padding:1px 0'>" +
       "<button class='ghost' data-vault-open='" + enc + "' style='flex:1;text-align:left;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" + (vaultSel === n.path ? ";border-color:var(--cy);color:var(--text);font-weight:700" : "") + "'>" + esc(n.title) + "</button>" +
-      "<button class='ghost tap' data-vault-menu='" + enc + "' aria-label='More actions for " + esc(n.title) + "' aria-haspopup='true' aria-expanded='" + (vaultMenuPath === n.path ? "true" : "false") + "' title='Move, rename or delete this note' style='min-width:44px;font-size:15px;line-height:1'>⋯</button></div>";
+      "<button class='ghost' data-vault-menu='" + enc + "' aria-label='More actions for " + esc(n.title) + "' aria-haspopup='true' aria-expanded='" + (vaultMenuPath === n.path ? "true" : "false") + "' title='Move, rename or delete this note' style='min-width:44px;min-height:44px;font-size:15px;line-height:1'>⋯</button></div>";
     if (vaultMenuPath === n.path) {
       h += "<div class='row' style='margin:2px 0 2px 10px'><button class='ghost' data-vault-move='" + enc + "' aria-label='Move " + esc(n.title) + " to another folder'>Move</button>" +
         "<button class='ghost' data-vault-rename='" + enc + "' aria-label='Rename " + esc(n.title) + "'>Rename</button>" +
@@ -183,8 +206,8 @@ function vaultFolderHtml(folder, depth) {
   var h = "";
   if (folder) {
     h += "<div data-vault-drop='" + enc + "' style='display:flex;gap:4px;align-items:center;padding-left:" + (depth * 12) + "px'>" +
-      "<button class='ghost flex-1 text-left' data-vault-fold='" + enc + "' aria-expanded='" + (vaultCollapsed[folder] ? "false" : "true") + "'><b>" + (vaultCollapsed[folder] ? "▸ " : "▾ ") + esc(folder.split("/").pop()) + "</b> <span class='t-dim'>" + inside + "</span></button>" +
-      "<button class='ghost tap' data-vault-fmenu='" + enc + "' aria-label='More actions for folder " + esc(folder) + "' aria-haspopup='true' aria-expanded='" + (vaultFolderMenuPath === folder || vaultConfirmFolder === folder ? "true" : "false") + "' title='New note in, or delete, this folder' style='min-width:44px;font-size:15px;line-height:1'>⋯</button>";
+      "<button class='ghost' data-vault-fold='" + enc + "' aria-expanded='" + (vaultCollapsed[folder] ? "false" : "true") + "' style='flex:1;text-align:left'><b>" + (vaultCollapsed[folder] ? "▸ " : "▾ ") + esc(folder.split("/").pop()) + "</b> <span style='color:var(--dim)'>" + inside + "</span></button>" +
+      "<button class='ghost' data-vault-fmenu='" + enc + "' aria-label='More actions for folder " + esc(folder) + "' aria-haspopup='true' aria-expanded='" + (vaultFolderMenuPath === folder || vaultConfirmFolder === folder ? "true" : "false") + "' title='New note in, or delete, this folder' style='min-width:44px;min-height:44px;font-size:15px;line-height:1'>⋯</button>";
     h += "</div>";
     if (vaultFolderMenuPath === folder || vaultConfirmFolder === folder) {
       h += "<div class='row' style='margin:2px 0 2px " + (depth * 12 + 10) + "px'><button class='ghost' data-vault-newin='" + enc + "'>+ Note</button>";
@@ -192,7 +215,7 @@ function vaultFolderHtml(folder, depth) {
         // Build 3 (#177): the confirm NAMES the folder — it used
         // to read only "Delete 3?", the bare count of notes
         // inside, which names nothing at the moment of no return.
-        h += "<button class='ghost t-danger' data-vault-foldelok='" + enc + "'>Delete folder " + esc(folder.split("/").pop()) + " and its " + inside + " note" + (inside === 1 ? "" : "s") + "?</button><button class='ghost' data-vault-foldelcancel='1'>Cancel</button>";
+        h += "<button class='ghost' data-vault-foldelok='" + enc + "' style='color:var(--red)'>Delete folder " + esc(folder.split("/").pop()) + " and its " + inside + " note" + (inside === 1 ? "" : "s") + "?</button><button class='ghost' data-vault-foldelcancel='1'>Cancel</button>";
       } else {
         h += "<button class='ghost' data-vault-foldel='" + enc + "' aria-label='Delete folder " + esc(folder) + "'>Delete</button>";
       }
@@ -201,7 +224,13 @@ function vaultFolderHtml(folder, depth) {
   }
   if (!folder || !vaultCollapsed[folder]) {
     own.forEach(function (n) { h += vaultNoteHtml(n, depth + (folder ? 1 : 0)); });
-    kids.forEach(function (k) { h += vaultFolderHtml(k, depth + 1); });
+    kids.forEach(function (k) {
+      // v0.6.6e (#328): the Cases section is set apart at
+      // the bottom of the tree by its own divider — the
+      // formed case files stand below it, grouped by type.
+      if (!folder && k === "Cases") h += "<div class='mono' style='font-size:10px;color:var(--dim);letter-spacing:.12em;border-top:1px solid var(--line);margin:14px 0 4px;padding-top:8px'>CASES \u2014 THE FORMED CASE FILES</div>";
+      h += vaultFolderHtml(k, depth + 1);
+    });
   }
   return h;
 }
@@ -221,18 +250,18 @@ function vaultHtml() {
   // filed from chat is simply there — no manual app refresh.
   if (!vaultLoading && Date.now() - vaultLoadedAt > 4000) vaultLoad();
   var h = "<h3 class='vault-head'>Vault · the shared desk</h3>";
-  h += "<p class='vault-head t-dim'>A folder of plain markdown notes — in the live app it is a real folder at <span class='mono'>config/vault/</span> that Obsidian opens as-is. Her side is <b>Navi's Desk</b>; yours is <b>Operator</b>. Drop .md files onto this view to import them.</p>";
-  h += "<div class='row vault-head'><input class='grow' id='vault-search' type='text' placeholder='Search the vault — titles and text…' aria-label='Search the vault'><button class='ghost' id='vault-daily'>Daily note</button><button class='ghost' id='vault-export'>Export vault</button></div>";
+  h += "<p class='vault-head vault-intro' style='color:var(--dim)'>A folder of plain markdown notes — in the live app it is a real folder at <span class='mono'>config/vault/</span> that Obsidian opens as-is. Her side is <b>Navi's Desk</b>; yours is <b>Operator</b>. Drop .md files onto this view to import them.</p>";
+  h += "<div class='row vault-head'><input class='grow' id='vault-search' type='text' placeholder='Search the vault — titles and text…' aria-label='Search the vault'><button class='ghost' id='vault-daily'>Daily note</button><button class='ghost' id='vault-export'>Export vault</button><button class='act vault-new-open' id='vault-new-open' aria-label='Create — new note, folder, daily note, export'>＋ New</button></div>";
   h += "<div id='vault-search-results' class='vault-head'></div>";
   if (vaultMsg) h += "<p role='status' class='vault-head'>" + esc(vaultMsg) + "</p>";
   if (vaultMissing) {
     h += "<div class='card vault-head'>No note called <b>" + esc(vaultMissing) + "</b> yet. <button class='ghost' data-vault-createmissing='1'>Create it</button> <button class='ghost' data-vault-dismissmissing='1'>Dismiss</button></div>";
   }
-  if (!vaultState) return h + "<p class='t-dim'>Opening the vault…</p>";
+  if (!vaultState) return h + "<p style='color:var(--dim)'>Opening the vault…</p>";
   var templates = vaultState.notes.filter(function (n) { return n.path.indexOf("Templates/") === 0; });
   var recent = vaultState.notes.slice().sort(function (a, b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); }).slice(0, 5);
   if (recent.length) {
-    h += "<div class='row vault-head mt-8'><span class='mono text-2xs t-dim'>RECENT</span>" + recent.map(function (n) { return "<button class='ghost' data-vault-open='" + vaultEnc(n.path) + "'>" + esc(n.title) + "</button>"; }).join("") + "</div>";
+    h += "<div class='row vault-head vault-recents' style='margin-top:8px'><span class='mono' style='font-size:10px;color:var(--dim)'>RECENT</span>" + recent.map(function (n) { return "<button class='ghost' data-vault-open='" + vaultEnc(n.path) + "'>" + esc(n.title) + "</button>"; }).join("") + "</div>";
   }
   // Obsidian-style layout (build .73; rebuilt in build .80,
   // issue #68; placement reversed in 0.1.9e Build 11, issue
@@ -255,41 +284,114 @@ function vaultHtml() {
   // order, decide the sides. On narrow screens the pair
   // stacks with the tree first (see the phone CSS block,
   // which restates the same pins for the stacked rows).
-  var filesHtml = "<div class='card vault-files'><div class='row wrap'><input class='grow min-w-0' id='vault-new-name' type='text' style='flex:1 1 55%' placeholder='New note name…' aria-label='New note name'>" +
-    "<select id='vault-new-folder' aria-label='New note folder' title='Folder for the new note' class='min-w-0' style='flex:1 1 45%'><option value=''>Vault root</option>" + vaultState.folders.map(function (f) { return "<option value='" + esc(f) + "'>" + esc(f) + "</option>"; }).join("") + "</select>" +
-    (templates.length ? "<select id='vault-new-template' aria-label='Start from a template' title='Start from a template' class='min-w-0' style='flex:1 1 45%'><option value=''>No template</option>" + templates.map(function (t) { return "<option value='" + vaultEnc(t.path) + "'>" + "Template: " + esc(t.title) + "</option>"; }).join("") + "</select>" : "") +
-    "<button class='act nowrap flex-none' id='vault-new-create'>New note</button></div>" +
-    "<div class='row mt-6'><input class='grow' id='vault-folder-name' type='text' placeholder='New folder…' aria-label='New folder name'><button class='ghost' id='vault-folder-add'>Add folder</button></div>" +
-    "<div data-vault-drop='' title='Drop a note here to move it to the vault root' style='margin-top:8px;border-top:1px solid var(--line);padding-top:6px'><b>▾ Vault root</b> <span class='t-dim'>" + vaultState.notes.filter(function (n) { return n.path.indexOf("/") === -1; }).length + "</span></div>" +
-    "<div class='mt-2'>" + vaultFolderHtml("", 0) + "</div>" +
-    "<p class='mono note-sm mt-6'>" + vaultState.notes.length + " notes · " + vaultState.notes.reduce(function (acc, n) { return acc + vaultWordCount(n.content); }, 0) + " words</p></div>";
+  var filesHtml = "<div class='card vault-files'><div class='vault-create'><div class='row' style='flex-wrap:wrap'><input class='grow' id='vault-new-name' type='text' style='flex:1 1 55%;min-width:0' placeholder='New note name…' aria-label='New note name'>" +
+    "<select id='vault-new-folder' aria-label='New note folder' title='Folder for the new note' style='flex:1 1 45%;min-width:0'><option value=''>Vault root</option>" + vaultState.folders.map(function (f) { return "<option value='" + esc(f) + "'>" + esc(f) + "</option>"; }).join("") + "</select>" +
+    (templates.length ? "<select id='vault-new-template' aria-label='Start from a template' title='Start from a template' style='flex:1 1 45%;min-width:0'><option value=''>No template</option>" + templates.map(function (t) { return "<option value='" + vaultEnc(t.path) + "'>" + "Template: " + esc(t.title) + "</option>"; }).join("") + "</select>" : "") +
+    "<button class='act' id='vault-new-create' style='white-space:nowrap;flex:0 0 auto'>New note</button></div>" +
+    "<div class='row' style='margin-top:6px'><input class='grow' id='vault-folder-name' type='text' placeholder='New folder…' aria-label='New folder name'><button class='ghost' id='vault-folder-add'>Add folder</button></div></div>" +
+    "<div data-vault-drop='' title='Drop a note here to move it to the vault root' style='margin-top:8px;border-top:1px solid var(--line);padding-top:6px'><b>▾ Vault root</b> <span style='color:var(--dim)'>" + vaultState.notes.filter(function (n) { return n.path.indexOf("/") === -1; }).length + "</span></div>" +
+    "<div style='margin-top:2px'>" + vaultFolderHtml("", 0) + "</div>" +
+    "<p class='mono' style='font-size:11px;color:var(--dim);margin-top:6px'>" + vaultState.notes.length + " notes · " + vaultState.notes.reduce(function (acc, n) { return acc + vaultWordCount(n.content); }, 0) + " words</p></div>";
   var cur = vaultState.notes.filter(function (n) { return n.path === vaultSel; })[0];
   if (cur) {
-    if (vaultDraftPath !== cur.path) { vaultDraft = cur.content; vaultDraftPath = cur.path; }
+    if (vaultDraftPath !== cur.path) { vaultDraft = cur.content; vaultDraftPath = cur.path; vaultEditing = false; }
     var split = vaultSplitFm(vaultDraft != null ? vaultDraft : cur.content);
-    h += "<div class='vault-pair'><div class='card vault-editor' data-vault-curmode='" + vaultMode + "'><div class='row'><b class='mono truncate flex-1 min-w-0'>" + esc(cur.path) + "</b>" +
-      ["edit", "split", "preview"].map(function (m) { return "<button class='" + (vaultMode === m ? "act" : "ghost") + "' data-vault-mode='" + m + "'>" + (m === "edit" ? "Edit" : m === "split" ? "Split" : "Preview") + "</button>"; }).join("") +
-      "<button class='ghost' id='vault-focus-btn' data-vault-focus='1' aria-pressed='" + (vaultFocus ? "true" : "false") + "' aria-label='" + (vaultFocus ? "Exit focus — restore the full Vault view" : "Expand the editor to fill the window") + "' title='" + (vaultFocus ? "Exit focus (Esc)" : "Focus — the editor fills the window") + "'>" + vaultFocusGlyph() + "</button></div>" +
-      "<p class='mono note-sm' id='vault-saved'>Saved · " + vaultWordCount(vaultDraft || "") + " words" + (split.fm ? " · frontmatter kept raw, exactly as written" : "") + "</p>";
-    if (vaultMode !== "preview") {
-      h += "<textarea id='vault-ed' class='mono w-full' spellcheck='false' style='box-sizing:border-box' aria-label='Note editor — markdown'>" + esc(vaultDraft || "") + "</textarea>";
+    h += "<div class='vault-pair'><div class='card vault-editor'><div class='row'><button class='ghost vault-back' id='vault-back' aria-label='Back to the note list'>← Notes</button><b class='mono' style='flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>" + esc(cur.path) + "</b>" +
+      "<button class='ghost' id='vault-focus-btn' data-vault-focus='1' aria-pressed='" + (vaultFocus ? "true" : "false") + "' aria-label='" + (vaultFocus ? "Exit focus — restore the full Vault view" : "Expand the note to fill the window") + "' title='" + (vaultFocus ? "Exit focus (Esc)" : "Focus — the note fills the window") + "'>" + vaultFocusGlyph() + "</button></div>" +
+      "<p class='mono' id='vault-saved' style='font-size:11px;color:var(--dim)'>Saved · " + vaultWordCount(vaultDraft || "") + " words" + (split.fm ? " · frontmatter kept raw, exactly as written" : "") + "</p>";
+    if (vaultEditing) {
+      h += "<textarea id='vault-ed' class='mono' spellcheck='false' style='width:100%;box-sizing:border-box' aria-label='Note editor — markdown'>" + esc(vaultDraft || "") + "</textarea>";
+    } else {
+      h += "<div class='card vault-preview' data-vault-pressedit='1' title='Press inside the text to edit' style='margin-top:8px'>" + (split.fm ? "<pre class='mono' style='font-size:11px;color:var(--dim);overflow-x:auto' aria-label='Frontmatter, shown raw'>---\n" + esc(split.fm) + "\n---</pre>" : "") + "<div class='md'>" + mdToHtml(split.body, cur.path.indexOf("/") === -1 ? "" : cur.path.slice(0, cur.path.lastIndexOf("/") + 1)) + "</div></div>";
     }
-    if (vaultMode !== "edit") {
-      h += "<div class='card vault-preview mt-8'>" + (split.fm ? "<pre class='mono note-sm' style='overflow-x:auto' aria-label='Frontmatter, shown raw'>---\n" + esc(split.fm) + "\n---</pre>" : "") + "<div class='md'>" + mdToHtml(split.body) + "</div></div>";
+    // v0.5.9e (#280, the Vault door): a formed case document
+    // names the dossier elements standing in it, each with
+    // its delete — the same global delete the dossier and
+    // case doors fire, from here. v0.6.4e (#320): the bridge
+    // marks formed documents in the listing (formedCase) —
+    // the strip keys off the mark, not the path, since the
+    // document now lives on its type shelf under the case's
+    // own name.
+    if (cur.formedCase) {
+      var _fslug = cur.formedCase;
+      if (CONFIG.backend === "live" && (!vaultCaseEls || vaultCaseEls.slug !== _fslug) && !vaultCaseElsFetching) vaultFetchCaseEls(_fslug);
+      h += "<div class='card' style='margin-top:8px'><p class='mono' style='font-size:10px;color:var(--dim)'>DOSSIER ELEMENTS IN THIS DOCUMENT</p>";
+      if (vaultCaseEls && vaultCaseEls.slug === _fslug) {
+        if (!vaultCaseEls.elements.length) h += "<p style='color:var(--dim);font-size:12px'>No dossier elements stand in this case.</p>";
+        vaultCaseEls.elements.forEach(function (el) {
+          h += "<div class='row' style='margin-top:4px'><span class='grow' style='font-size:13px'>" + esc(el.label) + "</span>";
+          if (vaultElArm === el.id) {
+            h += "<span style='font-size:12px;color:var(--dim)'>Deletes it from the dossier, every case, and the Vault.</span><button class='ghost' data-vault-el-delok='" + esc(el.id) + "' style='color:var(--red);min-height:44px'>Delete everywhere</button><button class='ghost' data-vault-el-delno='1' style='min-height:44px'>Keep it</button>";
+          } else {
+            h += "<button class='ghost' data-vault-el-del='" + esc(el.id) + "' aria-label='Delete element " + esc(el.label) + " everywhere' style='min-height:44px'>Delete</button>";
+          }
+          h += "</div>";
+        });
+      } else {
+        h += "<p style='color:var(--dim);font-size:12px'>Reading the case…</p>";
+      }
+      h += "</div>";
     }
-    h += "<div class='vault-links flex gap-8 wrap mt-8'>" +
-      "<div class='card flex-1' style='min-width:150px'><p class='mono text-2xs t-dim'>BACKLINKS</p>" + (cur.backlinks.length ? cur.backlinks.map(function (b) { return "<button class='ghost' data-vault-open='" + vaultEnc(b) + "'>" + esc(b) + "</button>"; }).join(" ") : "<p class='note'>Nothing links here yet.</p>") + "</div>" +
-      "<div class='card flex-1' style='min-width:150px'><p class='mono text-2xs t-dim'>OUTGOING LINKS</p>" + (cur.outgoing.length ? cur.outgoing.map(function (t) { return "<button class='ghost' data-vault-wiki='" + vaultEnc(t) + "'>[[" + esc(t) + "]]</button>"; }).join(" ") : "<p class='note'>No wikilinks in this note.</p>") + "</div>" +
-      "<div class='card flex-1' style='min-width:150px'><p class='mono text-2xs t-dim'>TAGS</p>" + (cur.tags.length ? cur.tags.map(function (t) { return "<span class='mono text-xs t-am'>#" + esc(t) + "</span>"; }).join(" ") : "<p class='note'>No #tags in this note.</p>") + "</div>" +
+    h += "<div class='vault-links' style='display:flex;gap:8px;flex-wrap:wrap;margin-top:8px'>" +
+      "<div class='card' style='flex:1;min-width:150px'><p class='mono' style='font-size:10px;color:var(--dim)'>BACKLINKS</p>" + (cur.backlinks.length ? cur.backlinks.map(function (b) { return "<button class='ghost' data-vault-open='" + vaultEnc(b) + "'>" + esc(b) + "</button>"; }).join(" ") : "<p style='color:var(--dim);font-size:12px'>Nothing links here yet.</p>") + "</div>" +
+      "<div class='card' style='flex:1;min-width:150px'><p class='mono' style='font-size:10px;color:var(--dim)'>OUTGOING LINKS</p>" + (cur.outgoing.length ? cur.outgoing.map(function (t) { return "<button class='ghost' data-vault-wiki='" + vaultEnc(t) + "'>[[" + esc(t) + "]]</button>"; }).join(" ") : "<p style='color:var(--dim);font-size:12px'>No wikilinks in this note.</p>") + "</div>" +
+      "<div class='card' style='flex:1;min-width:150px'><p class='mono' style='font-size:10px;color:var(--dim)'>TAGS</p>" + (cur.tags.length ? cur.tags.map(function (t) { return "<span class='mono' style='font-size:11px;color:var(--am)'>#" + esc(t) + "</span>"; }).join(" ") : "<p style='color:var(--dim);font-size:12px'>No #tags in this note.</p>") + "</div>" +
       "</div></div>";
   } else {
-    h += "<div class='vault-pair'><div class='card vault-editor'><p class='t-dim'>Pick a note in the tree — or make one. <b>Welcome.md</b> explains the desk. In chat, try “file a note: …” and watch her side of the desk.</p></div>";
+    h += "<div class='vault-pair'><div class='card vault-editor'><p style='color:var(--dim)'>Pick a note in the tree — or make one. <b>Welcome.md</b> explains the desk. In chat, try “file a note: …” and watch her side of the desk.</p></div>";
+  }
+  // The create sheet (v0.5.9e, #279): every create act —
+  // new note, new folder, daily note, export — behind the
+  // one New button, in a floating sheet on the #270 pattern
+  // (portaled to <body> by render(); shade / × / Esc close).
+  // Its controls carry their own ids and fire the same acts
+  // as the desktop card's; on a phone the card's copies are
+  // retired by CSS and this sheet is the only door.
+  if (vaultSheetOpen) {
+    h += "<div id='vault-shade'></div>";
+    h += "<div id='vault-sheet' role='dialog' aria-modal='true' aria-label='Create in the vault'>"
+      + "<div class='row'><b class='grow'>Create</b><button class='ghost' id='vault-sh-x' aria-label='Close the create sheet' style='min-width:44px;min-height:44px'>×</button></div>"
+      + "<div class='row' style='margin-top:8px'><input class='grow' id='vault-sh-name' type='text' placeholder='New note name…' aria-label='New note name'></div>"
+      + "<div class='row' style='margin-top:6px'><select id='vault-sh-folder' aria-label='New note folder'><option value=''>Vault root</option>" + vaultState.folders.map(function (f) { return "<option value='" + esc(f) + "'>" + esc(f) + "</option>"; }).join("") + "</select>"
+      + (templates.length ? "<select id='vault-sh-template' aria-label='Start from a template'><option value=''>No template</option>" + templates.map(function (t) { return "<option value='" + vaultEnc(t.path) + "'>" + "Template: " + esc(t.title) + "</option>"; }).join("") + "</select>" : "")
+      + "</div>"
+      + "<div class='row' style='margin-top:6px'><button class='act' id='vault-sh-create' style='min-height:44px'>New note</button></div>"
+      + "<div class='row' style='margin-top:10px'><input class='grow' id='vault-sh-foldername' type='text' placeholder='New folder…' aria-label='New folder name'><button class='ghost' id='vault-sh-addfolder' style='min-height:44px'>Add folder</button></div>"
+      + "<div class='row' style='margin-top:10px'><button class='ghost' id='vault-sh-daily' style='min-height:44px'>Daily note</button><button class='ghost' id='vault-sh-export' style='min-height:44px'>Export vault</button></div>"
+      + "</div>";
   }
   return h + filesHtml + "</div>";
 }
+// The formed case document's elements, for the Vault door
+// of the element delete (#280): read from the case detail —
+// single-element findings by their stamp, whole-dossier
+// filings by the labels they carry.
+function vaultFetchCaseEls(slug) {
+  vaultCaseElsFetching = true;
+  fetch("/api/cases/detail?case=" + encodeURIComponent(slug)).then(function (r) { return r.json(); }).then(function (j) {
+    vaultCaseElsFetching = false;
+    var els = [];
+    if (j && j.ok && j.case) {
+      (j.case.findings || []).forEach(function (f) {
+        if (f.element) els.push({ id: f.element, label: f.title });
+        else if (f.elements && f.elements.length) f.elements.forEach(function (eid) { els.push({ id: eid, label: (f.elementLabels && f.elementLabels[eid]) || eid }); });
+      });
+    }
+    vaultCaseEls = { slug: slug, elements: els };
+    if (view === "Vault") render();
+  }).catch(function () { vaultCaseElsFetching = false; vaultCaseEls = { slug: slug, elements: [] }; });
+}
 function vaultOpenPath(path) {
   var hit = vaultState && vaultState.notes.filter(function (n) { return n.path === path; })[0];
-  if (hit) { vaultSel = path; vaultDraftPath = null; vaultMissing = null; render(); }
+  if (hit) {
+    // v0.5.9e (#279): opening a note enters the reader
+    // state; the list's scroll is remembered for the way
+    // back. (The state only has teeth in the phone CSS —
+    // the desktop desk ignores it.)
+    vaultListScroll = (window.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0);
+    vaultReader = true;
+    vaultSel = path; vaultDraftPath = null; vaultMissing = null; vaultEditing = false; render();
+  }
   else {
     // Never fail silently onto the placeholder (build .73): say why,
     // in plain words, and pull a fresh listing in case the tree was
@@ -345,7 +447,7 @@ function vaultImportFiles(files, folder) {
 // own Escape handler and consumes the key, so one press does
 // one thing. Entering and leaving touch nothing but the
 // vaultFocus flag and the render: the draft, the selected
-// note and the mode survive the round trip exactly.
+// note and the editing state survive the round trip exactly.
 document.addEventListener("keydown", function (e) {
   if (e.key === "Escape" && vaultFocus && view === "Vault") { e.preventDefault(); e.stopImmediatePropagation(); vaultFocus = false; render(); }
 });
@@ -358,87 +460,9 @@ document.addEventListener("keydown", function (e) {
   if (e.key === "Escape" && studioFocus && view === "Chips" && chipsTab === "studio") { e.preventDefault(); e.stopImmediatePropagation(); studioFocus = false; render(); }
 });
 
-function stripLeadH1(md, rel) {
-  // The Updater panel's header already names the release, so a
-  // leading H1 that merely repeats it is skipped (build .72,
-  // issue #53); the rest of the notes render faithfully.
-  var t = String(md || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  var lines = t.split("\n"); var i = 0;
-  while (i < lines.length && !lines[i].trim()) i++;
-  var m = /^#\s+(.*)$/.exec((lines[i] || "").trim());
-  if (m) {
-    var h = m[1].toLowerCase();
-    var name = String((rel && (rel.releaseName || rel.latest)) || "").toLowerCase().replace(/^v/, "");
-    if (!name || h.indexOf(name) !== -1 || h.indexOf("apex") !== -1) { lines.splice(0, i + 1); return lines.join("\n").replace(/^\n+/, ""); }
-  }
-  return t;
-}
-// Navi speaks markdown; chat renders it, the Docs and README
-// previews render through the same function. Full markdown
-// (build .70, issue #51): fenced code becomes a real code block
-// — syntax-highlighted with the app's per-theme token palette
-// for python and shell, plain for anything else — tables,
-// inline code, bold, italic, bulleted and numbered lists,
-// headings, quotes and links all render, so a page reads the
-// same here as it does on the GitHub wiki. Input is escaped
-// first; the transforms only ever emit the tags below.
-function mdInline(s) {
-  s = s.replace(/\[\[([^\]|]+)(\|([^\]]+))?\]\]/g, function (m, t, _p, label) { return "<a href='#' data-wikilink='" + t + "'>" + (label || t) + "</a>"; });
-  s = s.replace(/`([^`\n]+)`/g, "<code class='ic'>$1</code>");
-  s = s.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
-  s = s.replace(/\*([^*\n]+)\*/g, "<i>$1</i>");
-  s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, "<a href='$2' target='_blank' rel='noreferrer'>$1</a>");
-  return s;
-}
-function mdToHtml(text) {
-  // Line endings normalize at the door (build .72, issue #53):
-  // GitHub release bodies arrive CRLF, and a trailing CR broke
-  // heading matches — headings rendered as literal text while
-  // lists survived. Every source renders the same now.
-  text = String(text).replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  var lines = String(text).split("\n"), out = [], i = 0, para = [];
-  function flush() { if (para.length) { out.push("<p>" + mdInline(esc(para.join(" "))) + "</p>"); para = []; } }
-  while (i < lines.length) {
-    var line = lines[i];
-    if (/^```/.test(line)) {
-      flush(); var lang = line.replace(/^```/, "").trim().toLowerCase(); var buf = []; i++;
-      while (i < lines.length && !/^```/.test(lines[i])) { buf.push(lines[i]); i++; }
-      i++;
-      var codeText = buf.join("\n");
-      var hl = (lang === "python" || lang === "py") ? highlightPy(codeText)
-        : (lang === "bash" || lang === "sh" || lang === "shell" || lang === "zsh") ? highlightSh(codeText)
-        : esc(codeText);
-      out.push("<pre class='md-code mono'>" + hl + "</pre>");
-      continue;
-    }
-    if (/^\s*$/.test(line)) { flush(); i++; continue; }
-    if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1]) && /-/.test(lines[i + 1])) {
-      flush();
-      var splitRow = function (r) { return r.trim().replace(/^\||\|$/g, "").split("|").map(function (c) { return c.trim(); }); };
-      var headCells = splitRow(line);
-      i += 2;
-      var bodyRows = [];
-      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) { bodyRows.push(splitRow(lines[i])); i++; }
-      var thHtml = headCells.map(function (c) { return "<th>" + mdInline(esc(c)) + "</th>"; }).join("");
-      var trHtml = bodyRows.map(function (r) { return "<tr>" + headCells.map(function (hc, ci) { return "<td>" + mdInline(esc(r[ci] || "")) + "</td>"; }).join("") + "</tr>"; }).join("");
-      out.push("<div class='md-twrap'><table class='md-t'><thead><tr>" + thHtml + "</tr></thead><tbody>" + trHtml + "</tbody></table></div>");
-      continue;
-    }
-    var hd = /^(#{1,6})\s+(.*)$/.exec(line);
-    if (hd) { flush(); var lvl = Math.min(6, hd[1].length + 3); out.push("<h" + lvl + " class='md-h'>" + mdInline(esc(hd[2])) + "</h" + lvl + ">"); i++; continue; }
-    if (/^\s*[-*]\s+/.test(line)) {
-      flush(); var items = [];
-      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) { items.push("<li>" + mdInline(esc(lines[i].replace(/^\s*[-*]\s+/, ""))) + "</li>"); i++; }
-      out.push("<ul class='md-ul'>" + items.join("") + "</ul>"); continue;
-    }
-    if (/^\s*\d+[.)]\s+/.test(line)) {
-      flush(); var oitems = [];
-      while (i < lines.length && /^\s*\d+[.)]\s+/.test(lines[i])) { oitems.push("<li>" + mdInline(esc(lines[i].replace(/^\s*\d+[.)]\s+/, ""))) + "</li>"); i++; }
-      out.push("<ol class='md-ul'>" + oitems.join("") + "</ol>"); continue;
-    }
-    if (/^>\s?/.test(line)) { flush(); var qlines = []; while (i < lines.length && /^>\s?/.test(lines[i])) { qlines.push(lines[i].replace(/^>\s?/, "")); i++; } out.push("<blockquote class='md-q'>" + qlines.map(function (q) { return mdInline(esc(q)); }).join("<br>") + "</blockquote>"); continue; }
-    para.push(line); i++;
-  }
-  flush();
-  return out.join("");
-}
+// The create sheet's keyboard door (v0.5.9e, #279): the
+// same one-press-one-thing discipline — Escape closes the
+// sheet while it is open over the Vault.
+document.addEventListener("keydown", function (e) {
+  if (e.key === "Escape" && vaultSheetOpen && view === "Vault") { e.preventDefault(); e.stopImmediatePropagation(); vaultSheetOpen = false; render(); }
+});

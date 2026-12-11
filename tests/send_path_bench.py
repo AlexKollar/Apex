@@ -23,14 +23,32 @@ for real:
      transport seam (_fed_roster_ask) is stubbed; the sync
      logic is the bridge's own.
 
-And the page half: the REAL app/index.html driven in the Node
+And the page half: the REAL dashboard (app/index.html and app/js) driven in the Node
 harness (tests/page_send_harness.js) across the diagnosis's
 required cases — its verdicts fold in below, prefixed "page/".
 
 Usage: python3 tests/send_path_bench.py [bridge.py path]
 Exit 0 = all pass; 1 = a failure (named).
 """
-import importlib.util, json, os, shutil, subprocess, sys, tempfile, time
+import importlib.util, json, os, re, shutil, subprocess, sys, tempfile, time
+
+def read_page(repo):
+    """The dashboard's whole source as one text: app/index.html with
+    each stylesheet and script it links (app/css, app/js) put back in
+    its place, in the order the page loads them."""
+    app = os.path.join(repo, "app")
+    with open(os.path.join(app, "index.html"), encoding="utf-8") as f:
+        html = f.read()
+
+    def inline(m):
+        with open(os.path.join(app, m.group(2)), encoding="utf-8") as f:
+            text = f.read()
+        if m.group(1) == "link":
+            return "<style>\n" + text + "</style>"
+        return "<script>\n" + text + "</script>"
+
+    html = re.sub(r'<(link) rel="stylesheet" href="(css/[a-z0-9-]+\.css)">', inline, html)
+    return re.sub(r'<(script) src="(js/[a-z0-9-]+\.js)"></script>', inline, html)
 
 RESULTS = []
 def check(label, cond, evidence=""):
@@ -201,7 +219,7 @@ def main():
           mod._FED_ROSTER_REFRESH_EVERY == 900 and "_fed_roster_refresh_members" in open(os.path.join(repo, "bridge.py")).read().split("def mesh_health_loop")[1].split("def mesh_ensure_health_thread")[0])
 
     print("D: construction check — the one-shot shell call carries its catch")
-    page = open(os.path.join(repo, "app", "index.html")).read()
+    page = read_page(repo)
     seg = page.split("function sendChat(text) {", 1)[1].split("function wire() {", 1)[0]
     i = seg.find("liveShell(cmd).then")
     check("D1: sendChat's liveShell call is followed by a .catch (the functional shell-failure proof is the session road — page harness 'shell-session-fail')",

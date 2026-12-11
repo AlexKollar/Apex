@@ -1,225 +1,7 @@
 "use strict";
-// chat.js: Live calls, memory from chat, autocomplete.
-// One of the app's classic scripts; index.html loads them in order
-// and they share one global scope.
+// chat-stream.js: A turn in flight: streamed replies, the shell road, and the
+// composer's autocomplete.
 
-/* ------------------------------ live calls ------------------------------ */
-function stripCite(text) {
-  // Citations are presentation, not prose: sources ride the chat
-  // payload and render as pills under the message (srcPills). A
-  // footer in the old shape ("— from …") is stripped wherever one
-  // survives — a thread stored by an older build — so it never
-  // shows as part of her words, never gets spoken, and never
-  // rides back to the model as history.
-  var lines = String(text || "").replace(/\s+$/, "").split("\n");
-  while (lines.length && lines[lines.length - 1].trim().indexOf("— from ") === 0) {
-    lines.pop();
-    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-  }
-  return lines.join("\n");
-}
-/* --------------------- memory from chat (build .81, #72) --------------------- */
-// The dashboard half of memory-from-chat: the bridge decides
-// (trigger extraction, and the model's [[remember:]] markers
-// stripped into payload data); the filing happens here, against
-// the local store, with the correction rule — a save about the
-// same fact as an existing entry replaces it (matched by fact
-// key or heavy word overlap), an exact repeat is "already", and
-// every outcome becomes a receipt on the message. In mock mode
-// the same analysis runs in-page (jsMemoryTrigger /
-// jsMemoryAutonomous mirror the bridge's rules).
-var MEMORY_SECRET_RE = /\b(password|passcode|passwd|api[\s_-]?key|secret|token|credential|ssn|social security|credit card|card number|cvv)\b/i;
-var MEMORY_LONG_DIGITS_RE = /\b(?:\d[ -]?){13,19}\b/;
-function jsMemorySecret(text) { return MEMORY_SECRET_RE.test(text || "") || MEMORY_LONG_DIGITS_RE.test(text || ""); }
-function jsNormalizeFact(text) {
-  var t = String(text || "").replace(/\s+/g, " ").trim().replace(/^["']|["']$/g, "");
-  if (!t) return "";
-  t = t.charAt(0).toUpperCase() + t.slice(1);
-  return /[.!?]$/.test(t) ? t : t + ".";
-}
-function jsFactKey(text) {
-  var t = String(text || "").toLowerCase();
-  if (/(?:operator'?s|my) name is\b/.test(t) || /^name\s*:/.test(t)) return "name";
-  if (/(?:operator lives|i live|i'?m based|operator'?s (?:home|hometown) is|my (?:home|hometown) is)\b/.test(t)) return "home";
-  if (/(?:operator works|i work|my job is|operator'?s job is)\b/.test(t)) return "work";
-  var fav = t.match(/favou?rite\s+([a-z][a-z -]*?)\s+is\b/);
-  if (fav && fav[1]) return "favorite:" + fav[1].trim();
-  return null;
-}
-var MEMORY_STOPWORDS = { a: 1, an: 1, the: 1, is: 1, are: 1, was: 1, were: 1, my: 1, i: 1, to: 1, in: 1, at: 1, for: 1, of: 1, on: 1, and: 1, or: 1, that: 1, this: 1, it: 1, its: 1, operator: 1, operators: 1, s: 1, me: 1, we: 1, you: 1 };
-function jsWordSet(text) {
-  var out = {};
-  String(text || "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(/\s+/).forEach(function (w) { if (w.length >= 3 && !MEMORY_STOPWORDS[w]) out[w] = 1; });
-  return out;
-}
-function jsSameFact(a, b) {
-  var ka = jsFactKey(a), kb = jsFactKey(b);
-  if (ka && kb) return ka === kb;
-  var sa = jsWordSet(a), sb = jsWordSet(b), ak = Object.keys(sa), bk = Object.keys(sb);
-  if (!ak.length || !bk.length) return false;
-  var shared = 0;
-  ak.forEach(function (w) { if (sb[w]) shared++; });
-  return shared / Math.max(ak.length, bk.length) >= 0.55;
-}
-function jsMemoryTrigger(raw) {
-  var line = String(raw || "").trim().replace(/^>\s*/, "");
-  if (/\?/.test(line) && /^(?:do|did|can|could|what|why|how|remember when)\b/i.test(line)) return null;
-  var saveTo = line.match(/^(?:please\s+)?(?:navi[,\s]+)?(?:save|write|put)\s+(?:this|that)\s+(?:to|in|into)\s+(?:your\s+)?memory\s*[:-]?\s*(.*)$/i);
-  if (saveTo) { var r0 = (saveTo[1] || "").trim(); return r0 ? { kind: "fact", fact: r0 } : { kind: "prior" }; }
-  var m = line.match(/^(?:please\s+)?(?:navi[,\s]+)?remember[\s:]+(.*)$/i);
-  if (!m) return null;
-  var rest = (m[1] || "").trim();
-  if (!rest) return null;
-  if (/^(?:when|me|us|the time)\b/i.test(rest)) return null;
-  var pointed = rest.match(/^(?:this|that)\b\s*[:-—,]?\s*(.*)$/i);
-  if (pointed) { rest = (pointed[1] || "").trim(); return rest ? { kind: "fact", fact: rest } : { kind: "prior" }; }
-  if (rest.charAt(0) === ":" || rest.charAt(0) === "-") { rest = rest.slice(1).trim(); return rest ? { kind: "fact", fact: rest } : { kind: "prior" }; }
-  return { kind: "fact", fact: rest };
-}
-function jsMemoryAutonomous(raw) {
-  var line = String(raw || "").trim().replace(/^>\s*/, "");
-  if (!line || line.length < 10) return null;
-  if (line.charAt(line.length - 1) === "?") return null;
-  if (/\bremember\b/i.test(line)) return null;
-  function cap(s) { return s.trim().replace(/\s+/g, " "); }
-  var m = line.match(/\bmy name is\s+([^.,;!?]+)/i);
-  if (m && m[1]) return jsNormalizeFact("Operator's name is " + cap(m[1]));
-  m = line.match(/\bi (?:live|am living) in\s+([^.,;!?]+)/i) || line.match(/\bi'?m based in\s+([^.,;!?]+)/i);
-  if (m && m[1]) return jsNormalizeFact("Operator lives in " + cap(m[1]));
-  m = line.match(/\bi work\s+(at|for|as)\s+([^.,;!?]+)/i);
-  if (m && m[1] && m[2]) return jsNormalizeFact("Operator works " + m[1].toLowerCase() + " " + cap(m[2]));
-  m = line.match(/\bmy job is\s+([^.,;!?]+)/i);
-  if (m && m[1]) return jsNormalizeFact("Operator's job is " + cap(m[1]));
-  m = line.match(/\bmy favou?rite\s+([a-z][a-z -]*?)\s+is\s+([^.,;!?]+)/i);
-  if (m && m[1] && m[2]) return jsNormalizeFact("Operator's favorite " + cap(m[1]).toLowerCase() + " is " + cap(m[2]));
-  if (/\bi (?:prefer|like|love|hate|dislike)\b/i.test(line) || /\bi don'?t (?:like|want)\b/i.test(line) || /\bwe (?:decided|agreed)\b/i.test(line)) return jsNormalizeFact(line.replace(/[.!?]+$/, ""));
-  return null;
-}
-function jsMemoryCapture(text) {
-  // Mock-mode autonomous capture (the live path's judgment is
-  // the model's, via the bridge). Returns the payload shape
-  // sendChat's done() applies, or null.
-  if ((CONFIG.memoryMode || "autonomous") === "trigger") return null;
-  var fact = jsMemoryAutonomous(text);
-  if (!fact) return null;
-  if (jsMemorySecret(fact) || jsMemorySecret(text)) return { saves: null, refused: true };
-  return { saves: [{ text: fact, origin: "autonomous", proposed: CONFIG.memoryMode === "ask" }], refused: false };
-}
-function applyMemorySave(save) {
-  var text = save.text;
-  var norm = text.toLowerCase().replace(/\s+/g, " ").trim();
-  for (var i = 0; i < memory.length; i++) {
-    if (memory[i].t.toLowerCase().replace(/\s+/g, " ").trim() === norm) return { kind: "already", text: memory[i].t, replacedText: null, origin: save.origin, undone: false, proposalId: null };
-  }
-  for (var j = 0; j < memory.length; j++) {
-    if (jsSameFact(text, memory[j].t)) {
-      var replaced = memory[j].t;
-      memory[j] = { t: text, o: "correction" };
-      persist();
-      return { kind: "corrected", text: text, replacedText: replaced, origin: save.origin, undone: false, proposalId: null };
-    }
-  }
-  memory.push({ t: text, o: save.origin === "trigger" ? "trigger" : "autonomous" });
-  persist();
-  return { kind: "saved", text: text, replacedText: null, origin: save.origin, undone: false, proposalId: null };
-}
-function applyMemorySaves(saves, refused) {
-  var receipts = [];
-  (saves || []).forEach(function (s) {
-    if (s.proposed) {
-      var p = { id: "memprop-" + Date.now() + "-" + Math.floor(Math.random() * 1e6), text: s.text, origin: s.origin || "autonomous" };
-      memoryProposals.push(p);
-      receipts.push({ kind: "proposed", text: s.text, replacedText: null, origin: p.origin, undone: false, proposalId: p.id });
-    } else {
-      receipts.push(applyMemorySave(s));
-    }
-  });
-  persistMemoryProposals();
-  if (refused) receipts.push({ kind: "refused", text: "", replacedText: null, origin: "autonomous", undone: false, proposalId: null });
-  return receipts;
-}
-function undoMemoryReceipt(rc) {
-  if (rc.kind === "saved") {
-    var i = memory.findIndex(function (mm) { return mm.t === rc.text; });
-    if (i >= 0) memory.splice(i, 1);
-  } else if (rc.kind === "corrected") {
-    var j = memory.findIndex(function (mm) { return mm.t === rc.text; });
-    if (j >= 0 && rc.replacedText) memory[j] = { t: rc.replacedText, o: "manual" };
-  } else if (rc.kind === "proposed" && rc.proposalId) {
-    memoryProposals = memoryProposals.filter(function (p) { return p.id !== rc.proposalId; });
-    persistMemoryProposals();
-  } else return false;
-  rc.undone = true;
-  persist();
-  return true;
-}
-function resolveMemoryProposal(rc, accept) {
-  if (!rc.proposalId) return;
-  var p = memoryProposals.filter(function (x) { return x.id === rc.proposalId; })[0];
-  memoryProposals = memoryProposals.filter(function (x) { return x.id !== rc.proposalId; });
-  persistMemoryProposals();
-  if (accept && p) {
-    var r = applyMemorySave({ text: p.text, origin: p.origin });
-    rc.kind = r.kind; rc.text = r.text; rc.replacedText = r.replacedText; rc.proposalId = null;
-  } else if (!accept) { rc.kind = "dismissed"; rc.proposalId = null; }
-  persist();
-}
-function resolveProposalEverywhere(pid, accept) {
-  var found = null;
-  chats.forEach(function (c) { c.messages.forEach(function (m) { (m.memoryReceipts || []).forEach(function (rc) { if (rc.proposalId === pid) found = rc; }); }); });
-  if (found) resolveMemoryProposal(found, accept);
-  else {
-    var p = memoryProposals.filter(function (x) { return x.id === pid; })[0];
-    memoryProposals = memoryProposals.filter(function (x) { return x.id !== pid; });
-    persistMemoryProposals();
-    if (accept && p) applyMemorySave({ text: p.text, origin: p.origin });
-  }
-  persist(); render();
-}
-function memoryReceiptHtml(m, idx) {
-  if (!m.memoryReceipts || !m.memoryReceipts.length) return "";
-  return m.memoryReceipts.map(function (rc, ri) {
-    var head = rc.kind === "corrected" ? "Memory updated" : rc.kind === "already" ? "Already remembered" : rc.kind === "proposed" ? "Navi wants to remember this" : rc.kind === "refused" ? "Not saved" : rc.kind === "dismissed" ? "Memory proposal dismissed" : "Saved to memory";
-    var originLine = rc.origin === "trigger" ? "From chat — you asked" : "From chat — her call";
-    var h = "<div class='card' style='margin-top:8px;padding:8px 10px" + (rc.kind === "refused" ? ";border-color:#f87171" : "") + "'><div class='mono text-sm'><b>" + head + "</b> <span class='t-dim'>" + (rc.kind === "refused" ? "secret refused" : originLine) + (rc.undone ? " · undone" : "") + "</span></div>";
-    if (rc.kind === "refused") {
-      h += "<div class='t-dim text-md mt-4'>That looked like a secret — a password, a key, or a card number — and secrets never go into her memory, on any path.</div>";
-    } else {
-      if (rc.kind === "corrected" && rc.replacedText) h += "<div class='t-dim text-md mt-4'><s>" + esc(rc.replacedText) + "</s></div>";
-      h += "<div style='font-size:13px;margin-top:2px" + ((rc.kind === "dismissed" || rc.undone) ? ";opacity:.6" : "") + "'>“" + esc(rc.text) + "”</div>";
-    }
-    if (!rc.undone && (rc.kind === "saved" || rc.kind === "corrected")) {
-      h += "<div class='mt-6'><button class='ghost' data-memundo='" + idx + ":" + ri + "' aria-label='Undo this memory save' style='padding:1px 8px'>" + (rc.kind === "corrected" ? "Undo — restore the old line" : "Undo") + "</button></div>";
-    }
-    if (!rc.undone && rc.kind === "proposed") {
-      h += "<div class='mt-6'><button class='act' data-memsave='" + idx + ":" + ri + "' aria-label='Save this memory proposal' style='padding:2px 10px'>Save it</button> <button class='ghost' data-memdismiss='" + idx + ":" + ri + "' aria-label='Dismiss this memory proposal' style='padding:2px 10px'>Dismiss</button></div>";
-    }
-    return h + "</div>";
-  }).join("");
-}
-function caseFilingsHtml(m) {
-  // Build 15 (#161): the receipt for Navi's own case filings —
-  // what she filed, into which case, at which path. Filed in
-  // her name; the finding itself lives in the case's findings/.
-  if (!m.caseFilings || !m.caseFilings.length) return "";
-  return m.caseFilings.map(function (f) {
-    return "<div class='card mt-8' style='padding:8px 10px'><div class='mono text-sm'><b>Filed to the case</b> <span class='t-dim'>her finding, in her name</span></div>"
-      + "<div class='text-md mt-2'>“" + esc(f.title) + "” — into <b>" + esc(f.caseName || f.case) + "</b></div>"
-      + "<div class='mono note-sm mt-2'>" + esc(f.path) + "</div></div>";
-  }).join("");
-}
-var MEMORY_ORIGIN_LABELS = { manual: "Added by hand", trigger: "From chat — you asked", autonomous: "From chat — her call", correction: "From chat — correction" };
-function srcPills(sources) {
-  // The breadcrumb path of where an answer came from: one quiet
-  // pill per source, pack › document, drawn under the message it
-  // belongs to. Only a message that actually drew on a pack
-  // carries any — once the conversation moves on, they stop.
-  // The pills are returned BARE (no row wrapper of their own):
-  // pillRow() owns the one row under a reply, so a Mesh pill and
-  // source pills can share it — Build 8 (#88).
-  if (!sources || !sources.length) return "";
-  return sources.map(function (s) { return "<span class='srcpill'>" + esc(s.pack) + " <span class='srcsep' aria-hidden='true'>›</span> " + esc(s.document) + "</span>"; }).join("");
-}
 // Ghost-hint history for the chat composer: the CLI lines already
 // run in this conversation, newest first — terminal blocks carry
 // their command; operator lines count when they routed to the CLI.
@@ -236,6 +18,53 @@ function execContextText(x) {
   if (out.length > 1200) { note = "\n… [terminal output truncated for context — " + out.length + " characters in full]"; out = out.slice(0, 1200); }
   return "$ " + x.command + "\n" + out + note;
 }
+var CHAT_STREAM_STALL_MS = 30000; // v0.9.2e: the chat stream's stall bound — the bridge heartbeats every 5s while a turn composes, so 30s without any frame is a dead road, not a slow answer
+function readChatStream(r) {
+  // v0.6.11e (#278): read a streamed chat delivery (NDJSON
+  // frames over a chunked response). "working" frames are
+  // heartbeats — they prove the road is alive while the turn
+  // composes and are otherwise ignored; the "final" frame
+  // carries the turn's whole payload. Resolves to the final
+  // frame, or null when the stream ends without one (a
+  // delivery failure, named by the caller).
+  // v0.9.2e (Live Test Two, Defect 1): a stream that never
+  // ends AND never emits a final frame used to hang this
+  // promise forever — naviThinking never cleared, the status
+  // poll stayed suppressed behind it, and the seat froze
+  // mid-send. Every read is now raced against the stall
+  // bound: a stalled read cancels the stream and resolves
+  // exactly like a frameless end — the caller's named
+  // delivery failure — so every send reaches a terminal
+  // state and the thinking flag always comes down.
+  var reader = r.body.getReader();
+  var dec = new TextDecoder();
+  var buf = "";
+  var finalFrame = null;
+  function readWithStall() {
+    var timer = null;
+    var stall = new Promise(function (resolve) { timer = setTimeout(function () { resolve({ stalled: true }); }, CHAT_STREAM_STALL_MS); });
+    return Promise.race([reader.read(), stall]).then(function (res) { if (timer) clearTimeout(timer); return res; });
+  }
+  function pump() {
+    return readWithStall().then(function (res) {
+      if (res && res.stalled) { try { reader.cancel(); } catch (e) {} return finalFrame; }
+      if (res.done) return finalFrame;
+      buf += dec.decode(res.value, { stream: true });
+      var lines = buf.split("\n");
+      buf = lines.pop();
+      for (var i = 0; i < lines.length; i++) {
+        var ln = lines[i].trim();
+        if (!ln) continue;
+        var fr = null;
+        try { fr = JSON.parse(ln); } catch (e) { fr = null; }
+        if (fr && fr.frame === "final") finalFrame = fr;
+      }
+      if (finalFrame) { try { reader.cancel(); } catch (e) {} return finalFrame; }
+      return pump();
+    });
+  }
+  return pump();
+}
 function liveChat(text, speak) {
   // Sliding history: only the last 20 messages ride to the model
   // (the slice above). Prefill is paid per token on CPU — an
@@ -244,9 +73,14 @@ function liveChat(text, speak) {
   // of it slides. The bridge caps again on its side.
   // Reply presentation rule (the operator's call, stated plainly):
   // her answers are never typed out character by character. The
-  // bridge request is non-streaming, the typing indicator covers
-  // the whole wait, and when the reply is ready it renders complete,
-  // all at once. Do not add a typewriter reveal here.
+  // typing indicator covers the whole wait, and when the reply is
+  // ready it renders complete, all at once. Do not add a typewriter
+  // reveal here. (v0.6.11e, #278: the DELIVERY is streamed — the
+  // bridge exercises the socket with heartbeat frames while the
+  // turn composes, so a dead connection is detected in seconds
+  // instead of at the end of a long generation — but the reply
+  // itself still arrives whole, in the stream's final frame, and
+  // renders all at once exactly as before.)
   // Terminal blocks ride as context: a block the operator produced
   // by running a command directly (CLI-first) becomes a system note
   // carrying the command and its output, and a block attached to
@@ -258,54 +92,101 @@ function liveChat(text, speak) {
   var hist = [];
   messages.slice(-20).forEach(function (x) {
     if (x.exec && !x.text) {
-      hist.push({ role: "system", content: "Terminal output from earlier in this conversation — the operator ran this command directly in the chat:\n" + execContextText(x.exec) });
+      hist.push({ role: "system", content: "Terminal output from earlier in this conversation — the operator ran this command directly in the chat:\n" + execContextText(x.exec), ts: (typeof x.ts === "number" && x.ts > 0) ? x.ts : undefined });
       return;
     }
     var content = x.who === "NAVI" ? stripCite(x.text) : String(x.text || "").replace(/^>\s+/, "");
     if (x.exec) content += "\n\n[terminal]\n" + execContextText(x.exec);
-    hist.push({ role: x.who === "YOU" ? "user" : "assistant", content: content });
+    // Build 6 (#224): a hollow history entry never rides — the
+    // model server refuses the whole request over one empty
+    // content (the call-killing 400). The bridge guards the
+    // same line for every other caller; the page keeps its own
+    // history clean at the source.
+    if (!String(content).trim()) return;
+    // v0.6.24e (#371): the turn's own stamp rides along —
+    // the thread entry has carried its moment since it was
+    // written (ts, stamped at write time); the bridge
+    // renders it as a bracket in the context she reads, so
+    // "that, from five minutes ago" resolves to an exact
+    // turn. A legacy entry with no ts sends none, and no
+    // time is ever invented for it.
+    hist.push({ role: x.who === "YOU" ? "user" : "assistant", content: content, ts: (typeof x.ts === "number" && x.ts > 0) ? x.ts : undefined });
   });
-  var payload = { messages: hist.concat([{ role: "user", content: text }]), sudo: !!CONFIG.sudo, sudo_password: CONFIG.sudo ? sudoPassword : "", operator_name: CONFIG.operatorName || "", speak: !!speak, mode: chatMode, memory_mode: CONFIG.memoryMode || "autonomous", meshLocal: meshLocal, chatId: activeChatId };
-  return fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) })
-    .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "bridge error"); return j; }); })
-    .then(function (j) { vaultLoadedAt = 0; if (j.exec) lastChatExec = { command: j.exec.command, output: j.exec.output, at: Date.now() }; return { text: stripCite(j.reply), exec: j.exec ? { command: j.exec.command, output: j.exec.output, exit_code: typeof j.exec.exit_code === "number" ? j.exec.exit_code : 0 } : null, sources: (j.rag && j.rag.length) ? j.rag : null, mode: j.mode || "model", operation: j.operation || null, memorySaves: j.memorySaves || null, memoryRefused: !!j.memoryRefused, mesh: j.mesh || null, caseFilings: j.caseFilings || null, chatId: activeChatId }; });
+  var payload = { messages: hist.concat([{ role: "user", content: text, ts: Date.now() }]), sudo: !!CONFIG.sudo, operator_name: CONFIG.operatorName || "", speak: !!speak, mode: chatMode, memory_mode: CONFIG.memoryMode || "autonomous", chatId: activeChatId, stream: true };
+  function handleChatBody(t, okStatus) {
+    // v0.6.10e (#278): the answer is read as text and parsed
+    // under guard. Whatever stands between this page and the
+    // model — a restarting bridge, the DHD door, a loading
+    // server — a body that is not JSON is a STATE, never a
+    // parse error wearing a reply's clothes: the named state
+    // is the bridge's own, carried on the answer when there is
+    // one and otherwise the last state the status poll knew.
+    // The raw parse string is unreachable UI.
+    var j = null;
+    try { j = JSON.parse(t); } catch (e) { j = null; }
+    if (!j) return { modelState: llama.modelState === "warming" ? "warming" : (llama.modelState === "ready" ? "backend-error" : "unreachable") };
+    if (j.modelState) return { modelState: j.modelState, modelStateNote: j.modelStateNote || null };
+    if (!okStatus) { var err = new Error(j.error || "bridge error"); err.bridgeError = true; throw err; }
+    return j;
+  }
+  // v0.9.2e: the fetch itself carries the same bound — a
+  // bridge that accepts the connection but never sends
+  // headers aborts at the stall bound and lands in the catch
+  // below as the named unreachable state, instead of leaving
+  // the send (and naviThinking) standing forever.
+  var _ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+  var _headTimer = _ctrl ? setTimeout(function () { try { _ctrl.abort(); } catch (e) {} }, CHAT_STREAM_STALL_MS) : null;
+  return fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload), signal: _ctrl ? _ctrl.signal : undefined })
+    .then(function (r) {
+      if (_headTimer) { clearTimeout(_headTimer); _headTimer = null; }
+      var ct = (r.headers && r.headers.get && r.headers.get("Content-Type")) || "";
+      if (ct.indexOf("x-ndjson") >= 0 && r.body && r.body.getReader) {
+        // v0.6.11e (#278): the streamed delivery — heartbeat
+        // frames while the turn composes, the whole answer in
+        // the final frame. A stream that ends WITHOUT a final
+        // frame is a delivery failure, named as itself: the
+        // turn may have composed, but nothing arrived, and
+        // nothing is rendered as if it had.
+        return readChatStream(r).then(function (fin) {
+          if (!fin) return { modelState: "delivery-failed", modelStateNote: "Her answer was still being delivered when the connection broke — nothing arrived, and nothing was saved as if it had. Ask again." };
+          return handleChatBody(JSON.stringify(fin.payload), fin.status >= 200 && fin.status < 300);
+        });
+      }
+      return r.text().then(function (t) { return handleChatBody(t, r.ok); });
+    })
+    .then(function (j) { if (j.modelState) return j; vaultLoadedAt = 0; if (j.exec) lastChatExec = { command: j.exec.command, output: j.exec.output, at: Date.now() }; return { text: stripCite(j.reply), exec: j.exec ? { command: j.exec.command, output: j.exec.output, exit_code: typeof j.exec.exit_code === "number" ? j.exec.exit_code : 0 } : null, sources: (j.rag && j.rag.length) ? j.rag : null, shard: j.shard || null, mode: j.mode || "model", operation: j.operation || null, memorySaves: j.memorySaves || null, memoryRefused: !!j.memoryRefused, mesh: j.mesh || null, caseFilings: j.caseFilings || null, refPulls: j.refPulls || null, caseLog: j.caseLog || null, caseIntake: j.caseIntake || null, spoken: j.spoken || null, chatId: activeChatId }; })
+    .catch(function (e) {
+      if (e && e.bridgeError) throw e;
+      // The fetch itself failed — nothing answered at all. The
+      // same named state, from the last state the poll knew.
+      return { modelState: llama.modelState === "warming" ? "warming" : "unreachable" };
+    });
 }
 function isDhdChatIntent(text) {
   return /\bdhd\b/i.test(text || "") && /\b(turn on|turn off|switch on|switch off|enable|disable|start|stop|activate|set up|setup|open)\b/i.test(text || "") && !/^\s*(how|what|why|explain)\b/i.test(text || "");
 }
 function liveShell(cmd) {
-  return fetch("/api/shell", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command: cmd, sudo: !!CONFIG.sudo, sudo_password: CONFIG.sudo ? sudoPassword : "" }) })
+  return fetch("/api/shell", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ command: cmd, sudo: !!CONFIG.sudo, sudo_password: "" }) })
     .then(function (r) { return r.json(); })
     .then(function (j) { return { command: j.command, output: j.output, exit_code: typeof j.exit_code === "number" ? j.exit_code : 0 }; });
 }
 
-// The chat bar's hint text, from the state she is in right now:
-// on a call it speaks to the call; with the model disconnected —
-// or the latch on CLI — it invites a command; otherwise it
-// invites a question. One source for the render and for every
-// live mode change (build .52, issue #12): the placeholder used
-// to be picked only at render time, so flipping the CLI/Navi
-// latch left the old mode's words sitting in the bar.
-// Phone widths (build .67): at ≤800px the bar shares its row
-// with the 44px clip/mic/call buttons, leaving ~165–195px of
-// text room — the full teaching placeholders clipped mid-word
-// in Alex's field photo even though every box measured fine.
-// The narrow variants are short enough to sit fully visible
-// with room to spare at 360px; desktop keeps the long forms.
+// The chat bar's hint text. v0.6.15e (#354) made it one
+// line in every state — "Ask Navi ..." — retiring the
+// per-mode teaching placeholders of builds .52/.67 (and
+// their home-path suggestion with them). v0.7.7e (#414)
+// supersedes the one-line ruling on the operator's word:
+// the send hint leaves the pill row under the bar and
+// moves INTO the placeholder, and the modes split —
+// latched to Navi, the placeholder carries the hint as
+// part of itself; latched to CLI, there is no send hint
+// at all, and the placeholder names the mode the
+// operator has entered. The strings are the operator's
+// exact words. One source for the render and for every
+// live mode change, as before: the callers are unchanged.
 function chatPlaceholder() {
-  var talk = talkPlaceholder();
-  if (talk) return talk;
-  var narrow = false;
-  try { narrow = window.innerWidth <= 800; } catch (e) {}
-  if (call) return narrow ? "Type what you'd say…" : "You're on a call — type what you'd say…";
-  if (llama.status !== "running" || chatMode === "cli") return narrow ? "Run a command…" : "Run a command — try: ls";
-  return narrow ? "Ask Navi…" : "Ask Navi — try: what’s in my home folder?";
-}
-function pressHint() {
-  // The plain words beside the CLI | Navi latch. "Hold Space to
-  // talk" shows only where Space does talk (see spaceTalkTarget).
-  if (chatMode === "cli") return "| Press enter to run.";
-  return "| Press enter to send" + (CONFIG.backend === "live" && llama.status === "running" ? ", or hold Space to talk." : ".");
+  return chatMode === "cli" ? "You have entered DFU mode."
+                            : "Ask Navi... Press enter to send.";
 }
 
 /* ----------------------------- autocomplete ----------------------------- */
@@ -357,6 +238,7 @@ function attachAutocomplete(input, opts) {
   function latchMode(m) {
     chatMode = m;
     persistChatMode();
+    chatModeToggled(m);
     input.placeholder = chatPlaceholder();
     var v = input.value;
     if (m === "cli" && (v.trim() === ">" || v.indexOf("> ") === 0)) input.value = v.replace(/^>\s*/, "");
@@ -409,7 +291,7 @@ function attachAutocomplete(input, opts) {
       var btn = opts.hintEl.querySelector("button.pill");
       if (btn) {
         var r = lineRoute();
-        btn.textContent = r.kind === "cli" ? "⏎ CLI — runs as a system command" : "⏎ Navi — goes to Navi";
+        btn.textContent = r.kind === "cli" ? (chatMode === "cli" && CONFIG.backend === "live" ? "⏎ CLI — types into the shell session" : "⏎ CLI — runs as a system command") : "⏎ Navi — goes to Navi";
         btn.className = r.kind === "cli" ? "pill cli" : "pill";
       }
       opts.hintEl.querySelectorAll("button[data-mode]").forEach(function (b) {
@@ -418,8 +300,6 @@ function attachAutocomplete(input, opts) {
         b.setAttribute("aria-pressed", on ? "true" : "false");
         b.className = on ? (m === "cli" ? "on-cli" : "on-navi") : "";
       });
-      var press = opts.hintEl.querySelector(".press-hint[data-latch]");
-      if (press) press.textContent = pressHint();
     }
   }
   function searchMatches() {

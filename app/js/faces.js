@@ -1,8 +1,8 @@
 "use strict";
-// faces.js: Chat faces, the Operator Badge picture and its PNG helpers.
-// One of the app's classic scripts; index.html loads them in order
-// and they share one global scope.
+// faces.js: Names and faces in the thread: the operator's name, message
+// avatars, and the Operator Badge.
 
+function opName() { return (CONFIG.operatorName || "").trim() || "Operator"; }
 // ---- Issue #116: chat faces -------------------------------------
 // Navi's picture is the bundled lamp-post portrait asset; the
 // operator's is theirs (upload in Settings -> Operator) or a
@@ -35,7 +35,7 @@ function callTurnHtml(t) {
   // timestamp the chat thread wears, with the spoken marker kept.
   var m = { who: String((t && t.who) || "").toUpperCase(), ts: t && t.ts, text: t && t.text };
   var who = msgWhoHtml(m) + " &middot; SPOKEN";
-  return "<div class='msg'><div class='msg-row'>" + msgAvatarHtml(m) + "<div class='msg-body'><div class='who'>" + who + "</div>" + (t.text ? "<div>" + esc(t.who === "NAVI" ? stripCite(t.text) : t.text) + "</div>" : "") + (t.who === "NAVI" ? pillRow(null, t.sources) : "") + (t.exec ? execHtml(t.exec) : "") + "</div></div></div>";
+  return "<div class='msg'><div class='msg-row'>" + msgAvatarHtml(m) + "<div class='msg-body'><div class='who'>" + who + "</div>" + (t.text ? "<div>" + esc(t.who === "NAVI" ? stripCite(t.text) : t.text) + "</div>" : "") + (t.who === "NAVI" ? pillRow(null, t.sources, t.shard) : "") + (t.exec ? execHtml(t.exec) : "") + "</div></div></div>";
 }
 var badgeNodeName = "";
 function refreshBadgeInfo() {
@@ -77,7 +77,12 @@ function operatorPictureSrc() {
 }
 function msgAvatarHtml(m) {
   if (!m) return "";
-  if (m.who === "NAVI") return "<img class='m-av' src='" + NAVI_PORTRAIT_SRC + "' alt=''>";
+  // v0.6.16e (#356): her message icons read from the SAME
+  // source of truth as the presence bar — presenceAvatarSrc():
+  // Row's Own Mode on + a synced OnlyNavi picture → her chats
+  // wear it; off, or no synced copy → the Apex portrait, never
+  // broken. One rule, both surfaces, no second copy of it.
+  if (m.who === "NAVI") return "<img class='m-av' src='" + esc(presenceAvatarSrc()) + "' alt=''>";
   if (m.who === "YOU") return "<img class='m-av' src='" + esc(operatorPictureSrc()) + "' alt=''>";
   if (m.who === "SHELL") return "<span class='m-av m-av-shell' aria-hidden='true'>&gt;_</span>";
   return "<span class='m-av m-av-shell' aria-hidden='true'></span>";

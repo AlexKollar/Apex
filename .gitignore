@@ -1,41 +1,54 @@
-.DS_Store
+# What a working tree gathers that the repo must not carry. A seat
+# run from a clone writes its state, its downloads and its voice
+# install right here, beside the code. MANIFEST.txt is still the list
+# of what ships; this file keeps git status readable and keeps a
+# seat's state and secrets out of commits. Files already tracked stay
+# tracked whatever this file says.
 
-# Local tooling
+# Platform and tooling clutter
+.DS_Store
+__pycache__/
+*.pyc
 .claude/launch.json
 .claude/settings.local.json
-__pycache__/
+.claude/worktrees/
 
-# The model (3.3 GB, downloaded beside the app) and runtime files
+# The engine (a bridge-owned download of several GB) and run files
 navi.llamafile
 navi.llamafile.part
 *.log
 bridge.pid
 
-# Desktop window build (shell/) and the binary placed beside start.sh
-shell/target/
-shell/gen/
-shell/Cargo.lock
+# The window shell's binary and stamps beside start.sh, and what the
+# retired Tauri shell left in shell/ on trees that once built it
 navi-apex-shell
 navi-apex-shell.stamp
 navi-apex-shell.stale
+shell/target/
+shell/gen/
+shell/Cargo.lock
 
 # Operator state the bridge writes under config/: chats, the Vault,
-# Guardian/intel data, and secrets (the GitHub sign-in token, DHD and
-# Mesh private keys). Only the shipped seed files stay tracked.
+# Mesh and DHD keys, sign-in tokens, caches. Only the shipped seed
+# files are kept visible here.
 config/*
 !config/navi.config.json
 !config/soul.md
 !config/memory.md
 !config/github-signin.json
+!config/rowaccount-signin.json
 
-# Installed chips, RAG packs, exports, staged updates
+# Installed chips, persona shards and knowledge packs, exports, and
+# downloaded updates
 chips/*
 !chips/README.md
 chips-exports/
+persona-shards/
 rag-packs/
 rag-exports/
 updates/
 
-# Voice: the venv (1.3 GB), downloaded speech models, call records
+# Voice: the venv (over a gigabyte), downloaded speech models, call
+# records
 voice/*
 !voice/README.md
