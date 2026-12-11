@@ -14010,7 +14010,7 @@ def mesh_probe_reason(kind):
 #     re-introduction, nothing to re-earn.
 
 _MESH_SEEN_LOCK = threading.Lock()
-_MESH_SEEN_CACHE = {"data": None}
+_MESH_SEEN_CACHE = {"data": None, "stamp": None}
 # nodeId -> stamp of the seen file's last write for that node:
 # sightings are frequent (every health tick, every authenticated
 # contact) and the file is small but not free, so persistence is
@@ -14033,20 +14033,38 @@ def mesh_node_stale_seconds(cfg):
         m = cfg.get("mesh")
         if isinstance(m, dict):
             raw = m.get("nodeStaleSeconds")
-    if raw is not None and not isinstance(raw, bool):
-        v = _mesh_int(raw, 0)
-        if v > 0:
-            return v
+    # A positive int, exactly: a float, a bool, a string or any
+    # other shape is not the operator's number and falls back
+    # to the constant cleanly (the register bench's garbage
+    # cases — 30.5 and True included — read as no override).
+    if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+        return raw
     return MESH_NODE_STALE_SECONDS
 
 
+def _mesh_seen_stamp():
+    # The seen file's identity on disk (mtime + size), or None
+    # when it is not there. The cache below is keyed to it, so
+    # the FILE stays the truth: this bridge is its only writer
+    # in production, but a rewrite on disk (an operator's hand,
+    # a bench's time travel) is picked up on the next read
+    # instead of being served stale from memory.
+    try:
+        st = os.stat(MESH_SEEN_PATH)
+        return (st.st_mtime_ns, st.st_size)
+    except Exception:
+        return None
+
+
 def _mesh_seen_load_locked():
-    # The seen file, read once and held in memory thereafter
-    # (the bridge is its only writer). A missing or corrupt file
+    # The seen file, cached in memory against its on-disk
+    # stamp (see _mesh_seen_stamp). A missing or corrupt file
     # reads as empty — attendance starts over, identity (which
     # lives in config, untouched) never notices. Caller holds
     # _MESH_SEEN_LOCK.
-    if _MESH_SEEN_CACHE["data"] is not None:
+    stamp = _mesh_seen_stamp()
+    if _MESH_SEEN_CACHE["data"] is not None \
+            and _MESH_SEEN_CACHE["stamp"] == stamp:
         return _MESH_SEEN_CACHE["data"]
     data = {}
     try:
@@ -14070,6 +14088,7 @@ def _mesh_seen_load_locked():
     except Exception:
         data = {}
     _MESH_SEEN_CACHE["data"] = data
+    _MESH_SEEN_CACHE["stamp"] = stamp
     return data
 
 
@@ -14079,6 +14098,8 @@ def _mesh_seen_save_locked(data):
     # holds _MESH_SEEN_LOCK.
     try:
         _atomic_write(MESH_SEEN_PATH, _json_bytes(data))
+        _MESH_SEEN_CACHE["data"] = data
+        _MESH_SEEN_CACHE["stamp"] = _mesh_seen_stamp()
         return True
     except Exception:
         return False
@@ -14099,8 +14120,14 @@ def mesh_note_seen(node_id, name=""):
         with _MESH_SEEN_LOCK:
             data = _mesh_seen_load_locked()
             ent = data.get(nid)
-            is_new = ent is None
-            if is_new:
+            # A record the register seeded (firstKnown set,
+            # lastSeen still 0) is not a sighting yet: the
+            # first REAL sighting mints the attendance and
+            # writes at once, exactly like a first-ever one —
+            # the write throttle must not swallow it and leave
+            # the file reading "never seen" behind the cache.
+            is_new = ent is None or not ent.get("lastSeen")
+            if ent is None:
                 ent = {"lastSeen": now, "firstKnown": now,
                        "name": str(name or "")}
                 data[nid] = ent
