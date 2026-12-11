@@ -15257,16 +15257,26 @@ def gateway_settings(cfg):
     return {"enabled": g.get("enabled") is True,
             "issuer": issuer,
             "client_id": client_id,
-            "redirectUri": str(g.get("redirectUri") or "").strip()}
+            "redirectUri": str(g.get("redirectUri") or "").strip(),
+            "publicDomain": str(g.get("publicDomain") or "").strip()}
 
 
 def gateway_redirect_uri(cfg):
     # Where the passport office sends the browser back. A
-    # gateway block may pin it; else the DHD domain of record
-    # names it (the public door); else the local bridge door.
+    # gateway block may pin the whole URI; else the gateway's
+    # PUBLIC door names it — and the public door is the PeT
+    # (Alex's naming ruling, 2026-12-11: DHD stays Apex's
+    # dial-home mechanism and operator door; the public face
+    # the world knocks on is the PeT, pet.nocturnerow.com,
+    # named by the deployment's gateway.publicDomain); else
+    # the DHD domain of record, where a deployment hosts the
+    # gateway on the operator door itself; else the local
+    # bridge door.
     gs = gateway_settings(cfg)
     if gs["redirectUri"]:
         return gs["redirectUri"]
+    if gs["publicDomain"]:
+        return "https://" + gs["publicDomain"] + "/gateway/callback"
     domain = dhd_settings(cfg)["domain"]
     if domain:
         return "https://" + domain + "/gateway/callback"
@@ -15770,12 +15780,14 @@ def gateway_page_html(cfg, session=None):
     # 360px as honestly as a desktop.
     gs = gateway_settings(cfg)
     if not gs["enabled"]:
-        body = ("<h1>The Global Gateway</h1>"
-                "<p class='dim'>The gateway is not enabled on this "
+        body = ("<h1>The PeT</h1>"
+                "<p class='dim'>Nocturne Row's Global Gateway — the "
+                "gateway is not enabled on this "
                 "bridge. The door exists; it is simply closed.</p>")
-        return _gateway_page_shell("The Global Gateway", body)
+        return _gateway_page_shell("The PeT — Nocturne Row's Global Gateway", body)
     if not session:
-        body = ("<h1>The Global Gateway</h1>"
+        body = ("<h1>The PeT</h1>"
+                "<p class='dim'>Nocturne Row's Global Gateway.</p>"
                 "<p>One door back to your own Rowhouse, from anywhere. "
                 "Your Row account is the passport: sign in and the "
                 "gateway routes you to your own instance — or, while "
@@ -15787,14 +15799,15 @@ def gateway_page_html(cfg, session=None):
                 "<p class='dim'>The gateway only ever routes an account "
                 "to its own instance and its own space. No one reaches "
                 "across.</p>")
-        return _gateway_page_shell("The Global Gateway", body)
+        return _gateway_page_shell("The PeT — Nocturne Row's Global Gateway", body)
     space = gateway_space_load(session["sub"]) or {}
     mode = gateway_mode(cfg, space)
     live = "<span class='live'></span>" if mode == "home-online" else ""
     who = _rowaccount_esc(session.get("name")
                            or session.get("username") or "Row account")
     body = (
-        "<h1>The Global Gateway</h1>"
+        "<h1>The PeT</h1>"
+        "<p class='dim'>Nocturne Row's Global Gateway.</p>"
         "<p>Signed in as <b>" + who + "</b> · mode: <b>" + mode + "</b> "
         + live + "</p>"
         "<div class='card'><h2>Talk to Navi</h2>"
@@ -15842,7 +15855,7 @@ def gateway_page_html(cfg, session=None):
         "function(j){ti.value='';te.value='';held();});};"
         "held();"
         "</script>")
-    return _gateway_page_shell("The Global Gateway", body)
+    return _gateway_page_shell("The PeT — Nocturne Row's Global Gateway", body)
 
 
 def _gateway_page_shell(title, body):
