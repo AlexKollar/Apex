@@ -517,10 +517,15 @@ def main():
           "status=%s" % code)
     check("8: the login screen's sign-in action goes through the existing OAuth door (/gateway/signin)",
           "href='/gateway/signin'" in text and "Sign in with your Row account" in text)
-    check("8: the routed-home mode line is on the screen",
-          "Routed home" in text and "routes you straight" in text)
-    check("8: the held-here mode line is on the screen",
-          "Held here" in text and "holds your work here" in text)
+    check("8: the screen names the PeT's job — the linking bridge between the phone in hand and the OS at home",
+          "linking bridge" in text and "phone in your hand" in text
+          and "not a place that keeps you" in text)
+    check("8: the routed-home mode line is on the screen (the link reaches through, the door steps aside)",
+          "Routed home" in text and "link reaches through" in text
+          and "door steps aside" in text)
+    check("8: the held-here mode line is on the screen (the link parked here until the OS comes back for it)",
+          "Held here" in text and "link is parked here" in text
+          and "comes back for it" in text)
     check("8: the PeT collects no credential — no password field, no form on the login screen",
           "type='password'" not in text and 'type="password"' not in text
           and "<form" not in text)
@@ -582,7 +587,7 @@ def main():
           "status=%s" % code)
     check("8: a signed-in visitor does NOT see the login screen (their own room instead)",
           "Talk to Navi" in text and "Sign in with your Row account" not in text
-          and "How the door answers" not in text,
+          and "How the link answers" not in text,
           "status=%s" % code)
     code, _h, payload, text = client.get("/api/gateway/status")
     acct = (payload or {}).get("account") or {}

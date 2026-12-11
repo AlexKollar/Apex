@@ -15,7 +15,7 @@
 # itself).
 #
 # Format: <path><TAB><class><TAB><sha256>
-CHANGELOG.md	package-only	0c664618442d5c3b6b8d55b8e844bf05f4d49f1c81385930006c14b0ebf17409
+CHANGELOG.md	package-only	7bdb7a6273ca1ed58d2c405353a342a50018e8f0a0ba4ffd7adda5568fab2363
 MANIFEST.txt	payload	-
 README.md	package-only	ebfede3d5589afd0d61c84218fc0074533e5e6c1268ecf9effd6287f2bac005b
 VERSION	payload	b32e88668974f5b47cc71776acda69640d2f83790bb337c146cd0398cdf21485
@@ -84,7 +84,7 @@ assets/persona-studio-icon.webp	payload	f38cd7646a542c097e4d0828c83df6e698418b01
 assets/icon-180.png	payload	bcdbd981d306f2420144d2904ff9ac142e45e46635eec99c0339d7e8377f2b9d
 assets/favicon-32.png	payload	435447a11b5cdb9bf7a3d89386460f43c688147763816e11db1b1632ef2073c0
 assets/row-glyph-mask.png	payload	4b6860b756c67233fbafda3f5f1ac30805397475c3283d6c0f774d80d08390bb
-bridge.py	payload	e97cf7d21355da71d255cf12850db13dcbb10cfdbd17a356c140df06ffcf0e2c
+bridge.py	payload	43b2f38d2dcc3d25ee20e4b9e0b738f623a950b96b73dee16a9158f3e4bbe1f4
 apply-bootstrap.py	payload	2619ac235f2bb6aaa97d1802032b92c614d93f5b5ec5cd42b744c19a94fe0234
 apply-helper.py	payload	76bf8d4f412ed77bc67d124261b471a69e51cf1e0bd3a55f770a6811380719e6
 rowfeed.py	payload	be59310a943bad69ae2e3d09df6e4ca0237eb777c2ed67eb93d8fda4a482638b
