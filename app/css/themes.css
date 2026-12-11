@@ -38,6 +38,28 @@ body[data-theme="phosphor"] { color-scheme:dark; --bg:#050300; --panel:#0d0801; 
 body[data-theme="lcars"] { color-scheme:dark; --bg:#000000; --panel:#07070c; --panel2:#0b0b12; --line:#33334a; --text:#dfe8f5; --dim:#9aa8cc; --cy:#99ccff; --accent:#99ccff; --blue:#9999ff; --am:#ff9900; --red:#dd4444; --green:#2fd4c4; --ver-alpha:#dd4444; --ver-beta:#ff9900; --ver-stable:#99ccff; --syn-cmd:#99ffcc; --syn-bad:#ff8888; --syn-flag:#99ccff; --syn-str:#ffcc99; --syn-path:#9999ff; --syn-kw:#cc99cc; --syn-num:#ccddff; --syn-op:#ffcc99; --exec-bg:#000000; --lc-orange:#ff9900; --lc-peach:#ffcc99; --lc-lilac:#cc99cc; --lc-peri:#9999ff; --lc-blue:#99ccff; --lc-teal:#33ccdd; --lc-brick:#cc4444; }
 body[data-theme="lcars"] .nav-ico-dhd { color:#99ccff; }
 body[data-theme="lcars"] .nav-ico-mesh { color:#33ccdd; }
+/* PET (v0.11.5e, #642): the thirteenth palette — Battle Network
+   colors in the standing token slots: a deep cyber-navy field
+   (the cyberspace the PET looks into), Navi cyan in the cyan
+   slots, chip yellow in amber's, jack-in red in red's, a spring
+   teal in green's. The treatment extras below are the theme's
+   own, as glass and LCARS carry theirs: a faint blueprint grid
+   on the body field — the cyber world's floor — and chunky
+   radii on the furniture, the handheld's hand-feel. The grid
+   rides background-image only, so every surface color still
+   comes from the tokens; under the PET layout (pet.css) the
+   same grid returns inside the screen at a lower opacity. */
+body[data-theme="pet"] { color-scheme:dark; --bg:#04101e; --panel:#0a1f38; --panel2:#071830; --line:#1e4a73; --text:#eaf7ff; --dim:#a5c8e6; --cy:#2fd4f7; --accent:#2fd4f7; --blue:#5aa2ff; --am:#ffc93c; --red:#ff5a5a; --green:#2fe0b0; --ver-alpha:#ff5a5a; --ver-beta:#ffc93c; --ver-stable:#2fd4f7; --syn-cmd:#7ef0c1; --syn-bad:#ff9a9a; --syn-flag:#2fd4f7; --syn-str:#ffd97a; --syn-path:#9cc8ff; --syn-kw:#c4b5fd; --syn-num:#ffd166; --syn-op:#7ef0c1; --exec-bg:#020a14; }
+body[data-theme="pet"] { background-color:var(--bg); background-image:linear-gradient(rgba(47,212,247,.05) 1px, transparent 1px), linear-gradient(90deg, rgba(47,212,247,.05) 1px, transparent 1px); background-size:28px 28px; }
+body[data-theme="pet"] button { border-radius:12px; }
+body[data-theme="pet"] .card, body[data-theme="pet"] .foldcard { border-radius:16px; border-width:2px; }
+body[data-theme="pet"] input, body[data-theme="pet"] select, body[data-theme="pet"] textarea { border-radius:12px; border-width:2px; }
+body[data-theme="pet"] .msg { border-radius:14px; }
+body[data-theme="pet"] .switch { border-width:2px; }
+body[data-theme="pet"] nav button.on { background:var(--cy); color:#03222e; }
+body[data-theme="pet"] ::-webkit-scrollbar-thumb { background:#1e4a73; border-radius:999px; }
+body[data-theme="pet"] .nav-ico-dhd { color:#2fd4f7; }
+body[data-theme="pet"] .nav-ico-mesh { color:#2fe0b0; }
 /* Dark Liquid Glass treatment (build .55, #30): resource-light — backdrop blur only on the large surfaces, translucent fill + specular edge on repeated surfaces, multi-glow backdrop, opaque fallbacks. */
 body[data-theme="glass"] { background:#05080d radial-gradient(600px 300px at 15% 0%, rgba(34,211,238,.14), transparent 60%), radial-gradient(700px 400px at 90% 100%, rgba(88,80,236,.12), transparent 60%), radial-gradient(400px 300px at 70% 10%, rgba(52,211,153,.08), transparent 60%); background-attachment:fixed; }
 body[data-theme="glass"] nav, body[data-theme="glass"] aside { background:rgba(10,17,27,.55); backdrop-filter:blur(12px) saturate(1.4); -webkit-backdrop-filter:blur(12px) saturate(1.4); }

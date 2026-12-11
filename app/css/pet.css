@@ -1,0 +1,142 @@
+/* pet.css: The PET layout (v0.11.5e, #642) — Apex rearranged
+   into the handheld: the desk, the device slab, its header
+   strip, the control deck, the screen, the chip slot, and the
+   phone dress. Loaded last in the shell's cascade, so the
+   layout wins ties against the frame and views sheets.
+   Everything here is keyed on <body data-layout="pet"> except
+   the one base rule that keeps the layout's chrome strip
+   hidden under every other layout. Colors always come from
+   the active theme's tokens — the layout owns geometry only,
+   the standing LCARS law. Furniture only: authored content
+   (chat text, case text, documents) is never transformed. */
+
+/* The chrome strip exists in the DOM whenever pet.js runs;
+   only the PET layout shows it. */
+#pet-chrome { display:none; }
+
+/* ---------- The desk and the device (desktop widths) ------- */
+@media (min-width:801px) {
+  body[data-layout="pet"] { background-color:var(--bg); background-image:radial-gradient(900px 500px at 50% -10%, color-mix(in srgb, var(--cy) 10%, transparent), transparent 65%), radial-gradient(700px 500px at 85% 110%, color-mix(in srgb, var(--blue) 8%, transparent), transparent 60%); background-attachment:fixed; }
+  body[data-layout="pet"] #app { display:grid; grid-template-areas:"chrome chrome chrome" "deck screen slot"; grid-template-columns:236px minmax(0,1fr) 268px; grid-template-rows:auto minmax(0,1fr); max-width:1280px; height:calc(100vh / var(--uiscale, 1) - 44px); height:calc(100dvh / var(--uiscale, 1) - 44px); margin:22px auto; border:3px solid var(--line); border-radius:34px; overflow:hidden; background:var(--panel2); box-shadow:0 30px 80px rgba(0,0,0,.55), 0 4px 18px rgba(0,0,0,.4), inset 0 2px 0 rgba(255,255,255,.06); }
+  body[data-layout="pet"] #app.closed { grid-template-columns:78px minmax(0,1fr) 268px; }
+  body[data-layout="pet"] #app.feed-open { grid-template-columns:236px minmax(0,1fr) 360px; }
+  body[data-layout="pet"] #app.feed-open.closed { grid-template-columns:78px minmax(0,1fr) 360px; }
+  body[data-layout="pet"] #app.no-status { grid-template-columns:236px minmax(0,1fr) 0px; }
+  body[data-layout="pet"] #app.no-status.closed { grid-template-columns:78px minmax(0,1fr) 0px; }
+  body[data-layout="pet"] #app.no-status.feed-open { grid-template-columns:236px minmax(0,1fr) 0px; }
+
+  /* The device header: wordmark, jack-in light, her nameplate.
+     Pure presentation (pet.js) — it carries no controls. */
+  body[data-layout="pet"] #pet-chrome { grid-area:chrome; display:flex; align-items:center; gap:14px; padding:10px 20px; border-bottom:3px solid var(--line); background:linear-gradient(180deg, var(--panel), var(--panel2)); }
+  body[data-layout="pet"] nav { grid-area:deck; }
+  body[data-layout="pet"] main { grid-area:screen; }
+  body[data-layout="pet"] aside { grid-area:slot; }
+}
+.pet-mark { font-weight:800; letter-spacing:.24em; font-size:13px; color:#03222e; background:var(--cy); border-radius:8px; padding:3px 8px 3px 10px; white-space:nowrap; }
+.pet-words { font-weight:700; letter-spacing:.18em; font-size:12px; color:var(--dim); white-space:nowrap; }
+.pet-spacer { flex:1 1 auto; }
+.pet-ledwrap { display:inline-flex; align-items:center; gap:7px; white-space:nowrap; }
+.pet-led { width:10px; height:10px; border-radius:999px; background:var(--green); box-shadow:0 0 8px var(--green); flex:0 0 auto; }
+.pet-led-label { font-size:10px; letter-spacing:.2em; color:var(--dim); font-weight:700; }
+.pet-nameplate { font-family:ui-monospace,Menlo,Consolas,monospace; font-size:11px; letter-spacing:.12em; color:var(--dim); white-space:nowrap; }
+.pet-nameplate b { color:var(--text); font-weight:700; }
+@keyframes pet-led-pulse { 0%, 100% { opacity:1; } 50% { opacity:.45; } }
+body[data-layout="pet"][data-motion="full"] .pet-led { animation:pet-led-pulse 2.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { body[data-layout="pet"] .pet-led { animation:none; } }
+
+/* ---------- The control deck (nav) ------------------------- */
+/* The menu column becomes the device's left control side: the
+   wordmark stands as the deck's badge, the group heads become
+   folder tabs — the chip folder, Apex's cartridges' home —
+   and the menu buttons become chunky keys. Collapse mechanics,
+   the util foot and the version line keep their own behavior;
+   only the dress is the layout's. */
+body[data-layout="pet"] nav { background:linear-gradient(180deg, var(--panel), var(--panel2)); border-right:3px solid var(--line); padding:16px 12px; }
+body[data-layout="pet"] nav .logo { font-size:19px; letter-spacing:.22em; padding:6px 10px 4px; }
+body[data-layout="pet"] nav .tagline { border:2px solid var(--line); border-radius:999px; padding:3px 10px; margin:2px 6px 14px; text-align:center; color:var(--text); background:var(--panel); }
+body[data-layout="pet"] #nav-menu button { border:2px solid transparent; border-radius:12px; padding:9px 10px; font-weight:600; }
+body[data-layout="pet"] #nav-menu button:hover { border-color:var(--line); }
+body[data-layout="pet"] #nav-menu button:active { transform:translateY(1px); }
+body[data-layout="pet"] .nav-group-head { background:color-mix(in srgb, var(--cy) 18%, var(--panel)); border:2px solid var(--line); border-radius:12px; text-transform:uppercase; letter-spacing:.07em; font-size:12px; font-weight:700; color:var(--text); }
+body[data-layout="pet"] .nav-group-head .nav-chev { color:var(--cy); }
+body[data-layout="pet"] #nav-group-navi { background:color-mix(in srgb, var(--am) 22%, var(--panel)); }
+body[data-layout="pet"] #nav-group-network { background:color-mix(in srgb, var(--green) 18%, var(--panel)); }
+body[data-layout="pet"] #nav-group-apps { background:color-mix(in srgb, var(--blue) 20%, var(--panel)); }
+body[data-layout="pet"] #nav-group-utilities { background:var(--panel); }
+body[data-layout="pet"] #nav-menu .nav-child.on { background:var(--cy); color:#03222e; border-color:transparent; }
+body[data-layout="pet"] #nav-version { border-top:3px solid var(--line); letter-spacing:.08em; }
+/* The collapsed rail: the deck at 78px — every key a 44px chip
+   centered in the rail, a group head its icon alone (the
+   chevron yields), the LCARS compact form's lesson applied. */
+body[data-layout="pet"] #app.closed #nav-menu button { width:44px; min-width:44px; height:44px; padding:0; margin-left:auto; margin-right:auto; justify-content:center; }
+body[data-layout="pet"] #app.closed #nav-menu .nav-group-head .nav-chev { display:none; }
+body[data-layout="pet"] #app.closed nav .tagline { display:none; }
+
+/* ---------- The screen (main) ------------------------------ */
+/* The center becomes the device's screen: an inset bezel, a
+   glass gradient over the panel token, the cyber grid at a
+   whisper, and a chin label naming the device — a flex item
+   under the view root, so it never scrolls with the content.
+   The presence bar is the screen's status strip: her face and
+   her line at the screen's head, on every view — where a
+   NetNavi lives. */
+body[data-layout="pet"] main { margin:14px; border:3px solid var(--line); border-radius:18px; background-color:var(--panel); background-image:linear-gradient(180deg, rgba(255,255,255,.045), transparent 120px), linear-gradient(color-mix(in srgb, var(--line) 22%, transparent) 1px, transparent 1px), linear-gradient(90deg, color-mix(in srgb, var(--line) 22%, transparent) 1px, transparent 1px); background-size:auto, 26px 26px, 26px 26px; box-shadow:inset 0 0 0 2px rgba(0,0,0,.35), inset 0 12px 32px rgba(0,0,0,.28); padding:14px 16px 8px; }
+body[data-layout="pet"] main::after { content:"PERSONAL TERMINAL · NOCTURNE ROW"; flex:0 0 auto; text-align:center; font-size:9px; letter-spacing:.26em; color:var(--dim); padding-top:7px; pointer-events:none; }
+body[data-layout="pet"] #presence-bar { border-bottom:2px solid var(--line); padding-bottom:9px; margin-bottom:11px; }
+body[data-layout="pet"] .presence-av { border:2px solid var(--cy); border-radius:10px; }
+/* Her window on Home: the brief card promoted to the screen's
+   hero — her portrait large in an accent frame with a jack-in
+   ring, the greeting at headline size. The view's own DOM,
+   re-geometried; nothing about the brief changes. */
+body[data-layout="pet"] .brief-card { border:2px solid var(--cy); border-top:6px solid var(--cy); border-radius:18px; padding:18px; background:color-mix(in srgb, var(--panel) 82%, var(--cy) 6%); }
+body[data-layout="pet"] .brief-av { width:92px; height:92px; border-radius:22px; border:3px solid var(--cy); box-shadow:0 0 0 4px color-mix(in srgb, var(--cy) 22%, transparent), 0 0 24px color-mix(in srgb, var(--cy) 30%, transparent); }
+body[data-layout="pet"] .brief-greet { font-size:21px; }
+body[data-layout="pet"] .brief-label { letter-spacing:.22em; color:var(--cy); }
+
+/* ---------- The chip slot (aside) -------------------------- */
+/* The status column becomes the device's right cartridge
+   slot: an inset rail with a groove strip at its head — the
+   notches a chip slides past — its panes the slotted chip's
+   readouts. The column's show/hide mechanics are the frame's
+   own and stand untouched. */
+body[data-layout="pet"] aside { border-left:3px solid var(--line); background:linear-gradient(180deg, var(--panel2), var(--panel)); }
+body[data-layout="pet"] aside::before { content:""; display:block; height:10px; margin:12px 16px 6px; border-radius:999px; background:repeating-linear-gradient(90deg, var(--line) 0 10px, transparent 10px 19px); opacity:.75; }
+
+/* ---------- Furniture grammar ------------------------------ */
+/* Chunky like the device, in every palette: 2px borders,
+   generous radii, screen-readout view headings. The grammar
+   is the layout's; the colors are the theme's. */
+body[data-layout="pet"] button { border-radius:12px; }
+body[data-layout="pet"] button:active { transform:translateY(1px); }
+body[data-layout="pet"] .card, body[data-layout="pet"] .foldcard { border-width:2px; border-radius:18px; }
+body[data-layout="pet"] .msg { border-radius:14px; border-width:2px; }
+body[data-layout="pet"] input, body[data-layout="pet"] select, body[data-layout="pet"] textarea { border-radius:12px; border-width:2px; }
+body[data-layout="pet"] textarea { border-radius:14px; }
+body[data-layout="pet"] .switch { border-width:2px; }
+body[data-layout="pet"] #view-root > h3 { border:2px solid var(--line); border-radius:12px; background:var(--panel2); padding:6px 12px; letter-spacing:.05em; }
+body[data-layout="pet"] ::-webkit-scrollbar { width:10px; height:10px; }
+body[data-layout="pet"] ::-webkit-scrollbar-thumb { background:var(--line); border-radius:999px; }
+
+/* ---------- The phone: holding the device ------------------ */
+/* At phone widths the standing interface's mechanics stand —
+   the fixed top bar, the menu overlay, the dock — and the
+   layout re-dresses them: the slab goes full-bleed (a PET is
+   a handheld; the phone form is holding one), the top bar
+   becomes the device's top edge with its accent seam, the
+   screen keeps a hand-weight bezel, and the overlay becomes
+   the folder deck drawn over the screen. The chrome strip
+   hides: the phone keeps one header, not two. Targets stay
+   at the standing sheet's sizes; nothing here shrinks one. */
+@media (max-width:800px) {
+  body[data-layout="pet"] #app, body[data-layout="pet"] #app.closed { max-width:none; margin:0; border:0; border-radius:0; box-shadow:none; background:transparent; }
+  body[data-layout="pet"] #pet-chrome { display:none; }
+  body[data-layout="pet"] nav { border-right:0; border-bottom:3px solid var(--cy); background:var(--panel2); padding:6px 10px; }
+  body[data-layout="pet"] nav .bar-title { letter-spacing:.14em; font-weight:700; color:var(--cy); }
+  body[data-layout="pet"] main { margin:8px; border:2px solid var(--line); border-radius:14px; box-shadow:inset 0 0 0 2px rgba(0,0,0,.3); padding:12px 12px 6px; }
+  body[data-layout="pet"] main::after { font-size:8px; padding-top:5px; }
+  body[data-layout="pet"] #nav-menu { background:var(--panel2); }
+  body[data-layout="pet"] #nav-menu button { min-height:48px; }
+  body[data-layout="pet"] .brief-av { width:72px; height:72px; border-radius:18px; }
+  body[data-layout="pet"] .brief-greet { font-size:18px; }
+  body[data-layout="pet"] #view-root { overflow-x:hidden; }
+}
