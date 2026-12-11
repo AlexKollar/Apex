@@ -2698,6 +2698,18 @@ class DhdProxyHandler(BaseHTTPRequestHandler):
             # and never forwards it to the dashboard.
             self._send_raw(403, json.dumps({"ok": False, "reason": "unauthorized"}), "application/json")
             return
+        if path == "/gateway" or path.startswith("/gateway/") \
+                or path == "/api/gateway" or path.startswith("/api/gateway/"):
+            # The Global Gateway (v0.11.1e): its passport is
+            # the Row ACCOUNT, not the door device — the
+            # device acceptance below would strand exactly
+            # the visitors the gateway exists for (an account
+            # holder on a fresh device, away from home). The
+            # gateway routes carry their own session gate and
+            # their own tenancy, so the proxy forwards them
+            # unaccepted, the way it answers the gate poll.
+            self._forward()
+            return
         if not self._accepted():
             if path.startswith("/api/"):
                 self._send_raw(403, json.dumps({"error": "access code required"}), "application/json")
@@ -15169,6 +15181,823 @@ def mesh_handle_sync_exchange(handler, body):
                  "manifest": manifest, "applied": applied}
 
 
+# ── The Global Gateway (v0.11.1e, the DHD bake) ─────────────────
+# "The Global Gateway — DHD, the Mesh, and One Navi on Every
+# Screen" (design of record, 2026-12-11) made code. DHD stops
+# being a single house surface and becomes the one global
+# gateway back to each Row account holder's own instance:
+#
+#   * The account is the passport (principle a). A visitor
+#     signs in at the door with their Row account (the house
+#     OIDC, the same passport office the seat's Row Account
+#     link uses — a public PKCE client, no secret anywhere)
+#     and the gateway mints a DOOR session: cookie
+#     apex_gateway_session, the sessions file keyed by the
+#     token's sha256, the raw token never stored.
+#   * Each account holds its own instance-space on the
+#     gateway: config/gateway/spaces/<key>/ where the key is
+#     sha256("row:" + sub)[:32] — its space record, its door
+#     conversation, its operator profile and persona shards,
+#     and its held set (the store-and-forward tree + its
+#     manifest). Tenancy is by account and the isolation is
+#     a SECURITY boundary (§07 of the paper): every gateway
+#     route resolves its space from the SESSION's sub alone —
+#     no route takes a space, sub or account parameter, and
+#     a path that tries to name one is refused or answered
+#     from the caller's own space, never another's.
+#   * Two modes, no seam (§06): the account's home node
+#     bound and freshly sighted → home-online (door chat
+#     rides the Mesh borrow road to the home Navi); home
+#     dark or unbound → home-offline, a normal mode: the
+#     SERVER copy of Navi answers at the door, and everything
+#     taken at the door — notes, the conversation, profile,
+#     persona — is staged into the held set for sync-home.
+#   * Sync-home rides a Mesh door of its own,
+#     /mesh/gateway-sync (mesh_handle_gateway_sync below):
+#     hello binds the account's home node to its space (an
+#     unbound space binds; a space bound to ANOTHER node
+#     refuses the knock by name — gateway-binding-mismatch);
+#     exchange/collect hands the bound home the held set;
+#     deliver lands a set at a home node, which applies it
+#     ONLY when the set's account stamp is the home's own
+#     linked account (else gateway-account-mismatch, nothing
+#     applied). A knock for an account with no space here
+#     answers gateway-no-space. The door's verdicts are
+#     named, always — a refused door is a fact, never a
+#     silent nothing.
+#   * The gateway cookie is NOT a seat credential: seat
+#     resolution (resolve_seat_account) never reads it, so
+#     at every operator door a gateway cookie resolves as
+#     the plain operator default and grants no identity.
+
+GATEWAY_DIR = os.path.join(ROOT, "config", "gateway")
+GATEWAY_SESSIONS_PATH = os.path.join(GATEWAY_DIR, "sessions.json")
+GATEWAY_SPACES_DIR = os.path.join(GATEWAY_DIR, "spaces")
+GATEWAY_COOKIE = "apex_gateway_session"
+GATEWAY_SESSION_TTL = 30 * 24 * 3600
+_GATEWAY_LOCK = threading.RLock()
+_gateway_flows = {}
+
+
+def gateway_settings(cfg):
+    # The gateway's own block (config "gateway"), with the
+    # passport office read from the house's standing sources:
+    # the issuer and client id fall back to the Row Account
+    # sign-in record, and the client id last to the house app
+    # (a public identifier, exactly as the seat flow treats
+    # it). A gateway block may name its own issuer/client id
+    # for a different deployment.
+    g = cfg.get("gateway") if isinstance(cfg, dict) else None
+    if not isinstance(g, dict):
+        g = {}
+    sc = rowaccount_signin_config()
+    issuer = str(g.get("issuer") or "").strip().rstrip("/") or sc["issuer"]
+    client_id = (str(g.get("client_id") or "").strip()
+                 or sc["client_id"] or ROWACCOUNT_HOUSE_CLIENT_ID)
+    return {"enabled": g.get("enabled") is True,
+            "issuer": issuer,
+            "client_id": client_id,
+            "redirectUri": str(g.get("redirectUri") or "").strip()}
+
+
+def gateway_redirect_uri(cfg):
+    # Where the passport office sends the browser back. A
+    # gateway block may pin it; else the DHD domain of record
+    # names it (the public door); else the local bridge door.
+    gs = gateway_settings(cfg)
+    if gs["redirectUri"]:
+        return gs["redirectUri"]
+    domain = dhd_settings(cfg)["domain"]
+    if domain:
+        return "https://" + domain + "/gateway/callback"
+    return "http://127.0.0.1:%d/gateway/callback" % BRIDGE_PORT
+
+
+def gateway_spacekey(sub):
+    return hashlib.sha256(("row:" + str(sub)).encode()).hexdigest()[:32]
+
+
+def gateway_space_dir(sub):
+    return os.path.join(GATEWAY_SPACES_DIR, gateway_spacekey(sub))
+
+
+def _gateway_read_json(path, default=None):
+    try:
+        with open(path) as f:
+            data = json.load(f)
+        return data
+    except Exception:
+        return default
+
+
+def _gateway_write_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    _atomic_write(path, _json_bytes(data))
+
+
+def gateway_sessions_load():
+    data = _gateway_read_json(GATEWAY_SESSIONS_PATH, {})
+    return data if isinstance(data, dict) else {}
+
+
+def gateway_sessions_save(sessions):
+    _gateway_write_json(GATEWAY_SESSIONS_PATH, sessions)
+
+
+def gateway_session_mint(identity):
+    # A door session: the raw token rides the cookie alone;
+    # the file keeps its sha256, the account it opens, and
+    # its expiry. Returns the raw token for the cookie.
+    token = secrets.token_urlsafe(32)
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    now = time.time()
+    with _GATEWAY_LOCK:
+        sessions = gateway_sessions_load()
+        for dead in [k for k, v in sessions.items()
+                     if not isinstance(v, dict)
+                     or float(v.get("expires") or 0) <= now]:
+            sessions.pop(dead, None)
+        sessions[digest] = {
+            "sub": str(identity.get("sub") or ""),
+            "username": str(identity.get("username") or ""),
+            "name": str(identity.get("name") or ""),
+            "email": str(identity.get("email") or ""),
+            "created": now,
+            "expires": now + GATEWAY_SESSION_TTL,
+        }
+        gateway_sessions_save(sessions)
+    return token
+
+
+def gateway_cookie_value(cookie_header):
+    for part in str(cookie_header or "").split(";"):
+        part = part.strip()
+        if part.startswith(GATEWAY_COOKIE + "="):
+            return part.split("=", 1)[1].strip()
+    return ""
+
+
+def gateway_session_resolve(cookie_header):
+    # The session a request's cookie opens, or None. An
+    # expired record is refused as expired (the caller names
+    # it), a missing/forged one as no session.
+    token = gateway_cookie_value(cookie_header)
+    if not token:
+        return None, "no gateway session cookie"
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    rec = gateway_sessions_load().get(digest)
+    if not isinstance(rec, dict):
+        return None, "gateway session not recognized"
+    if float(rec.get("expires") or 0) <= time.time():
+        return None, "gateway session expired"
+    return rec, ""
+
+
+def gateway_session_destroy(cookie_header):
+    token = gateway_cookie_value(cookie_header)
+    if not token:
+        return
+    digest = hashlib.sha256(token.encode()).hexdigest()
+    with _GATEWAY_LOCK:
+        sessions = gateway_sessions_load()
+        if digest in sessions:
+            sessions.pop(digest, None)
+            gateway_sessions_save(sessions)
+
+
+def gateway_cookie_header(token):
+    return (GATEWAY_COOKIE + "=" + token
+            + "; Path=/; HttpOnly; SameSite=Lax; Secure")
+
+
+def gateway_cookie_clear_header():
+    return (GATEWAY_COOKIE + "=; Path=/; HttpOnly; SameSite=Lax; Secure"
+            + "; Max-Age=0")
+
+
+def gateway_space_load(sub):
+    data = _gateway_read_json(
+        os.path.join(gateway_space_dir(sub), "space.json"))
+    return data if isinstance(data, dict) else None
+
+
+def gateway_space_save(space):
+    _gateway_write_json(
+        os.path.join(gateway_space_dir(space["sub"]), "space.json"), space)
+
+
+def gateway_space_ensure(identity):
+    # The account's instance-space, created at first door
+    # sign-in: the space record, an empty door conversation,
+    # and the held tree. An existing space is returned as it
+    # stands (its binding, its held work, its history).
+    sub = str(identity.get("sub") or "")
+    sdir = gateway_space_dir(sub)
+    with _GATEWAY_LOCK:
+        space = gateway_space_load(sub)
+        if space is None:
+            now = time.time()
+            space = {"sub": sub,
+                     "username": str(identity.get("username") or ""),
+                     "name": str(identity.get("name") or ""),
+                     "email": str(identity.get("email") or ""),
+                     "boundNodeId": None,
+                     "boundAt": None,
+                     "created": now,
+                     "updated": now}
+            os.makedirs(os.path.join(sdir, "held"), exist_ok=True)
+            gateway_space_save(space)
+            if not os.path.exists(os.path.join(sdir, "chats.json")):
+                _gateway_write_json(os.path.join(sdir, "chats.json"),
+                                    {"turns": []})
+            gateway_stage_account_file(space)
+        return space
+
+
+def _gateway_manifest_path(sub):
+    return os.path.join(gateway_space_dir(sub), "held-manifest.json")
+
+
+def gateway_manifest_load(sub):
+    data = _gateway_read_json(_gateway_manifest_path(sub), {})
+    if not isinstance(data, dict) or not isinstance(data.get("entries"), list):
+        return {"entries": [], "updated": 0}
+    return data
+
+
+def _gateway_manifest_put(sub, entry):
+    # One entry per held path: re-staging a path replaces its
+    # entry and returns it to "held" (changed work syncs
+    # again, even after an earlier delivery).
+    manifest = gateway_manifest_load(sub)
+    entries = [e for e in manifest["entries"]
+               if not (isinstance(e, dict) and e.get("path") == entry["path"])]
+    entries.append(entry)
+    manifest["entries"] = entries
+    manifest["updated"] = time.time()
+    _gateway_write_json(_gateway_manifest_path(sub), manifest)
+    return manifest
+
+
+def gateway_held_stage_file(sub, relpath, data_bytes, kind, title=""):
+    # Write one file into the space's held tree and record it
+    # in the manifest. relpath is always a gateway-built
+    # relative path (never caller-shaped); the containment
+    # check below is the belt on that braces.
+    rel = str(relpath).replace("\\", "/").lstrip("/")
+    if not rel or ".." in rel.split("/"):
+        return None
+    held_root = os.path.join(gateway_space_dir(sub), "held")
+    path = os.path.join(held_root, *rel.split("/"))
+    if os.path.realpath(os.path.dirname(path)).startswith(
+            os.path.realpath(held_root)):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        _atomic_write(path, data_bytes)
+    else:
+        return None
+    entry = {"id": "%s-%d" % (kind, int(time.time() * 1000)),
+             "kind": kind, "path": rel, "title": title,
+             "state": "held", "at": time.time(), "deliveredAt": None}
+    _gateway_manifest_put(sub, entry)
+    return entry
+
+
+def gateway_stage_account_file(space):
+    # The held set's account stamp: the file a home node
+    # checks a deliver set against (§07's boundary, on the
+    # wire). Staged at space creation and at every held-set
+    # build, so the stamp is never the stale piece.
+    stamp = {"sub": space["sub"], "username": space.get("username") or "",
+             "name": space.get("name") or "", "at": _now_iso()}
+    return gateway_held_stage_file(space["sub"], "sync/gateway-account.json",
+                                   _json_bytes(stamp), "account", "account stamp")
+
+
+def gateway_stage_sync_files(space):
+    # The account substrate staged for sync-home: profile,
+    # persona, and the door conversation, each as its own
+    # sync/ file — staged on save, on the chat turn, and on
+    # demand (sync-now / the exchange build), so the held set
+    # a home collects is always the current one.
+    sub = space["sub"]
+    sdir = gateway_space_dir(sub)
+    gateway_stage_account_file(space)
+    profile = _gateway_read_json(os.path.join(sdir, "profile.json"))
+    if isinstance(profile, dict):
+        gateway_held_stage_file(sub, "sync/gateway-profile.json",
+                                _json_bytes(profile), "profile", "operator profile")
+    persona = _gateway_read_json(os.path.join(sdir, "persona.json"))
+    if isinstance(persona, dict):
+        gateway_held_stage_file(sub, "sync/gateway-persona.json",
+                                _json_bytes(persona), "persona", "persona shards")
+    chats = _gateway_read_json(os.path.join(sdir, "chats.json"))
+    if isinstance(chats, dict):
+        gateway_held_stage_file(sub, "sync/gateway-chats.json",
+                                _json_bytes(chats), "chat", "door conversation")
+
+
+def gateway_held_files(sub):
+    # The held set on the wire: {held-relative path: base64},
+    # the house mesh-sync convention.
+    held_root = os.path.join(gateway_space_dir(sub), "held")
+    out = {}
+    for base, _dirs, names in os.walk(held_root):
+        for name in sorted(names):
+            path = os.path.join(base, name)
+            rel = os.path.relpath(path, held_root).replace(os.sep, "/")
+            try:
+                with open(path, "rb") as f:
+                    out[rel] = base64.b64encode(f.read()).decode("ascii")
+            except Exception:
+                pass
+    return out
+
+
+def gateway_mark_delivered(sub):
+    # The handover completed: every held entry reads
+    # delivered, and the space's sync state advances its
+    # lastHomeSync. Called when the bound home collects the
+    # set at the mesh door, and by sync-now while the home
+    # stands freshly sighted (the push the operator asked
+    # for, over the same road).
+    now = time.time()
+    manifest = gateway_manifest_load(sub)
+    for entry in manifest["entries"]:
+        if isinstance(entry, dict) and entry.get("state") != "delivered":
+            entry["state"] = "delivered"
+            entry["deliveredAt"] = now
+    manifest["updated"] = now
+    _gateway_write_json(_gateway_manifest_path(sub), manifest)
+    state_path = os.path.join(gateway_space_dir(sub), "sync-state.json")
+    state = _gateway_read_json(state_path, {})
+    if not isinstance(state, dict):
+        state = {}
+    state["lastHomeSync"] = now
+    _gateway_write_json(state_path, state)
+    return state
+
+
+def gateway_home_online(cfg, space):
+    # Freshly sighted: the bound node stands in the seen
+    # file within the register's own staleness period (Item
+    # 1's mechanism, read for the gateway's mode) — the same
+    # "seen" the register judges by, so the door's word and
+    # the roster's word never disagree.
+    node = str(space.get("boundNodeId") or "")
+    if not node:
+        return False
+    try:
+        with _MESH_SEEN_LOCK:
+            seen = _mesh_seen_load_locked()
+    except Exception:
+        return False
+    ent = seen.get(node)
+    if not isinstance(ent, dict):
+        return False
+    last = ent.get("lastSeen") or ent.get("firstKnown") or 0
+    return bool(last) and (time.time() - float(last)
+                            <= mesh_node_stale_seconds(cfg))
+
+
+def gateway_mode(cfg, space):
+    return "home-online" if gateway_home_online(cfg, space) else "home-offline"
+
+
+def gateway_status_payload(cfg, session):
+    space = gateway_space_load(session["sub"]) or {}
+    sdir = gateway_space_dir(session["sub"])
+    held_root = os.path.join(sdir, "held")
+    held_count = 0
+    for _base, _dirs, names in os.walk(held_root):
+        held_count += len(names)
+    manifest = gateway_manifest_load(session["sub"])
+    pending = len([e for e in manifest["entries"]
+                   if isinstance(e, dict) and e.get("state") == "held"])
+    state = _gateway_read_json(os.path.join(sdir, "sync-state.json"), {})
+    return {"ok": True,
+            "enabled": True,
+            "account": {"sub": session["sub"],
+                        "username": session.get("username") or "",
+                        "name": session.get("name") or ""},
+            "mode": gateway_mode(cfg, space) if space else "home-offline",
+            "boundNodeId": space.get("boundNodeId"),
+            "held": {"files": held_count, "pending": pending,
+                     "entries": len(manifest["entries"])},
+            "lastHomeSync": (state.get("lastHomeSync")
+                             if isinstance(state, dict) else None)}
+
+
+def gateway_chats_load(sub):
+    data = _gateway_read_json(os.path.join(gateway_space_dir(sub), "chats.json"),
+                              {"turns": []})
+    if not isinstance(data, dict) or not isinstance(data.get("turns"), list):
+        return {"turns": []}
+    return data
+
+
+def gateway_chat_turn(cfg, space, text):
+    # One door conversation turn. The mode names the road:
+    # home-online rides the Mesh borrow to the home Navi
+    # first (the Rowhouse promise — a borrowed engine is a
+    # full Navi); home-offline is answered by the SERVER
+    # copy of Navi on this bridge. Either way the turn is
+    # appended to the space's conversation and the
+    # conversation is staged for sync-home: the mothership
+    # holds the conversation until the home instance takes
+    # it home (§06).
+    sub = space["sub"]
+    chats = gateway_chats_load(sub)
+    mode = gateway_mode(cfg, space)
+    chats["turns"].append({"role": "user", "text": text,
+                           "at": time.time(), "mode": mode})
+    history = [{"role": ("assistant" if t.get("role") == "navi" else "user"),
+                "content": str(t.get("text") or "")}
+               for t in chats["turns"][-12:]]
+    persona = _gateway_read_json(
+        os.path.join(gateway_space_dir(sub), "persona.json"))
+    shard_text = ""
+    if isinstance(persona, dict) and persona.get("active"):
+        shard = (persona.get("shards") or {}).get(persona["active"]) or {}
+        shard_text = str(shard.get("text") or "")
+    system = ("You are Navi, answering at the Global Gateway door of "
+              "Nocturne Row for the Row account holder whose space this "
+              "is. You are the server copy holding the door until their "
+              "own instance takes the conversation home.")
+    if shard_text:
+        system += "\n\n" + shard_text
+    messages = [{"role": "system", "content": system}] + history
+    reply, via = "", "server"
+    if mode == "home-online":
+        try:
+            borrowed, _info = mesh_try_borrow(messages, cfg, mesh_settings(cfg))
+        except Exception:
+            borrowed = None
+        if borrowed:
+            reply, via = str(borrowed), "home"
+    if not reply:
+        endpoint = cfg.get("live", {}).get("llamafile_endpoint",
+                                           "http://localhost:8080/v1")
+        model = cfg.get("live", {}).get("model_name") or "navi"
+        try:
+            reply = str(llamafile_chat(messages, endpoint, model) or "")
+        except Exception as e:
+            reply = ""
+            via = "unavailable: %s" % e
+    chats["turns"].append({"role": "navi", "text": reply,
+                           "at": time.time(), "mode": mode, "via": via})
+    _gateway_write_json(os.path.join(gateway_space_dir(sub), "chats.json"),
+                        chats)
+    gateway_stage_sync_files(space)
+    return {"ok": True, "reply": reply, "mode": mode, "via": via}
+
+
+def gateway_add_note(space, title, text):
+    # A note taken at the door: a file in the held tree (the
+    # store-and-forward payload) + its manifest entry. The
+    # title shapes the file name only after slugifying —
+    # a title is never a path (the isolation battery's
+    # traversal probes lean on exactly this).
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", str(title or "note")).strip("-.")
+    if not slug:
+        slug = "note"
+    rel = "notes/%d-%s.json" % (int(time.time() * 1000), slug[:60])
+    note = {"title": str(title or ""), "text": str(text or ""),
+            "at": time.time()}
+    entry = gateway_held_stage_file(space["sub"], rel, _json_bytes(note),
+                                    "note", str(title or ""))
+    return {"ok": True, "entry": entry}
+
+
+def gateway_signin_start(cfg):
+    # The door's sign-in, started: an authorization-code +
+    # PKCE flow against the passport office (the rowaccount
+    # client's shape, the gateway's own flow store — door
+    # sign-ins are keyed by their state, so two visitors'
+    # flows never share a slot).
+    gs = gateway_settings(cfg)
+    if not gs["client_id"]:
+        return {"ok": False,
+                "error": "gateway: no Row Account OAuth client id is "
+                         "configured, so door sign-in can't start. The "
+                         "house app id is the standing default; a "
+                         "deployment that configures none has bigger "
+                         "problems than this door."}
+    doc, err = _rowaccount_discovery(gs["issuer"])
+    if err:
+        return {"ok": False, "error": "gateway: " + err}
+    verifier = base64.urlsafe_b64encode(
+        secrets.token_bytes(32)).rstrip(b"=").decode()
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(24)
+    with _GATEWAY_LOCK:
+        for dead in [k for k, v in _gateway_flows.items()
+                     if time.time() - float(v.get("created") or 0) > 600]:
+            _gateway_flows.pop(dead, None)
+        _gateway_flows[state] = {"verifier": verifier, "created": time.time(),
+                                 "issuer": gs["issuer"]}
+    q = urllib.parse.urlencode({
+        "client_id": gs["client_id"],
+        "redirect_uri": gateway_redirect_uri(cfg),
+        "response_type": "code",
+        "scope": "openid profile email",
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    })
+    return {"ok": True, "authorizeUrl": doc["authorization_endpoint"] + "?" + q}
+
+
+def gateway_handle_callback(cfg, params):
+    # The browser leg back from the passport office. On
+    # success: (identity, "") — the route mints the session
+    # and ensures the space. On any failure: (None, a named
+    # sentence) — the door says why, in words, and no session
+    # exists for a failed leg.
+    err = params.get("error")
+    if err:
+        return None, ("The passport office answered: " + str(err)
+                      + ". Nothing was signed in.")
+    state = params.get("state") or ""
+    with _GATEWAY_LOCK:
+        flow = _gateway_flows.pop(state, None)
+    if not flow:
+        return None, ("This gateway callback does not match a sign-in "
+                      "this door started (its state is missing or stale). "
+                      "Nothing was signed in. Start again at the door.")
+    if time.time() - float(flow.get("created") or 0) > 600:
+        return None, ("The gateway sign-in took longer than ten minutes, "
+                      "so its state was dropped. Nothing was signed in.")
+    code = params.get("code")
+    if not code:
+        return None, "The passport office returned no code. Nothing was signed in."
+    gs = gateway_settings(cfg)
+    doc, derr = _rowaccount_discovery(flow.get("issuer") or gs["issuer"])
+    if derr:
+        return None, derr
+    st, tok = _rowaccount_http("POST", doc["token_endpoint"], form={
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": gateway_redirect_uri(cfg),
+        "client_id": gs["client_id"],
+        "code_verifier": flow["verifier"],
+    })
+    if st != 200 or not isinstance(tok, dict) or not tok.get("access_token"):
+        return None, ("The token exchange was refused (HTTP %d). Nothing "
+                      "was signed in — the usual cause is a client id or "
+                      "redirect URI the passport office does not hold for "
+                      "this door." % st)
+    st, info = _rowaccount_http("GET", doc["userinfo_endpoint"],
+                                token=tok["access_token"])
+    # The access token has done its one job; it is never stored.
+    if st != 200 or not isinstance(info, dict) \
+            or not str(info.get("sub") or "").strip():
+        return None, ("The passport office would not say who signed in "
+                      "(HTTP %d). Nothing was signed in." % st)
+    identity = {"sub": str(info["sub"]),
+                "username": str(info.get("preferred_username")
+                                or info.get("nickname") or ""),
+                "name": str(info.get("name") or ""),
+                "email": str(info.get("email") or "")}
+    return identity, ""
+
+
+def gateway_page_html(cfg, session=None):
+    # The door page: one page, two faces — the sign-in card
+    # for a stranger, the account's own room for a session.
+    # Row Core dress (charcoal field, bone type, teal only
+    # where something is live), one fluid column that holds
+    # 360px as honestly as a desktop.
+    gs = gateway_settings(cfg)
+    if not gs["enabled"]:
+        body = ("<h1>The Global Gateway</h1>"
+                "<p class='dim'>The gateway is not enabled on this "
+                "bridge. The door exists; it is simply closed.</p>")
+        return _gateway_page_shell("The Global Gateway", body)
+    if not session:
+        body = ("<h1>The Global Gateway</h1>"
+                "<p>One door back to your own Rowhouse, from anywhere. "
+                "Your Row account is the passport: sign in and the "
+                "gateway routes you to your own instance — or, while "
+                "your house is dark, holds your work here and syncs it "
+                "home when the instance returns. Navi holds the door "
+                "either way.</p>"
+                "<p><a class='btn' href='/gateway/signin'>Sign in with "
+                "your Row account</a></p>"
+                "<p class='dim'>The gateway only ever routes an account "
+                "to its own instance and its own space. No one reaches "
+                "across.</p>")
+        return _gateway_page_shell("The Global Gateway", body)
+    space = gateway_space_load(session["sub"]) or {}
+    mode = gateway_mode(cfg, space)
+    live = "<span class='live'></span>" if mode == "home-online" else ""
+    who = _rowaccount_esc(session.get("name")
+                           or session.get("username") or "Row account")
+    body = (
+        "<h1>The Global Gateway</h1>"
+        "<p>Signed in as <b>" + who + "</b> · mode: <b>" + mode + "</b> "
+        + live + "</p>"
+        "<div class='card'><h2>Talk to Navi</h2>"
+        "<div id='gw-log' aria-live='polite'></div>"
+        "<div class='row'><input id='gw-text' type='text' "
+        "placeholder='Say it here — she answers at the door' "
+        "aria-label='Say it here'><button class='btn' id='gw-send'>"
+        "Send</button></div>"
+        "<p class='dim' id='gw-mode'></p></div>"
+        "<div class='card'><h2>Leave work at the door</h2>"
+        "<div class='row'><input id='gw-note-title' type='text' "
+        "placeholder='Note title' aria-label='Note title'></div>"
+        "<div class='row'><input id='gw-note-text' type='text' "
+        "placeholder='The note itself — held until your instance "
+        "returns' aria-label='Note text'>"
+        "<button class='btn' id='gw-note-send'>Hold it</button></div>"
+        "<p class='dim' id='gw-held'></p></div>"
+        "<form method='post' action='/gateway/signout'>"
+        "<button class='btn ghost' type='submit'>Sign out</button></form>"
+        "<script>"
+        "var log=document.getElementById('gw-log');"
+        "function line(who,text){var p=document.createElement('p');"
+        "p.innerHTML='<b></b> ';p.querySelector('b').textContent=who;"
+        "p.appendChild(document.createTextNode(text));log.appendChild(p);}"
+        "function held(){fetch('/api/gateway/status').then(function(r){"
+        "return r.json();}).then(function(j){"
+        "document.getElementById('gw-held').textContent='Held for "
+        "sync-home: '+(j.held?j.held.files:0)+' file(s), mode '+j.mode+'.';"
+        "document.getElementById('gw-mode').textContent='Mode: '+j.mode"
+        "+(j.lastHomeSync?' · last sync home '+new Date("
+        "j.lastHomeSync*1000).toLocaleString():'');}).catch(function(){});}"
+        "document.getElementById('gw-send').onclick=function(){"
+        "var t=document.getElementById('gw-text');var v=t.value;"
+        "if(!v)return;t.value='';line('You: ',v);"
+        "fetch('/api/gateway/chat',{method:'POST',headers:{'Content-Type':"
+        "'application/json'},body:JSON.stringify({text:v})}).then("
+        "function(r){return r.json();}).then(function(j){"
+        "line('Navi: ',j.reply||j.error||'');held();});};"
+        "document.getElementById('gw-note-send').onclick=function(){"
+        "var ti=document.getElementById('gw-note-title'),"
+        "te=document.getElementById('gw-note-text');"
+        "fetch('/api/gateway/note',{method:'POST',headers:{'Content-Type':"
+        "'application/json'},body:JSON.stringify({title:ti.value,"
+        "text:te.value})}).then(function(r){return r.json();}).then("
+        "function(j){ti.value='';te.value='';held();});};"
+        "held();"
+        "</script>")
+    return _gateway_page_shell("The Global Gateway", body)
+
+
+def _gateway_page_shell(title, body):
+    return ("<!doctype html><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width, "
+            "initial-scale=1'><title>" + _rowaccount_esc(title) + "</title>"
+            "<style>body{background:#05070C;color:#E8E4D8;"
+            "font-family:system-ui,sans-serif;margin:0;padding:24px 16px;}"
+            "main{max-width:560px;margin:auto}h1{font-size:24px;"
+            "letter-spacing:.04em}h2{font-size:17px}.dim{color:#9a958a;"
+            "font-size:14px}.card{border:1px solid #2a2f38;"
+            "border-radius:10px;padding:14px;margin:14px 0}"
+            ".btn{display:inline-block;min-height:44px;line-height:44px;"
+            "padding:0 18px;background:#123332;color:#E8E4D8;"
+            "border:1px solid #1f4d4a;border-radius:8px;"
+            "text-decoration:none;font-size:15px;cursor:pointer}"
+            ".btn.ghost{background:transparent}"
+            ".row{display:flex;gap:8px;margin:8px 0}"
+            ".row input{flex:1;min-height:44px;background:#0b0f14;"
+            "color:#E8E4D8;border:1px solid #2a2f38;border-radius:8px;"
+            "padding:0 10px;font-size:15px}"
+            ".live{display:inline-block;width:9px;height:9px;"
+            "border-radius:50%;background:#2dd4bf;vertical-align:middle}"
+            "</style><main>" + body + "</main>")
+
+
+def _gateway_own_sub():
+    # This bridge's own account, for the home side of the
+    # sync door: the seat's Row Account link record. A home
+    # with no link has no account to land a set for.
+    link = _gateway_read_json(ROWACCOUNT_LINK_PATH, {})
+    if isinstance(link, dict):
+        return str(link.get("sub") or "")
+    return ""
+
+
+def mesh_handle_gateway_sync(handler, body):
+    # POST /mesh/gateway-sync — the gateway's sync-home door.
+    # Authentication here is the tenancy itself (§07): hello
+    # binds only an unbound space (or the node already bound
+    # to it); exchange serves only the bound node; deliver
+    # lands only a set whose account is the home's own.
+    # The pairing-shaped doors keep their signatures; this
+    # door's refusals are the three named verdicts.
+    try:
+        data = json.loads((body or b"").decode("utf-8", "replace"))
+    except Exception:
+        return 400, {"ok": False, "reason": "bad-request"}
+    if not isinstance(data, dict):
+        return 400, {"ok": False, "reason": "bad-request"}
+    cfg = load_config()
+    if not gateway_settings(cfg)["enabled"]:
+        return 200, {"ok": False, "reason": "gateway-disabled"}
+    phase = str(data.get("phase") or "")
+    sub = str(data.get("operatorSub") or "")
+    node = str(data.get("nodeId") or data.get("operatorNodeId") or "")
+    if phase == "deliver":
+        return _gateway_sync_deliver(cfg, data, sub, node)
+    space = gateway_space_load(sub) if sub else None
+    if space is None:
+        own = _gateway_own_sub()
+        if phase == "hello" and own and sub == own:
+            return 200, {"ok": True, "role": "home", "account": sub}
+        return 200, {"ok": False, "reason": "gateway-no-space"}
+    bound = str(space.get("boundNodeId") or "")
+    if phase == "hello":
+        if bound and node and bound != node:
+            return 200, {"ok": False, "reason": "gateway-binding-mismatch",
+                         "boundNodeId": bound}
+        if node and bound != node:
+            space["boundNodeId"] = node
+            space["boundAt"] = time.time()
+            space["updated"] = time.time()
+            gateway_space_save(space)
+        try:
+            mesh_note_seen(node, str(data.get("name") or ""))
+        except Exception:
+            pass
+        return 200, {"ok": True, "boundNodeId": space.get("boundNodeId"),
+                     "account": sub}
+    if phase in ("exchange", "collect"):
+        if bound and node and bound != node:
+            return 200, {"ok": False, "reason": "gateway-binding-mismatch",
+                         "boundNodeId": bound}
+        gateway_stage_sync_files(space)
+        files = gateway_held_files(sub)
+        gateway_mark_delivered(sub)
+        return 200, {"ok": True, "files": files,
+                     "manifest": gateway_manifest_load(sub)}
+    if phase == "ack":
+        if bound and node and bound != node:
+            return 200, {"ok": False, "reason": "gateway-binding-mismatch",
+                         "boundNodeId": bound}
+        state = gateway_mark_delivered(sub)
+        return 200, {"ok": True, "lastHomeSync": state.get("lastHomeSync")}
+    return 200, {"ok": False, "reason": "gateway-unknown-phase"}
+
+
+def _gateway_sync_deliver(cfg, data, sub, node):
+    # The home side: a set lands ONLY when it is this home's
+    # own account's set. The body's stated sub and the set's
+    # own account stamp are both checked against the home's
+    # linked account — either one foreign refuses the whole
+    # set by name, and nothing of it is applied.
+    own = _gateway_own_sub()
+    if not own:
+        return 200, {"ok": False, "reason": "gateway-no-space"}
+    if sub and sub != own:
+        return 200, {"ok": False, "reason": "gateway-account-mismatch",
+                     "account": own}
+    files = data.get("files")
+    if not isinstance(files, dict) or not files:
+        return 200, {"ok": False, "reason": "bad-request"}
+    stamp_raw = files.get("sync/gateway-account.json")
+    if stamp_raw:
+        try:
+            stamp = json.loads(base64.b64decode(stamp_raw).decode(
+                "utf-8", "replace"))
+        except Exception:
+            stamp = {}
+        if isinstance(stamp, dict) and str(stamp.get("sub") or "") \
+                and str(stamp.get("sub")) != own:
+            return 200, {"ok": False, "reason": "gateway-account-mismatch",
+                         "account": own}
+    own_node = ""
+    try:
+        own_node = str(mesh_settings(cfg).get("nodeId") or "")
+    except Exception:
+        own_node = ""
+    if own_node and node and node != own_node:
+        return 200, {"ok": False, "reason": "gateway-binding-mismatch",
+                     "account": own}
+    applied_dir = os.path.join(GATEWAY_DIR, "applied", gateway_spacekey(own))
+    applied = []
+    for rel, b64 in sorted(files.items()):
+        rel = str(rel).replace("\\", "/").lstrip("/")
+        if not rel or ".." in rel.split("/"):
+            continue
+        path = os.path.join(applied_dir, *rel.split("/"))
+        if not os.path.realpath(os.path.dirname(path)).startswith(
+                os.path.realpath(applied_dir)):
+            continue
+        try:
+            raw = base64.b64decode(b64)
+        except Exception:
+            continue
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        _atomic_write(path, raw)
+        applied.append(rel)
+    _gateway_write_json(os.path.join(applied_dir, "applied-manifest.json"),
+                        {"at": time.time(), "fromNode": node,
+                         "account": own, "files": applied})
+    return 200, {"ok": True, "applied": len(applied), "account": own}
+
+
 class MeshHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -15220,6 +16049,15 @@ class MeshHandler(BaseHTTPRequestHandler):
             self._send(code, payload)
         elif self.path.split("?")[0] == "/mesh/sync/exchange":
             code, payload = mesh_handle_sync_exchange(self, self._body())
+            self._send(code, payload)
+        elif self.path.split("?")[0] == "/mesh/gateway-sync":
+            # The Global Gateway's sync-home door (v0.11.1e):
+            # hello binds a home node to its account's space,
+            # exchange hands the bound home the held set,
+            # deliver lands a set at its own account's home —
+            # the tenancy is the authentication, and its
+            # refusals are the three named gateway verdicts.
+            code, payload = mesh_handle_gateway_sync(self, self._body())
             self._send(code, payload)
         elif self.path.split("?")[0] == "/mesh/seraph-report":
             code, payload = mesh_handle_seraph_report(self, self._body())
@@ -60041,6 +60879,31 @@ class Handler(BaseHTTPRequestHandler):
         self._seat_account_cache = acct
         return acct
 
+    def _gateway_session_or_refuse(self):
+        # The gateway API routes' one gate, in order: the
+        # gateway stands enabled (else every gateway route
+        # refuses by the gateway's name), then the caller's
+        # door session (else the refusal names the session).
+        # The space a route serves is ALWAYS the session's
+        # own — no gateway route takes a space, sub or
+        # account parameter (§07's boundary, enforced here
+        # once for all of them). Returns (cfg, session), or
+        # None after answering the refusal.
+        cfg = load_config()
+        if not gateway_settings(cfg)["enabled"]:
+            self._send(403, {"ok": False,
+                             "error": "gateway-disabled: the Global "
+                                      "Gateway is not enabled on this "
+                                      "bridge"})
+            return None
+        session, why = gateway_session_resolve(self.headers.get("Cookie"))
+        if session is None:
+            self._send(403, {"ok": False,
+                             "error": "gateway session refused: " + why
+                                      + " — sign in at the gateway door"})
+            return None
+        return cfg, session
+
     def _send_with_cookie(self, code, payload, cookie):
         body = json.dumps(payload).encode()
         self.send_response(code)
@@ -60983,6 +61846,143 @@ class Handler(BaseHTTPRequestHandler):
             # backup/import records. (Settings → GitHub & Backup reads
             # it; the GitHub section itself is the project pulse.)
             self._send(200, github_status_payload(load_config()))
+        elif _path == "/gateway":
+            # The Global Gateway's door page (v0.11.1e): the
+            # sign-in card for a stranger, the account's own
+            # room for a door session. The gateway's passport
+            # is the Row account, not the door device — this
+            # page and its /api/gateway/* routes carry their
+            # own session gate (see _gateway_session_or_refuse),
+            # and the DHD proxy forwards them unaccepted for
+            # the same reason.
+            _cfg = load_config()
+            _sess, _why = gateway_session_resolve(
+                self.headers.get("Cookie"))
+            self._send(200, gateway_page_html(_cfg, _sess).encode(),
+                       "text/html; charset=utf-8")
+        elif _path == "/gateway/signin":
+            _cfg = load_config()
+            if not gateway_settings(_cfg)["enabled"]:
+                self._send(403, {"ok": False,
+                                 "error": "gateway-disabled: the Global "
+                                          "Gateway is not enabled on this "
+                                          "bridge"})
+                return
+            _start = gateway_signin_start(_cfg)
+            if not _start.get("ok"):
+                self._send(200, _gateway_page_shell(
+                    "The Global Gateway",
+                    "<h1>The Global Gateway</h1><p>"
+                    + _rowaccount_esc(_start.get("error") or "")
+                    + "</p>").encode(), "text/html; charset=utf-8")
+                return
+            self.send_response(302)
+            self.send_header("Location", _start["authorizeUrl"])
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        elif _path == "/gateway/callback":
+            # The browser leg back from the passport office:
+            # a confirmed identity mints the door session and
+            # ensures the account's space, then lands on the
+            # door page holding its own room. A failed leg
+            # names itself on the page and mints nothing.
+            _cfg = load_config()
+            _qs = urllib.parse.parse_qs(
+                urllib.parse.urlparse(self.path).query)
+            _params = {k: v[0] for k, v in _qs.items()}
+            _identity, _err = gateway_handle_callback(_cfg, _params)
+            if _identity is None:
+                self._send(200, _gateway_page_shell(
+                    "The Global Gateway",
+                    "<h1>Sign-in did not complete</h1><p>"
+                    + _rowaccount_esc(_err)
+                    + "</p><p><a class='btn' href='/gateway'>Back to "
+                      "the door</a></p>").encode(),
+                    "text/html; charset=utf-8")
+                return
+            gateway_space_ensure(_identity)
+            _token = gateway_session_mint(_identity)
+            self.send_response(302)
+            self.send_header("Location", "/gateway")
+            self.send_header("Set-Cookie", gateway_cookie_header(_token))
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        elif _path in ("/api/gateway/status", "/api/gateway/chats",
+                       "/api/gateway/held", "/api/gateway/profile",
+                       "/api/gateway/persona") \
+                or _path.startswith("/api/gateway/held/") \
+                or _path.startswith("/api/gateway/spaces/"):
+            _gate = self._gateway_session_or_refuse()
+            if _gate is None:
+                return
+            _cfg, _sess = _gate
+            _sub = _sess["sub"]
+            _sdir = gateway_space_dir(_sub)
+            if _path == "/api/gateway/status":
+                self._send(200, gateway_status_payload(_cfg, _sess))
+            elif _path == "/api/gateway/chats":
+                self._send(200, {"ok": True,
+                                 "chats": gateway_chats_load(_sub)})
+            elif _path == "/api/gateway/profile":
+                _prof = _gateway_read_json(
+                    os.path.join(_sdir, "profile.json"), {})
+                self._send(200, {"ok": True, "profile":
+                                 _prof if isinstance(_prof, dict) else {}})
+            elif _path == "/api/gateway/persona":
+                _per = _gateway_read_json(
+                    os.path.join(_sdir, "persona.json"), {})
+                if not isinstance(_per, dict):
+                    _per = {}
+                _shards = _per.get("shards") or {}
+                self._send(200, {
+                    "ok": True, "active": _per.get("active"),
+                    "shards": [{"name": _n,
+                                "text": (_shards.get(_n) or {}).get("text")
+                                        or ""}
+                               for _n in sorted(_shards)]})
+            elif _path.startswith("/api/gateway/held/") \
+                    or _path.startswith("/api/gateway/spaces/"):
+                # No route names a space or a held file by
+                # path — the session's space is the only one
+                # this door serves (§07). Refused by name.
+                self._send(404, {"ok": False,
+                                 "error": "gateway: no held file is "
+                                          "served by path — the door "
+                                          "serves only your own space, "
+                                          "through your session"})
+            else:
+                # GET /api/gateway/held: the caller's own held
+                # set. A ?file= ask is answered ONLY from inside
+                # the caller's own held tree — a path that
+                # climbs out of it is refused by name and no
+                # other account's bytes ever ride this route.
+                _qs = urllib.parse.parse_qs(
+                    urllib.parse.urlparse(self.path).query)
+                _want = (_qs.get("file") or [""])[0]
+                if _want:
+                    _held_root = os.path.join(_sdir, "held")
+                    _rel = str(_want).replace("\\", "/").lstrip("/")
+                    _target = os.path.realpath(
+                        os.path.join(_held_root, *_rel.split("/")))
+                    if not _target.startswith(
+                            os.path.realpath(_held_root) + os.sep) \
+                            or not os.path.isfile(_target):
+                        self._send(403, {"ok": False,
+                                         "error": "gateway: that file "
+                                                  "is not in your own "
+                                                  "held set"})
+                        return
+                    with open(_target, "rb") as _f:
+                        self._send(200, _f.read(),
+                                   "application/octet-stream")
+                    return
+                _manifest = gateway_manifest_load(_sub)
+                self._send(200, {"ok": True,
+                                 "entries": _manifest["entries"],
+                                 "files": sorted(
+                                     gateway_held_files(_sub).keys())})
         elif self.path == "/api/rowaccount":
             # v0.9.2e: the Row Account link state in one answer —
             # configuration, the standing link, and any pending
@@ -65382,6 +66382,123 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
             self._send(200, github_status_payload(load_config()))
+        elif self.path == "/gateway/signout":
+            # The door's sign-out: the session RECORD is
+            # destroyed (not merely the cookie cleared), so
+            # the old cookie refuses from this moment. Signing
+            # out with no live session is a no-op, not an error.
+            try:
+                self._body()
+            except Exception:
+                pass
+            gateway_session_destroy(self.headers.get("Cookie"))
+            self._send_with_cookie(200, {"ok": True, "signedOut": True},
+                                   gateway_cookie_clear_header())
+        elif self.path in ("/api/gateway/note", "/api/gateway/chat",
+                           "/api/gateway/profile", "/api/gateway/persona",
+                           "/api/gateway/persona/shard",
+                           "/api/gateway/sync-now"):
+            # The gateway's write routes — one session gate
+            # for all of them, and the space written is
+            # always the session's own. A chatId, title or
+            # name in the body shapes CONTENT inside that
+            # space; it never routes the write (§07).
+            _gate = self._gateway_session_or_refuse()
+            if _gate is None:
+                return
+            _cfg, _sess = _gate
+            _sub = _sess["sub"]
+            _space = gateway_space_load(_sub) or gateway_space_ensure(_sess)
+            _sdir = gateway_space_dir(_sub)
+            data = self._body()
+            if self.path == "/api/gateway/note":
+                self._send(200, gateway_add_note(
+                    _space, data.get("title"), data.get("text")))
+            elif self.path == "/api/gateway/chat":
+                _text = str(data.get("text") or "")
+                if not _text.strip():
+                    self._send(400, {"ok": False,
+                                     "error": "gateway: the chat turn "
+                                              "carried no text"})
+                    return
+                self._send(200, gateway_chat_turn(_cfg, _space, _text))
+            elif self.path == "/api/gateway/profile":
+                _prof = {"name": str(data.get("name") or ""),
+                         "bio": str(data.get("bio") or ""),
+                         "updated": time.time()}
+                if data.get("callsign") is not None:
+                    _prof["callsign"] = str(data.get("callsign") or "")
+                _gateway_write_json(os.path.join(_sdir, "profile.json"),
+                                    _prof)
+                gateway_stage_sync_files(_space)
+                self._send(200, {"ok": True, "profile": _prof})
+            elif self.path == "/api/gateway/persona/shard":
+                _name = str(data.get("name") or "").strip()
+                if not _name:
+                    self._send(400, {"ok": False,
+                                     "error": "gateway: a persona shard "
+                                              "needs a name"})
+                    return
+                _per = _gateway_read_json(
+                    os.path.join(_sdir, "persona.json"), {})
+                if not isinstance(_per, dict):
+                    _per = {}
+                _shards = _per.get("shards")
+                if not isinstance(_shards, dict):
+                    _shards = {}
+                _shards[_name] = {"text": str(data.get("text") or ""),
+                                  "at": time.time()}
+                _per["shards"] = _shards
+                if "active" not in _per:
+                    _per["active"] = None
+                _gateway_write_json(os.path.join(_sdir, "persona.json"),
+                                    _per)
+                gateway_stage_sync_files(_space)
+                self._send(200, {"ok": True, "name": _name})
+            elif self.path == "/api/gateway/persona":
+                _per = _gateway_read_json(
+                    os.path.join(_sdir, "persona.json"), {})
+                if not isinstance(_per, dict):
+                    _per = {}
+                _shards = _per.get("shards")
+                if not isinstance(_shards, dict):
+                    _shards = {}
+                _active = data.get("active")
+                if _active in (None, ""):
+                    _per["active"] = None
+                elif str(_active) in _shards:
+                    _per["active"] = str(_active)
+                else:
+                    # The switch gate's refusal path: refused
+                    # BY NAME, on the same card, and the
+                    # stored active does not move.
+                    self._send(400, {"ok": False,
+                                     "error": "unknown shard: no shard "
+                                              "named '" + str(_active)
+                                              + "' is installed in this "
+                                              "space — the active shard "
+                                              "did not move"})
+                    return
+                _per["shards"] = _shards
+                _gateway_write_json(os.path.join(_sdir, "persona.json"),
+                                    _per)
+                gateway_stage_sync_files(_space)
+                self._send(200, {"ok": True, "active": _per.get("active")})
+            else:
+                # /api/gateway/sync-now: stage the account
+                # substrate into the held set; while the home
+                # stands freshly sighted, the push completes
+                # over the mesh road and the set reads
+                # delivered (the handover the sync-home door
+                # performs when the home collects it itself).
+                gateway_stage_sync_files(_space)
+                _mode = gateway_mode(_cfg, _space)
+                _delivered = False
+                if _mode == "home-online":
+                    gateway_mark_delivered(_sub)
+                    _delivered = True
+                self._send(200, {"ok": True, "mode": _mode,
+                                 "delivered": _delivered})
         elif self.path == "/api/rowaccount/settings":
             # The issuer + OAuth client id are configuration
             # values (the client id is a public identifier; the
