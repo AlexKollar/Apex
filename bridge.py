@@ -28450,6 +28450,15 @@ def gitlab_grant_start():
     sc = rowaccount_signin_config()
     if not sc["client_id"]:
         return {"ok": False, "error": "No Row Account OAuth client id is configured yet — the backup grant can't start until one is set (the Row Account card above carries the setup)."}
+    if rowaccount_client_id_mismatch(sc["client_id"]):
+        # #538's doctrine, on this road too: named at home,
+        # before any browser opens — the passport office
+        # would refuse the redirect URI, which is registered
+        # to the house app, and the refusal belongs here.
+        return {"ok": False,
+                "error": "The backup grant can't start: "
+                         + rowaccount_mismatch_error(sc["client_id"]),
+                "mismatch": True}
     link = rowaccount_link()
     if not link:
         return {"ok": False, "error": "Link your Row Account to this seat first (the card above) — the backup grant binds to the account the link names, so a grant can never land on a different Row account than the one this seat wears."}
