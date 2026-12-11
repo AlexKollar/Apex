@@ -3645,6 +3645,20 @@ MESH_TUNNEL_PUB_PATH = MESH_TUNNEL_KEY_PATH + ".pub"
 # also re-paired through the normal card check on import.
 MESH_CARDS_DIR = os.path.join(MESH_DIR, "cards")
 
+# The Global Gateway, Section 09 (Alex's ruling, 2026-12-11): a
+# node not seen for this long moves into the hidden register —
+# displayed nowhere, identity untouched — until it shows up
+# again. The PERIOD LENGTH IS THE OPERATOR'S OPEN PARAMETER:
+# this constant is the shipped default, Alex's to set (a config
+# override, mesh.nodeStaleSeconds, is honored by
+# mesh_node_stale_seconds — the design of record rules
+# everything else about the mechanism). The register's durable
+# sightings live in the seen file beside the config, NOT in the
+# peer records: config is identity, the seen file is attendance,
+# and the two never edit each other.
+MESH_NODE_STALE_SECONDS = 900
+MESH_SEEN_PATH = os.path.join(ROOT, "config", "mesh-seen.json")
+
 MESH_LOCK = threading.Lock()
 MESH_STATE = {
     # Lender side: the in-flight borrowed generation, if any. The
@@ -5128,6 +5142,16 @@ def mesh_authenticate(handler, body, request_id):
     # the door's own handlers call this, so every call is a
     # knock at the Mesh door by construction.
     peer = _mesh_authenticate(handler, body, request_id)
+    if peer is not None:
+        # Section 09: an authenticated contact IS a sighting —
+        # the node showed up, so its attendance stamp advances
+        # and it leaves the hidden register on the next payload,
+        # as itself, no re-introduction. Best-effort by design:
+        # attendance bookkeeping never fails an authentication.
+        try:
+            mesh_note_seen(peer["nodeId"], peer.get("name") or "")
+        except Exception:
+            pass
     # v0.6.11e (#313 leg 3): knocks and slate-clears key on
     # the shared client_ip() — behind a trusted proxy the
     # ledger names the visitor, not the proxy; with the
@@ -12818,6 +12842,16 @@ def mesh_probe_peer(peer, force=False):
     else:
         ok_stamp = now
     MESH_STATE["probe_cache"][peer["nodeId"]] = (now, status, "" if status is not None else err, ok_stamp)
+    if status is not None:
+        # Section 09: a successful probe is the other sighting —
+        # the durable attendance record advances here, so a node
+        # the health cadence keeps reaching never goes stale,
+        # and one that returns leaves the hidden register on the
+        # next payload without any ceremony.
+        try:
+            mesh_note_seen(peer["nodeId"], peer.get("name") or "")
+        except Exception:
+            pass
     return status, "" if status is not None else err
 
 
@@ -13947,6 +13981,187 @@ def mesh_probe_reason(kind):
     }.get(kind, "")
 
 
+# -- The hidden register of nodes (The Global Gateway, Section 09;
+# Alex's ruling, 2026-12-11) --------------------------------------
+# "If a node has not been seen in a given period of time it is
+# moved into a hidden variable that just does not get displayed
+# anywhere on the register until it shows up again. It never
+# loses its identity."
+#
+# Staleness, not deletion. The mechanism is DISPLAY-ONLY, and
+# every part of it is shaped by that sentence:
+#   * The peer record in config is identity — this mechanism
+#     never prunes, merges, or edits it (the #583 ghost-peer
+#     hygiene is a separate commission and is NOT done here).
+#   * Attendance lives in its own file, config/mesh-seen.json:
+#     {nodeId: {"lastSeen": ts, "firstKnown": ts, "name": str}}.
+#     A sighting is a successful probe (mesh_probe_peer) or an
+#     authenticated contact (mesh_authenticate) — the two ways a
+#     node actually shows up.
+#   * A hidden node remains fully operational: the health
+#     cadence iterates the CONFIG peers (never this payload), so
+#     hidden nodes are still probed, and borrow / sync / pairing
+#     paths read config exactly as before. Only display faces
+#     filter — mesh_status_payload below, and the Mesh page's
+#     health check.
+#   * Return is automatic by construction: a fresh sighting
+#     advances lastSeen, and the node is simply not in the
+#     register the next time a payload is built. No restart, no
+#     re-introduction, nothing to re-earn.
+
+_MESH_SEEN_LOCK = threading.Lock()
+_MESH_SEEN_CACHE = {"data": None}
+# nodeId -> stamp of the seen file's last write for that node:
+# sightings are frequent (every health tick, every authenticated
+# contact) and the file is small but not free, so persistence is
+# throttled to one write per node per ~30s — a firstKnown (a
+# node's first-ever sighting, or a register seeding) always
+# writes at once, because that stamp is the one that must not be
+# lost to a crash.
+_MESH_SEEN_WRITTEN = {}
+_MESH_SEEN_WRITE_EVERY = 30
+
+
+def mesh_node_stale_seconds(cfg):
+    # The ONLY reader of the staleness period: the operator's
+    # config override (mesh.nodeStaleSeconds, a positive int)
+    # when it stands, else the shipped constant. The period is
+    # Alex's open parameter — everything else about the register
+    # is ruled, this number is his to set.
+    raw = None
+    if isinstance(cfg, dict):
+        m = cfg.get("mesh")
+        if isinstance(m, dict):
+            raw = m.get("nodeStaleSeconds")
+    if raw is not None and not isinstance(raw, bool):
+        v = _mesh_int(raw, 0)
+        if v > 0:
+            return v
+    return MESH_NODE_STALE_SECONDS
+
+
+def _mesh_seen_load_locked():
+    # The seen file, read once and held in memory thereafter
+    # (the bridge is its only writer). A missing or corrupt file
+    # reads as empty — attendance starts over, identity (which
+    # lives in config, untouched) never notices. Caller holds
+    # _MESH_SEEN_LOCK.
+    if _MESH_SEEN_CACHE["data"] is not None:
+        return _MESH_SEEN_CACHE["data"]
+    data = {}
+    try:
+        with open(MESH_SEEN_PATH, "r", encoding="utf-8") as f:
+            raw = json.load(f)
+        if isinstance(raw, dict):
+            for nid, ent in raw.items():
+                if not isinstance(ent, dict):
+                    continue
+                try:
+                    last_seen = float(ent.get("lastSeen") or 0)
+                except Exception:
+                    last_seen = 0.0
+                try:
+                    first_known = float(ent.get("firstKnown") or 0)
+                except Exception:
+                    first_known = 0.0
+                data[str(nid)] = {"lastSeen": last_seen,
+                                  "firstKnown": first_known,
+                                  "name": str(ent.get("name") or "")}
+    except Exception:
+        data = {}
+    _MESH_SEEN_CACHE["data"] = data
+    return data
+
+
+def _mesh_seen_save_locked(data):
+    # Persist the whole seen file (it holds one small record per
+    # paired node). Returns True when the write landed. Caller
+    # holds _MESH_SEEN_LOCK.
+    try:
+        _atomic_write(MESH_SEEN_PATH, _json_bytes(data))
+        return True
+    except Exception:
+        return False
+
+
+def mesh_note_seen(node_id, name=""):
+    # Record a sighting: firstKnown is set ONCE, at the first
+    # sighting, and never moves; lastSeen advances on every
+    # sighting. The write is throttled per node (see
+    # _MESH_SEEN_WRITTEN) unless the sighting mints a firstKnown.
+    # Never raises — attendance must not break the probe or the
+    # authentication that noticed the node.
+    nid = str(node_id or "")
+    if not nid:
+        return
+    now = time.time()
+    try:
+        with _MESH_SEEN_LOCK:
+            data = _mesh_seen_load_locked()
+            ent = data.get(nid)
+            is_new = ent is None
+            if is_new:
+                ent = {"lastSeen": now, "firstKnown": now,
+                       "name": str(name or "")}
+                data[nid] = ent
+            else:
+                ent["lastSeen"] = now
+                if not ent.get("firstKnown"):
+                    ent["firstKnown"] = now
+                    is_new = True
+                if name:
+                    ent["name"] = str(name)
+            if is_new or now - _MESH_SEEN_WRITTEN.get(nid, 0.0) >= _MESH_SEEN_WRITE_EVERY:
+                if _mesh_seen_save_locked(data):
+                    _MESH_SEEN_WRITTEN[nid] = now
+    except Exception:
+        pass
+
+
+def mesh_hidden_register(cfg=None):
+    # The hidden register itself: {nodeId: {"name", "lastSeen",
+    # "firstKnown"}} for every CONFIG peer whose effective
+    # last-seen is older than the staleness period. Effective
+    # last-seen is lastSeen, else firstKnown — and a peer with
+    # no attendance record at all is seeded one HERE, with
+    # firstKnown = now, persisted through the seen file: a peer
+    # the operator just added is therefore VISIBLE (its
+    # firstKnown is this moment), while a ghost added long ago
+    # and never seen — its record seeded by an earlier register
+    # computation — hides once the period passes. Seeding is the
+    # register's only write, and it writes attendance only: the
+    # peer record itself is never touched.
+    if cfg is None:
+        cfg = load_config()
+    stale = mesh_node_stale_seconds(cfg)
+    now = time.time()
+    hidden = {}
+    with _MESH_SEEN_LOCK:
+        data = _mesh_seen_load_locked()
+        seeded = []
+        for p in mesh_settings(cfg)["borrow"]["peers"]:
+            nid = p["nodeId"]
+            if not nid:
+                continue
+            ent = data.get(nid)
+            if ent is None:
+                ent = {"lastSeen": 0.0, "firstKnown": now,
+                       "name": p["name"]}
+                data[nid] = ent
+                seeded.append(nid)
+            last = ent.get("lastSeen") or ent.get("firstKnown") or now
+            if now - last > stale:
+                hidden[nid] = {
+                    "name": ent.get("name") or p["name"],
+                    "lastSeen": ent.get("lastSeen") or 0.0,
+                    "firstKnown": ent.get("firstKnown") or now,
+                }
+        if seeded and _mesh_seen_save_locked(data):
+            for nid in seeded:
+                _MESH_SEEN_WRITTEN[nid] = now
+    return hidden
+
+
 def mesh_status_payload(cfg, via_dhd=False):
     # The /api/status mesh section and the Settings card's state:
     # metadata only — state, peers, balances. No content, ever.
@@ -13969,7 +14184,15 @@ def mesh_status_payload(cfg, via_dhd=False):
     balances = mesh_balances()
     peers = []
     now = time.time()
+    # Section 09: the hidden register is excluded HERE, at the
+    # register's face — this payload is what the side list, the
+    # Mesh page and the Servers row all render, so a stale node
+    # appears on none of them. Its config record, its balance
+    # and its probing are untouched; only the display goes.
+    hidden = mesh_hidden_register(cfg)
     for p in ms["borrow"]["peers"]:
+        if p["nodeId"] in hidden:
+            continue
         b = balances.get(p["nodeId"], {"lentSec": 0.0, "borrowedSec": 0.0, "lastTs": 0})
         cache = MESH_STATE["probe_cache"].get(p["nodeId"])
         reachable = None
@@ -14390,7 +14613,14 @@ def mesh_health_check(cfg):
     # Peers: the pin this machine HOLDS vs the certificate the
     # peer actually PRESENTS \u2014 then, when the identity matches,
     # the signature stage.
+    # Section 09: this check renders nearly verbatim on the Mesh
+    # page, so it is a register face like the status payload —
+    # hidden (stale) nodes are excluded here too. The check is a
+    # display; the nodes' probing and borrowing never read it.
+    _hidden = mesh_hidden_register(cfg)
     for peer in ms["borrow"]["peers"]:
+        if peer["nodeId"] in _hidden:
+            continue
         ent = {"name": peer["name"], "nodeId": peer["nodeId"], "short": peer["nodeId"][:12],
                "pinnedFingerprint": peer["certFingerprint"], "presentedFingerprint": "",
                "stage": "", "verdict": "", "authOk": None, "verdictText": "",
@@ -14526,8 +14756,12 @@ def mesh_health_check(cfg):
     # exactly that rather than rounding the road up to whole.
     out["relay"] = []
     for dest in ms["borrow"]["peers"]:
+        if dest["nodeId"] in _hidden:
+            continue
         for relay in ms["borrow"]["peers"]:
             if relay["nodeId"] == dest["nodeId"]:
+                continue
+            if relay["nodeId"] in _hidden:
                 continue
             if dest["nodeId"] not in (relay.get("relayCarryTo") or []):
                 continue
