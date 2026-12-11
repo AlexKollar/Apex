@@ -15797,16 +15797,39 @@ def gateway_page_html(cfg, session=None, error=""):
                 "it.</p></div>")
         return _gateway_page_shell("The PeT — Nocturne Row's Global Gateway", body)
     if not session:
+        # The login face, dressed in the DHD door's own design
+        # language (Alex's design bar, 2026-12-11 ~03:33 EST:
+        # "a really killer login screen like what we had for
+        # the DHD screen"): the gate page's centered card over
+        # the starfield, the dial ring as centerpiece — the
+        # PeT IS an instance of that dial, so it wears the
+        # glyph itself — the letterspaced wordmark, the
+        # powered line, the doorline, the knock line naming
+        # this PeT, the full-width gradient action as the
+        # entry ritual, and the gate's tinted error box (the
+        # card shakes, as the gate's does). The copy on it is
+        # the PeT's: the instanced framing over the linking
+        # bridge. See _gateway_login_shell.
         err = ""
         if error:
-            err = ("<div class='error' role='alert'>"
-                   "<h2>Sign-in did not complete</h2><p>"
+            err = ("<div class='err' role='alert'>"
+                   "<p class='err-title'>Sign-in did not "
+                   "complete</p><p>"
                    + _rowaccount_esc(error) + "</p>"
                    "<p>Nothing was signed in. You can try the door "
                    "again below.</p></div>")
-        body = ("<div class='mark' aria-hidden='true'>PeT</div>"
-                "<h1>The PeT</h1>"
-                "<p class='kicker'>Nocturne Row's Global Gateway</p>"
+        knock = ""
+        if gs["publicDomain"]:
+            knock = ("<p class='knock'>"
+                     + _rowaccount_esc(gs["publicDomain"]) + "</p>")
+        body = ("<div class='ring-wrap'>"
+                + _gate_ring_svg()
+                + "</div>"
+                "<h1 class='word'>PeT</h1>"
+                "<p class='powered'>Powered by Navi</p>"
+                "<p class='doorline'>Nocturne Row's Global Gateway"
+                " · Dial-Home Device, instanced</p>"
+                + knock +
                 "<p class='lede'>This PeT is your own instance of "
                 "the Apex DHD — the Row's one gateway door, "
                 "instanced for you, bound to your Row account and "
@@ -15818,15 +15841,15 @@ def gateway_page_html(cfg, session=None, error=""):
                 "you enter, but your own instance of it, opening "
                 "only onto your own space.</p>"
                 + err +
-                "<div class='card'><h2>Sign in</h2>"
+                "<p class='sect'>Sign in</p>"
                 "<p><a class='btn primary' href='/gateway/signin'>"
                 "Sign in with your Row account</a></p>"
-                "<p class='dim'>The PeT never asks for your "
+                "<p class='hint'>The PeT never asks for your "
                 "password and never sees it: sign-in happens at "
                 "the house passport office, and this door only "
                 "receives the word that you are who the office "
-                "says you are.</p></div>"
-                "<div class='card'><h2>How the link answers</h2>"
+                "says you are.</p>"
+                "<p class='sect'>How the link answers</p>"
                 "<ul class='modes'>"
                 "<li><span class='live' aria-hidden='true'></span>"
                 "<b>Routed home:</b> when your own Rowhouse "
@@ -15839,11 +15862,11 @@ def gateway_page_html(cfg, session=None, error=""):
                 "the link is parked here, Navi at the door "
                 "answers meanwhile, and your work is held "
                 "under your account — until your OS comes back "
-                "for it and takes it home.</li></ul></div>"
-                "<p class='dim'>The gateway only ever routes an "
+                "for it and takes it home.</li></ul>"
+                "<p class='hint'>The gateway only ever routes an "
                 "account to its own instance and its own space. "
                 "No one reaches across.</p>")
-        return _gateway_page_shell("The PeT — Nocturne Row's Global Gateway", body)
+        return _gateway_login_shell(body, shake=bool(error))
     space = gateway_space_load(session["sub"]) or {}
     mode = gateway_mode(cfg, space)
     live = "<span class='live'></span>" if mode == "home-online" else ""
@@ -15964,6 +15987,60 @@ def _gateway_page_shell(title, body):
             "h1{font-size:24px}.btn.primary{display:block;"
             "text-align:center}}"
             "</style><main>" + body + "</main></html>")
+
+
+def _gateway_login_shell(body, shake=False):
+    # The PeT login screen's shell — the DHD gate page's own
+    # shell, shared on purpose (Alex's design bar, 2026-12-11):
+    # the gate's stylesheet (_GATE_CSS) verbatim — the deep
+    # field with its radial glows, the fixed starfield, the
+    # centered glass card with the cyan edge and glow, the
+    # slowly turning dial (body class door-dhd, the DHD
+    # door's own motion), the tinted .err box — plus the
+    # PeT's own additions in the same language: the lede, the
+    # letterspaced section lines (the gate's label treatment),
+    # the sign-in action as the gate's full-width gradient
+    # button (an <a> wearing the button's dress — the entry
+    # ritual is the knock), and the two mode lines. Self-
+    # contained like the gate: inline everything, no external
+    # asset.
+    extra = (
+        ".card{max-width:440px}"
+        ".lede{margin:14px 0 0;font-size:13px;line-height:1.65;"
+        "color:#c8d6e2;text-align:center}"
+        ".sect{margin:18px 0 0;text-align:center;font-size:11px;"
+        "letter-spacing:.2em;color:#9fb3c8;text-transform:uppercase}"
+        "a.btn{display:block;margin-top:12px;padding:14px;"
+        "min-height:54px;font-size:16px;font-weight:700;"
+        "text-align:center;text-decoration:none;color:#08131c;"
+        "background:linear-gradient(120deg,#22d3ee,#f471b5);"
+        "border:0;border-radius:8px}"
+        "a.btn:focus-visible{outline:none;"
+        "box-shadow:0 0 0 3px rgba(34,211,238,.28),"
+        "0 0 20px rgba(34,211,238,.30)}"
+        ".err p{margin:6px 0}"
+        ".err-title{font-weight:700;letter-spacing:.14em;"
+        "text-transform:uppercase;font-size:12px}"
+        ".modes{list-style:none;margin:10px 0 0;padding:0}"
+        ".modes li{margin:10px 0;line-height:1.55;font-size:13px;"
+        "color:#c8d6e2}"
+        ".live{display:inline-block;width:9px;height:9px;"
+        "border-radius:50%;background:#2dd4bf;"
+        "vertical-align:middle;margin-right:8px}"
+        ".heldot{display:inline-block;width:9px;height:9px;"
+        "border:2px solid #9fb3c8;margin-right:8px;"
+        "vertical-align:middle}"
+    )
+    return ("<!DOCTYPE html><html lang='en'><head>"
+            "<meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width, "
+            "initial-scale=1'>"
+            "<title>The PeT — Nocturne Row's Global Gateway</title>"
+            "<style>" + _GATE_CSS + extra + "</style></head>"
+            "<body class='door-dhd'>"
+            + _gate_stars_svg()
+            + "<main class='" + ("card shake" if shake else "card")
+            + "'>" + body + "</main></body></html>")
 
 
 def _gateway_own_sub():

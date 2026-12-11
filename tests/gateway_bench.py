@@ -535,9 +535,17 @@ def main():
     check("8: the PeT collects no credential — no password field, no form on the login screen",
           "type='password'" not in text and 'type="password"' not in text
           and "<form" not in text)
-    check("8: the screen is viewport-correct with 44px targets and a visible focus rule (structural)",
-          "width=device-width" in text and "min-height:44px" in text
-          and ":focus-visible" in text and "max-width:560px" in text)
+    check("8: the screen wears the DHD door's design language — the dial ring centerpiece over the gate's starfield",
+          "ring-wrap" in text and "class='ring'" in text
+          and "Apex dial ring" in text and "class='stars'" in text
+          and "door-dhd" in text)
+    check("8: the screen shares the gate page's tokens — Powered by Navi, the gradient action, the gate stylesheet's field",
+          "Powered by Navi" in text
+          and "linear-gradient(120deg,#22d3ee,#f471b5)" in text
+          and "#04060d" in text)
+    check("8: the screen is viewport-correct with 44px+ targets and a visible focus rule (structural)",
+          "width=device-width" in text and "min-height:54px" in text
+          and ":focus-visible" in text and "max-width:440px" in text)
     # The error state, by name: point the issuer at a dead
     # port and ask the door to start a sign-in — the login
     # screen itself must name the failure, not dead-end.
