@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bench for v0.11.5e — "Jack In": the PET theme + layout
-(#642, Roadmap Chapter 101).
+(#642, Roadmap Chapter 102).
 
 Fidelity: three levels, house style.
 
