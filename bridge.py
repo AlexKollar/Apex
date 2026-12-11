@@ -16280,9 +16280,28 @@ def gateway_ui_status_payload(cfg, session):
     # it: no sudo, no updater, no door/mesh administration.
     base = gateway_status_payload(cfg, session)
     mode = base.get("mode") or "home-offline"
+    # The payload must speak the dashboard's own status
+    # dialect, or the page paints a lie from true facts
+    # (field defect, 2026-12-11): presenceState() reads
+    # engine.effective.state against its own enum
+    # (local-serving / mesh-serving / mesh-joining /
+    # mesh-down / none) and renderStatus() reads the
+    # top-level llamafile_reachable / modelState keys.
+    # This composition originally answered state "ready"
+    # — a word in neither vocabulary — with the engine
+    # up and answering, so the door painted "her model
+    # is disconnected" over a healthy engine and the
+    # chat treated every line as a shell command. The
+    # states below are the enum's own: the server engine
+    # serving this door is local to the bridge serving
+    # the page; the home engine answering through the
+    # door rides the borrow road, as a Mesh lender does.
+    # The via and the detail keep the distinction the
+    # enum cannot carry.
     if mode == "home-online":
+        alive = True
         engine = {"via": "home",
-                  "effective": {"state": "ready",
+                  "effective": {"state": "mesh-serving",
                                 "detail": "Your home Navi answers "
                                           "through the door."}}
     else:
@@ -16294,7 +16313,8 @@ def gateway_ui_status_payload(cfg, session):
         except Exception:
             alive = False
         engine = {"via": "server",
-                  "effective": {"state": "ready" if alive else "down",
+                  "effective": {"state": "local-serving" if alive
+                                else "down",
                                 "detail": "The server Navi holds "
                                           "the door while your home "
                                           "is dark." if alive else
@@ -16306,6 +16326,8 @@ def gateway_ui_status_payload(cfg, session):
             "versionStatus": app_version_status(cfg),
             "bridge": BRIDGE_BUILD,
             "buildSeq": SHIPPED_BUILD_SEQ,
+            "llamafile_reachable": alive,
+            "modelState": "ready" if alive else "unreachable",
             "seat": {"account": "gateway:" + str(session.get("sub") or ""),
                      "name": session.get("name")
                              or session.get("username") or ""},
@@ -16321,18 +16343,42 @@ def gateway_ui_status_payload(cfg, session):
 _GATEWAY_UI_MARKER_JS = (
     "document.addEventListener('DOMContentLoaded', function () {"
     "try {"
-    "var nav = document.getElementById('nav');"
-    "if (!nav || document.getElementById('gw-signout')) return;"
+    "var place = function () {"
+    "if (document.getElementById('gw-signout')) return;"
+    "var inner = document.querySelector("
+    "'#nav-children-utilities .nav-children-inner');"
+    "if (!inner) return;"
     "var f = document.createElement('form');"
     "f.id = 'gw-signout'; f.method = 'post';"
     "f.action = '/gateway/signout';"
-    "f.style.cssText = 'margin-left:auto;padding:6px 10px;';"
+    "f.style.display = 'contents';"
     "var b = document.createElement('button');"
-    "b.type = 'submit'; b.textContent = 'Sign out of the PeT';"
-    "b.style.cssText = 'background:none;border:1px solid "
-    "currentColor;color:inherit;font:inherit;font-size:11px;"
-    "padding:4px 8px;cursor:pointer;';"
-    "f.appendChild(b); nav.appendChild(f);"
+    "b.type = 'submit'; b.id = 'nav-child-utilities-SignOut';"
+    "b.className = 'nav-child';"
+    "b.setAttribute('aria-label', 'Sign out of the PeT');"
+    "b.innerHTML = '<span class=\\'ic\\'><svg aria-hidden=\\'true\\' "
+    "focusable=\\'false\\' width=\\'16\\' height=\\'16\\' "
+    "viewBox=\\'0 0 24 24\\' fill=\\'none\\' stroke=\\'currentColor\\' "
+    "stroke-width=\\'2\\' stroke-linecap=\\'round\\' "
+    "stroke-linejoin=\\'round\\'><path d=\\'M9 21H5a2 2 0 0 1-2-2V5a2 "
+    "2 0 0 1 2-2h4\\'/><polyline points=\\'16 17 21 12 16 7\\'/>"
+    "<line x1=\\'21\\' y1=\\'12\\' x2=\\'9\\' y2=\\'12\\'/></svg></span>"
+    "<span class=\\'lbl\\'>Sign out of the PeT</span>"
+    "<span class=\\'nav-tip\\' aria-hidden=\\'true\\'>"
+    "Sign out of the PeT</span>';"
+    "b.style.transitionDelay = '275ms';"
+    "f.appendChild(b); inner.appendChild(f);"
+    "};"
+    "place();"
+    "if (typeof window.render === 'function' "
+    "&& !window.__gwSignoutPlace) {"
+    "var orig = window.render;"
+    "window.render = function () {"
+    "var r = orig.apply(this, arguments);"
+    "try { place(); } catch (e) {}"
+    "return r; };"
+    "window.__gwSignoutPlace = true;"
+    "}"
     "} catch (e) {}"
     "});")
 
@@ -16410,7 +16456,7 @@ def gateway_ui_shell_html(cfg, session):
               + " through the PeT door (the gateway mount) -->\n")
     name = str(session.get("name") or session.get("username") or "")
     if name and '"operatorName":""' in html:
-        html = html.replace('"operatorName":"',
+        html = html.replace('"operatorName":""',
                             '"operatorName":' + json.dumps(name), 1)
     html = _stamp_served_settings(html)
     if "<head>" in html:
@@ -16436,8 +16482,9 @@ def gateway_ui_shell_html(cfg, session):
               "// dashboard is scoped to the signed-in Row\n"
               "// account's own instance-space. The marker names\n"
               "// the account and the mode; the sign-out is the\n"
-              "// door's own, appended into the nav — the app\n"
-              "// carries no gateway sign-out of its own.\n"
+              "// door's own, seated in the nav's Utilities\n"
+              "// group (the operator's ruling, 2026-12-11) —\n"
+              "// the app carries no gateway sign-out of its own.\n"
               "window.NAVI_GATEWAY = " + json.dumps(marker) + ";\n"
               + _GATEWAY_UI_MARKER_JS + "\n</script>\n")
     anchor = "<!-- The dashboard's scripts"

@@ -264,6 +264,24 @@ function fetchGithub(thenRender) {
   var attempt = 0;
   var run = function () {
     fetchJsonBounded("/api/github").then(function (j) {
+      // A 200 answer is not necessarily a state (field
+      // defect, 2026-12-11): through the PeT door the
+      // namespace answers this surface with its named
+      // refusal ({ok: false, error: …}), and installing
+      // that object as the state crashed the Settings
+      // builder on gh.backupItems. A state carries its
+      // shape — backupItems an array — or it is a named
+      // load failure, painted on the card in the refusal's
+      // own words. The seam is deliberate: the day a door
+      // backup surface exists (the GitLab build), it
+      // answers in this shape and the tab lights up
+      // unchanged; nothing GitHub-shaped is presumed here.
+      if (!j || !Array.isArray(j.backupItems)) {
+        githubFetching = false;
+        if (!githubState) githubLoadError = (j && j.error) || "The GitHub state answer carried no state shape — it was not installed as state.";
+        settle();
+        return;
+      }
       githubState = j; githubFetching = false; githubLoadError = "";
       settle();
     }).catch(function () {

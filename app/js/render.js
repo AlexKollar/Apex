@@ -785,7 +785,14 @@ function render() {
     h += "<div id='memlist'>" + (herMem.length ? herMem.map(function (x) { return "<div class='card'>" + esc(x.m.t) + " <span class='mono' style='color:var(--dim);font-size:11px'>" + esc(MEMORY_ORIGIN_LABELS[x.m.o] || "From chat — her call") + "</span> <button class='ghost' data-del='" + x.i + "'>Forget</button></div>"; }).join("") : "<p style='color:var(--dim);font-size:12px'>Nothing here yet — what she saves on her own call in chat will land here.</p>") + "</div>";
     }
     if (settingsTab === "github") {
-      if (!githubState && !githubFetching) fetchGithub(true);
+      // The latched terminal failure is not refired by a
+      // render (2026-12-11): a shapeless answer — the
+      // door's named refusal — leaves the state null
+      // forever, so an unguarded refire spun the tab on
+      // "Loading…" and kept clearing the very error the
+      // card exists to paint. The card's Retry is the
+      // explicit act that asks again.
+      if (!githubState && !githubFetching && !githubLoadError) fetchGithub(true);
       h += githubSettingsHtml();
     }
     if (settingsTab === "system") h += "<div class='card'><h3>Installed commands · autocomplete</h3>";
