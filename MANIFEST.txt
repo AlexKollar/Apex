@@ -15,7 +15,7 @@
 # itself).
 #
 # Format: <path><TAB><class><TAB><sha256>
-CHANGELOG.md	package-only	39d6bc5421004095a39f09816a2902abcf902ec2654a9f6e25c3d2e85746e33a
+CHANGELOG.md	package-only	f161d89a06284873bbec29b6f5fe812bbd75d0b10158cb5a30aedbf95f8a74dc
 MANIFEST.txt	payload	-
 README.md	package-only	ebfede3d5589afd0d61c84218fc0074533e5e6c1268ecf9effd6287f2bac005b
 VERSION	payload	d19da64177a95bdd620ef787dd5c1be80b4497a568ee55ba561db08720ab40f7
@@ -36,7 +36,7 @@ app/js/chats.js	payload	7ef552b53187f4dd84ede2dc50351029fc2f2c934237646b0797a1d4
 app/js/commands.js	payload	9b7a61df65e5a32737b6e23f12f67d3d379383b86b89afdf26afcd661b881c26
 app/js/config.js	payload	d308f03ff9c7ff8c257e43f757d3427088fbcc584e9d9d08ea27816c21c7e45b
 app/js/deck.js	payload	2388be21c7d61262b26cdbf372f9121db66adbe9836cb4b870bab87a18922fc7
-app/js/docs-pages.js	payload	3d196d2a8d4afa1d787f2765d0b9862f6def168bb1a1ec32a300ad8aa501e5f8
+app/js/docs-pages.js	payload	3bd07f639b51f149993768f4c7fe7d77c1ac40db90268fdbaf7b61bd1f9d63e5
 app/js/docs-shell.js	payload	ec1d235ffaa8ea767d5812dbc7b666a4fc8f3a2004dc12b3292f314de658e37f
 app/js/doors.js	payload	c6daf91168ac95cb9e01da0cf0b0012dd3ad2241a882375a2f495becb4bba8a3
 app/js/dossier-seraph.js	payload	40084a16ef109dd66f579a33d4dc331478d87d94ff2c66781f6a03fc64cf7f70
@@ -55,7 +55,7 @@ app/js/mesh-status.js	payload	bc95242f9bb3618cd91f5f9c2266eee8de4447c8f70d84c20b
 app/js/newswire.js	payload	e25055a8fc3d7440c91b20d9ccafb3b2cce6e996e266139396427e9dc8c29ca6
 app/js/notifications.js	payload	724df991ed6a9ea5204ab5cf2f56d1264b17255f9dbba409a9d42a2b835803e2
 app/js/render.js	payload	24afc65f82e49dc945335364957194d5cf668d10da6c623958af30e9539c14ea
-app/js/pet.js	payload	e89500fe7c28aa53352ff2de578a74a31e8a923bdeccd360a15a1e94a1bd9cbc
+app/js/pet.js	payload	ace7f2322ad4030fb7afb843781d6060f6d7af952b6244d2cb2829107f9dc2b1
 app/js/row-media.js	payload	c7e04cdf1c86585be75485970978282ee67ed285ef5245b48aca64935886d347
 app/js/rows-own.js	payload	da554e1e279bcd5f069d0bdedff4e4413b67f93e88466f334cde721398e867a5
 app/js/seat-sync.js	payload	6613dd6ce4288c5bcd442aa1a0b023a9a579ff52a52b2853c0aeb6d3badec866
