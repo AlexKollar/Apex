@@ -15504,6 +15504,11 @@ def gateway_stage_sync_files(space):
     if isinstance(chats, dict):
         gateway_held_stage_file(sub, "sync/gateway-chats.json",
                                 _json_bytes(chats), "chat", "door conversation")
+    uichats = _gateway_read_json(os.path.join(sdir, "uichats.json"))
+    if isinstance(uichats, dict):
+        gateway_held_stage_file(sub, "sync/gateway-uichats.json",
+                                _json_bytes(uichats), "chats",
+                                "the account's chats in Apex")
 
 
 def gateway_held_files(sub):
@@ -15605,24 +15610,21 @@ def gateway_chats_load(sub):
     return data
 
 
-def gateway_chat_turn(cfg, space, text):
-    # One door conversation turn. The mode names the road:
-    # home-online rides the Mesh borrow to the home Navi
-    # first (the Rowhouse promise — a borrowed engine is a
-    # full Navi); home-offline is answered by the SERVER
-    # copy of Navi on this bridge. Either way the turn is
-    # appended to the space's conversation and the
-    # conversation is staged for sync-home: the mothership
-    # holds the conversation until the home instance takes
-    # it home (§06).
+def _gateway_compose(cfg, space, history):
+    # The one composition core behind every answer at the
+    # door (v0.11.4e factored it out of gateway_chat_turn so
+    # the door API and the Apex UI at the door compose the
+    # same way): the space's persona rides the system line
+    # (the active shard's text under the door's own framing),
+    # the mode names the road — home-online rides the Mesh
+    # borrow to the home Navi first (the Rowhouse promise —
+    # a borrowed engine is a full Navi); home-offline is
+    # answered by the SERVER copy of Navi on this bridge.
+    # history is [{role, content}] with no system entry.
+    # Returns (reply, via, mode); an empty reply with via
+    # "unavailable: …" names an engine that could not answer.
     sub = space["sub"]
-    chats = gateway_chats_load(sub)
     mode = gateway_mode(cfg, space)
-    chats["turns"].append({"role": "user", "text": text,
-                           "at": time.time(), "mode": mode})
-    history = [{"role": ("assistant" if t.get("role") == "navi" else "user"),
-                "content": str(t.get("text") or "")}
-               for t in chats["turns"][-12:]]
     persona = _gateway_read_json(
         os.path.join(gateway_space_dir(sub), "persona.json"))
     shard_text = ""
@@ -15635,7 +15637,7 @@ def gateway_chat_turn(cfg, space, text):
               "own instance takes the conversation home.")
     if shard_text:
         system += "\n\n" + shard_text
-    messages = [{"role": "system", "content": system}] + history
+    messages = [{"role": "system", "content": system}] + list(history)
     reply, via = "", "server"
     if mode == "home-online":
         try:
@@ -15653,10 +15655,30 @@ def gateway_chat_turn(cfg, space, text):
         except Exception as e:
             reply = ""
             via = "unavailable: %s" % e
+    return reply, via, mode
+
+
+def gateway_chat_turn(cfg, space, text):
+    # One door conversation turn. Either way the turn is
+    # appended to the space's conversation, mirrored into
+    # the UI store's door chat (the same talk, in Apex's
+    # own record shape), and the conversation is staged
+    # for sync-home: the mothership holds the conversation
+    # until the home instance takes it home (§06).
+    sub = space["sub"]
+    chats = gateway_chats_load(sub)
+    mode = gateway_mode(cfg, space)
+    chats["turns"].append({"role": "user", "text": text,
+                           "at": time.time(), "mode": mode})
+    history = [{"role": ("assistant" if t.get("role") == "navi" else "user"),
+                "content": str(t.get("text") or "")}
+               for t in chats["turns"][-12:]]
+    reply, via, mode = _gateway_compose(cfg, space, history)
     chats["turns"].append({"role": "navi", "text": reply,
                            "at": time.time(), "mode": mode, "via": via})
     _gateway_write_json(os.path.join(gateway_space_dir(sub), "chats.json"),
                         chats)
+    gateway_uichats_append_door_turn(sub, text, reply)
     gateway_stage_sync_files(space)
     return {"ok": True, "reply": reply, "mode": mode, "via": via}
 
@@ -15873,6 +15895,17 @@ def gateway_page_html(cfg, session=None, error=""):
                 "account to its own instance and its own space. "
                 "No one reaches across.</p>")
         return _gateway_login_shell(body, shake=bool(error))
+    # A session stands (v0.11.4e): the door page itself is
+    # never the room anymore — GET /gateway redirects a
+    # signed-in visitor into Apex at /gateway/app before
+    # this function is asked, and this face is the no-
+    # redirect fallback: the word that you are signed in,
+    # and the way through, in the door's own dress. The
+    # v0.11.1e door-conversation room that stood here is
+    # superseded (Mesh slate Item 3, Alex 2026-12-11: "The
+    # pet should be apex once you login"); the door API it
+    # drove (/api/gateway/chat, /note, /status, …) stands
+    # as shipped.
     space = gateway_space_load(session["sub"]) or {}
     mode = gateway_mode(cfg, space)
     live = "<span class='live'></span>" if mode == "home-online" else ""
@@ -15884,51 +15917,15 @@ def gateway_page_html(cfg, session=None, error=""):
         "<p class='kicker'>Nocturne Row's Global Gateway</p>"
         "<p>Signed in as <b>" + who + "</b> · mode: <b>" + mode + "</b> "
         + live + "</p>"
-        "<div class='card'><h2>Talk to Navi</h2>"
-        "<div id='gw-log' aria-live='polite'></div>"
-        "<div class='row'><input id='gw-text' type='text' "
-        "placeholder='Say it here — she answers at the door' "
-        "aria-label='Say it here'><button class='btn' id='gw-send'>"
-        "Send</button></div>"
-        "<p class='dim' id='gw-mode'></p></div>"
-        "<div class='card'><h2>Leave work at the door</h2>"
-        "<div class='row'><input id='gw-note-title' type='text' "
-        "placeholder='Note title' aria-label='Note title'></div>"
-        "<div class='row'><input id='gw-note-text' type='text' "
-        "placeholder='The note itself — held until your instance "
-        "returns' aria-label='Note text'>"
-        "<button class='btn' id='gw-note-send'>Hold it</button></div>"
-        "<p class='dim' id='gw-held'></p></div>"
+        "<div class='card'><h2>Behind this door is Apex</h2>"
+        "<p class='dim'>You are signed in. Your Apex — your "
+        "chats, your persona, your held work, Navi answering "
+        "from your home when it stands and from the server "
+        "while it doesn't — is through the door.</p>"
+        "<p><a class='btn primary' href='/gateway/app'>"
+        "Open your Apex</a></p></div>"
         "<form method='post' action='/gateway/signout'>"
-        "<button class='btn ghost' type='submit'>Sign out</button></form>"
-        "<script>"
-        "var log=document.getElementById('gw-log');"
-        "function line(who,text){var p=document.createElement('p');"
-        "p.innerHTML='<b></b> ';p.querySelector('b').textContent=who;"
-        "p.appendChild(document.createTextNode(text));log.appendChild(p);}"
-        "function held(){fetch('/api/gateway/status').then(function(r){"
-        "return r.json();}).then(function(j){"
-        "document.getElementById('gw-held').textContent='Held for "
-        "sync-home: '+(j.held?j.held.files:0)+' file(s), mode '+j.mode+'.';"
-        "document.getElementById('gw-mode').textContent='Mode: '+j.mode"
-        "+(j.lastHomeSync?' · last sync home '+new Date("
-        "j.lastHomeSync*1000).toLocaleString():'');}).catch(function(){});}"
-        "document.getElementById('gw-send').onclick=function(){"
-        "var t=document.getElementById('gw-text');var v=t.value;"
-        "if(!v)return;t.value='';line('You: ',v);"
-        "fetch('/api/gateway/chat',{method:'POST',headers:{'Content-Type':"
-        "'application/json'},body:JSON.stringify({text:v})}).then("
-        "function(r){return r.json();}).then(function(j){"
-        "line('Navi: ',j.reply||j.error||'');held();});};"
-        "document.getElementById('gw-note-send').onclick=function(){"
-        "var ti=document.getElementById('gw-note-title'),"
-        "te=document.getElementById('gw-note-text');"
-        "fetch('/api/gateway/note',{method:'POST',headers:{'Content-Type':"
-        "'application/json'},body:JSON.stringify({title:ti.value,"
-        "text:te.value})}).then(function(r){return r.json();}).then("
-        "function(j){ti.value='';te.value='';held();});};"
-        "held();"
-        "</script>")
+        "<button class='btn ghost' type='submit'>Sign out</button></form>")
     return _gateway_page_shell("The PeT — Nocturne Row's Global Gateway", body)
 
 
@@ -16047,6 +16044,408 @@ def _gateway_login_shell(body, shake=False):
             + _gate_stars_svg()
             + "<main class='" + ("card shake" if shake else "card")
             + "'>" + body + "</main></body></html>")
+
+
+# ── Apex itself, behind the door (v0.11.4e) ─────────────
+# Mesh slate Item 3 (Alex, 2026-12-11: "The pet should be
+# apex once you login"). The PeT is the door, not the
+# destination: past sign-in, the visitor is in APEX — the
+# real dashboard, served whole under the gateway mount
+# (/gateway/app), its API calls answered by a scoped
+# namespace (/api/gateway/ui/*) whose every route resolves
+# its space from the session's sub alone.
+#
+# The composition, by the safest reading of the slate's
+# open questions (build-v0.11.4e/design.md):
+#   * The gateway cookie stays a DOOR credential. Seat
+#     resolution never reads it (unchanged); the seat API
+#     at /api/* is never dispatched to for a gateway-UI
+#     request, and no gateway-UI route touches a seat
+#     store. Composition is by namespace and serving
+#     layer, never by credential.
+#   * The held-mode surface set is the account's own:
+#     status, chat, chats, persona, shards, profile, held
+#     — each in the dashboard's own protocol shapes, so
+#     the real UI runs unmodified. Everything else in the
+#     namespace answers a NAMED refusal as 200 {ok: false}
+#     — never 403 (the dashboard's gateGuard reloads the
+#     page on any 403; an out-of-surface poll would loop
+#     it) and never a seat dispatch. The one 403 in the
+#     namespace is the session gate's own, which composes
+#     with gateGuard into a clean bounce to the login
+#     screen.
+#   * Routed mode: the home Navi answers through the
+#     door over the borrow road and the space's record
+#     syncs home. The Mesh has no HTTP-tunnel road (the
+#     peer tunnel is an SSH backup road), so the
+#     mothership serves the UI chrome — the same build
+#     every Apex instance serves — and the account's own
+#     instance answers behind it. A byte-for-byte proxy
+#     of the home bridge's serving is a different build,
+#     named in the design, not smuggled into this one.
+
+GATEWAY_UI_PREFIX = "/api/gateway/ui"
+GATEWAY_UI_SURFACES = ("status", "chat", "chats", "persona",
+                       "shards", "profile", "held")
+
+
+def gateway_ui_refusal(route):
+    # The namespace's answer to a surface that does not
+    # exist at the door: named, in the seat's own
+    # unavailable-surface convention (200, ok: false), so
+    # the dashboard shows the refusal in its own error
+    # language instead of mistaking it for a gate.
+    return {"ok": False,
+            "error": "gateway-ui: '" + str(route or "") + "' is the "
+                     "home instance's own surface — it does not "
+                     "exist at the door. Behind this door stand "
+                     "your own: chat with Navi, your chats, your "
+                     "persona, your profile, and your held work — "
+                     "all scoped to your own instance-space."}
+
+
+def _gateway_uichats_path(sub):
+    return os.path.join(gateway_space_dir(sub), "uichats.json")
+
+
+def gateway_uichats_load(sub):
+    # The account's chats in the dashboard's own record
+    # shape, kept in the space (uichats.json). Returns
+    # (store, seeded): on first sight the store is seeded
+    # from the shipped door conversation, so the talk a
+    # visitor already had at the door is the first
+    # conversation Apex opens on — one record, two shapes
+    # of the same talk, never a fork.
+    data = _gateway_read_json(_gateway_uichats_path(sub))
+    if isinstance(data, dict) and isinstance(data.get("chats"), list):
+        store = {"chats": [c for c in data["chats"] if isinstance(c, dict)],
+                 "uploads": data.get("uploads")
+                 if isinstance(data.get("uploads"), list) else [],
+                 "tombstones": data.get("tombstones")
+                 if isinstance(data.get("tombstones"), dict) else {}}
+        return store, False
+    door = gateway_chats_load(sub)
+    msgs = []
+    created = None
+    for t in door.get("turns") or []:
+        if not isinstance(t, dict):
+            continue
+        at_ms = int(float(t.get("at") or 0) * 1000)
+        if created is None and at_ms:
+            created = at_ms
+        msgs.append({"who": "NAVI" if t.get("role") == "navi" else "YOU",
+                     "text": str(t.get("text") or ""),
+                     "ts": at_ms})
+    now_ms = int(time.time() * 1000)
+    store = {"chats": [{"id": "door", "title": "At the door",
+                        "messages": msgs,
+                        "createdAt": created or now_ms,
+                        "updatedAt": now_ms}],
+             "uploads": [], "tombstones": {}}
+    gateway_uichats_save(sub, store)
+    return store, True
+
+
+def gateway_uichats_save(sub, store):
+    _gateway_write_json(_gateway_uichats_path(sub), store)
+
+
+def gateway_uichats_append_door_turn(sub, user_text, reply):
+    # A turn taken through the door API joins the UI
+    # store's door chat, so whichever surface took the
+    # talk, both records carry it. A store seeded by this
+    # very call already mirrors the door conversation
+    # whole (the turn included) and is left as it stands.
+    store, seeded = gateway_uichats_load(sub)
+    if seeded:
+        return
+    now_ms = int(time.time() * 1000)
+    door_chat = None
+    for c in store["chats"]:
+        if str(c.get("id")) == "door":
+            door_chat = c
+            break
+    if door_chat is None:
+        door_chat = {"id": "door", "title": "At the door",
+                     "messages": [], "createdAt": now_ms,
+                     "updatedAt": now_ms}
+        store["chats"].insert(0, door_chat)
+    msgs = door_chat.get("messages")
+    if not isinstance(msgs, list):
+        msgs = []
+        door_chat["messages"] = msgs
+    msgs.append({"who": "YOU", "text": str(user_text or ""), "ts": now_ms})
+    msgs.append({"who": "NAVI", "text": str(reply or ""), "ts": now_ms})
+    door_chat["updatedAt"] = now_ms
+    gateway_uichats_save(sub, store)
+
+
+def gateway_uichats_sync(sub, records, uploads):
+    # The dashboard's write-through, scoped: the arriving
+    # set is normalized by the bridge's own chat judge and
+    # stored as the space's set. Deletes travel as
+    # tombstones (chats/delete), and an arriving record a
+    # tombstone covers — at or before the tombstone's
+    # moment — is refused, the #253 law kept small.
+    store, _seeded = gateway_uichats_load(sub)
+    tombs = store.get("tombstones") or {}
+    kept = []
+    for rec in (records or []):
+        norm = _chat_normalize(rec)
+        if norm is None:
+            continue
+        died = tombs.get(str(norm["id"]))
+        if died is not None and float(norm.get("updatedAt") or 0) <= float(died):
+            continue
+        kept.append(norm)
+    store["chats"] = kept
+    if isinstance(uploads, list):
+        store["uploads"] = [u for u in uploads if isinstance(u, dict)][:200]
+    gateway_uichats_save(sub, store)
+    return store
+
+
+def gateway_uichats_delete(sub, chat_id):
+    store, _seeded = gateway_uichats_load(sub)
+    cid = str(chat_id or "")
+    store["chats"] = [c for c in store["chats"]
+                      if str(c.get("id")) != cid]
+    tombs = store.get("tombstones") or {}
+    tombs[cid] = int(time.time() * 1000)
+    store["tombstones"] = tombs
+    gateway_uichats_save(sub, store)
+    return store
+
+
+def gateway_ui_persona_load(sub):
+    # The space's Soul and Memory, in the dashboard's
+    # persona shape: Soul is the active persona shard's
+    # text; Memory is the space's own memory text, kept
+    # in its persona record beside the shards.
+    per = _gateway_read_json(
+        os.path.join(gateway_space_dir(sub), "persona.json"), {})
+    if not isinstance(per, dict):
+        per = {}
+    shards = per.get("shards") if isinstance(per.get("shards"), dict) else {}
+    soul = ""
+    active = per.get("active")
+    if active and isinstance(shards.get(active), dict):
+        soul = str(shards[active].get("text") or "")
+    return {"soul": soul, "memory": str(per.get("memory") or ""),
+            "active": active,
+            "shards": [{"name": n,
+                        "text": str((shards.get(n) or {}).get("text") or "")}
+                       for n in sorted(shards)]}
+
+
+def gateway_ui_persona_save(sub, soul=None, memory=None):
+    # A Soul save writes the ACTIVE shard — minting the
+    # "Door Persona" shard when none stands — because at
+    # the door the persona IS the shard set (the shipped
+    # substrate); the seat's free-standing Soul document
+    # has no counterpart here, and none is invented.
+    sdir = gateway_space_dir(sub)
+    per = _gateway_read_json(os.path.join(sdir, "persona.json"), {})
+    if not isinstance(per, dict):
+        per = {}
+    shards = per.get("shards") if isinstance(per.get("shards"), dict) else {}
+    if soul is not None:
+        active = per.get("active")
+        if not active or active not in shards:
+            active = "Door Persona"
+            per["active"] = active
+        entry = dict(shards.get(active) or {})
+        entry["text"] = str(soul)
+        entry["at"] = time.time()
+        shards[active] = entry
+        per["shards"] = shards
+    if memory is not None:
+        per["memory"] = str(memory)
+    if "active" not in per:
+        per["active"] = None
+    _gateway_write_json(os.path.join(sdir, "persona.json"), per)
+    return per
+
+
+def gateway_ui_status_payload(cfg, session):
+    # The scoped status the dashboard boots on at the
+    # door: the real stamps (so the page's build handshake
+    # agrees with the bridge serving it), the account
+    # under a gateway seat label — stable per account,
+    # never a seat account name, so the dashboard's own
+    # account-switch hygiene keeps one account's local
+    # chats from another's on a shared browser — the mode,
+    # the held counts, and the answering engine's truth.
+    # None of the mothership operator's seat facts ride
+    # it: no sudo, no updater, no door/mesh administration.
+    base = gateway_status_payload(cfg, session)
+    mode = base.get("mode") or "home-offline"
+    if mode == "home-online":
+        engine = {"via": "home",
+                  "effective": {"state": "ready",
+                                "detail": "Your home Navi answers "
+                                          "through the door."}}
+    else:
+        endpoint = cfg.get("live", {}).get("llamafile_endpoint",
+                                           "http://localhost:8080/v1")
+        alive = False
+        try:
+            alive = bool(llamafile_alive(endpoint))
+        except Exception:
+            alive = False
+        engine = {"via": "server",
+                  "effective": {"state": "ready" if alive else "down",
+                                "detail": "The server Navi holds "
+                                          "the door while your home "
+                                          "is dark." if alive else
+                                          "The server Navi is not "
+                                          "answering right now."}}
+    return {"ok": True,
+            "app": "Navi: Apex",
+            "version": app_version(cfg),
+            "versionStatus": app_version_status(cfg),
+            "bridge": BRIDGE_BUILD,
+            "buildSeq": SHIPPED_BUILD_SEQ,
+            "seat": {"account": "gateway:" + str(session.get("sub") or ""),
+                     "name": session.get("name")
+                             or session.get("username") or ""},
+            "gateway": {"mode": mode,
+                        "account": base.get("account") or {},
+                        "boundNodeId": base.get("boundNodeId"),
+                        "held": base.get("held") or {},
+                        "lastHomeSync": base.get("lastHomeSync")},
+            "engine": engine,
+            "notifications": []}
+
+
+_GATEWAY_UI_MARKER_JS = (
+    "document.addEventListener('DOMContentLoaded', function () {"
+    "try {"
+    "var nav = document.getElementById('nav');"
+    "if (!nav || document.getElementById('gw-signout')) return;"
+    "var f = document.createElement('form');"
+    "f.id = 'gw-signout'; f.method = 'post';"
+    "f.action = '/gateway/signout';"
+    "f.style.cssText = 'margin-left:auto;padding:6px 10px;';"
+    "var b = document.createElement('button');"
+    "b.type = 'submit'; b.textContent = 'Sign out of the PeT';"
+    "b.style.cssText = 'background:none;border:1px solid "
+    "currentColor;color:inherit;font:inherit;font-size:11px;"
+    "padding:4px 8px;cursor:pointer;';"
+    "f.appendChild(b); nav.appendChild(f);"
+    "} catch (e) {}"
+    "});")
+
+
+def gateway_ui_shell_html(cfg, session):
+    # The dashboard's own shell, served through the door —
+    # the file on disk untouched; the adaptations live in
+    # the serving, and each is named: the banner (which
+    # program served this, and through which door), the
+    # baked operatorName taken by the session's own name
+    # (the dashboard greets its visitor, not the
+    # mothership's operator), and the NAVI_GATEWAY marker
+    # with the door's own sign-out riding it (the app has
+    # no gateway sign-out of its own; the door's session
+    # manners are the door's to carry). The scripts the
+    # shell loads come through the mount's asset route,
+    # which rewrites their API literals into the scoped
+    # namespace — the adaptation is in the serving there
+    # too, never in the tree.
+    with open(os.path.join(ROOT, "app", "index.html"), "rb") as f:
+        html = f.read().decode("utf-8")
+    banner = ("<!-- Apex dashboard — build " + BRIDGE_BUILD
+              + " — served by the bridge in " + ROOT
+              + " through the PeT door (the gateway mount) -->\n")
+    name = str(session.get("name") or session.get("username") or "")
+    if name and '"operatorName":""' in html:
+        html = html.replace('"operatorName":""',
+                            '"operatorName":' + json.dumps(name), 1)
+    space = gateway_space_load(session["sub"]) or {}
+    marker = {"account": {"sub": str(session.get("sub") or ""),
+                          "username": session.get("username") or "",
+                          "name": session.get("name") or ""},
+              "mode": gateway_mode(cfg, space),
+              "app": "/gateway/app",
+              "signout": "/gateway/signout"}
+    inject = ("<script>\n\"use strict\";\n"
+              "// Served through the PeT door (v0.11.4e): this\n"
+              "// dashboard is scoped to the signed-in Row\n"
+              "// account's own instance-space. The marker names\n"
+              "// the account and the mode; the sign-out is the\n"
+              "// door's own, appended into the nav — the app\n"
+              "// carries no gateway sign-out of its own.\n"
+              "window.NAVI_GATEWAY = " + json.dumps(marker) + ";\n"
+              + _GATEWAY_UI_MARKER_JS + "\n</script>\n")
+    anchor = "<!-- The dashboard's scripts"
+    if anchor in html:
+        html = html.replace(anchor, inject + anchor, 1)
+    else:
+        html = html + inject
+    return (banner + html).encode("utf-8")
+
+
+def _gateway_ui_rewrite_js(data):
+    # The one serve-time adaptation of the dashboard's
+    # scripts: every API literal is re-pointed into the
+    # scoped namespace. The tree's fetches are string
+    # literals in the three quote forms; the rewrite is
+    # total for those forms, and the gateway bench verifies
+    # it over every served file — no unrewritten literal
+    # survives, and the seat's own serving (this dashboard
+    # at the bridge root) is byte-identical to disk.
+    text = data.decode("utf-8")
+    for q in ('"', "'", "`"):
+        text = text.replace(q + "/api/", q + GATEWAY_UI_PREFIX + "/")
+    return text.encode("utf-8")
+
+
+_GATEWAY_UI_ASSET_TYPES = {
+    "row-glyph-mask.png": "image/png",
+    "spellbook-grimoire.webp": "image/webp",
+    "persona-studio-icon.webp": "image/webp",
+    "navi-portrait.jpg": "image/jpeg",
+}
+
+
+def gateway_ui_asset(rel):
+    # A file under the mount, jailed exactly as the seat's
+    # own serving jails it: the dashboard's css/js by bare
+    # lowercase name from their own folders (the scripts
+    # rewritten on the way out), the two icon names the
+    # shell asks for, and the four bundled assets the
+    # dashboard references by relative path. Anything else
+    # — a climb, a name outside the set, a missing file —
+    # answers None, and the route names the 404.
+    rel = str(rel or "").replace("\\", "/").lstrip("/")
+    m = re.fullmatch(r"(css|js)/([a-z0-9][a-z0-9-]*)\.(css|js)", rel)
+    if m and m.group(1) == m.group(3):
+        path = os.path.join(ROOT, "app", m.group(1),
+                            m.group(2) + "." + m.group(3))
+        try:
+            with open(path, "rb") as f:
+                data = f.read()
+        except OSError:
+            return None
+        if m.group(1) == "js":
+            data = _gateway_ui_rewrite_js(data)
+            return data, "text/javascript; charset=utf-8"
+        return data, "text/css; charset=utf-8"
+    if rel in ("favicon-32.png", "apple-touch-icon.png", "icon-180.png"):
+        name = "favicon-32.png" if rel == "favicon-32.png" else "icon-180.png"
+        try:
+            with open(os.path.join(ROOT, "assets", name), "rb") as f:
+                return f.read(), "image/png"
+        except OSError:
+            return None
+    m = re.fullmatch(r"assets/([a-z0-9][a-z0-9.-]*)", rel)
+    if m and m.group(1) in _GATEWAY_UI_ASSET_TYPES:
+        try:
+            with open(os.path.join(ROOT, "assets", m.group(1)), "rb") as f:
+                return f.read(), _GATEWAY_UI_ASSET_TYPES[m.group(1)]
+        except OSError:
+            return None
+    return None
 
 
 def _gateway_own_sub():
@@ -61084,6 +61483,147 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return cfg, session
 
+    def _gateway_ui_page_session(self):
+        # The gateway mount's page gate (v0.11.4e): the same
+        # decision as _gateway_session_or_refuse — the
+        # gateway stands enabled, the door session stands
+        # valid — answered as a PAGE request deserves: a
+        # bounce to the door page, which renders the login
+        # screen (or the closed face) in its own dress.
+        # Returns (cfg, session), or None after answering.
+        cfg = load_config()
+        if not gateway_settings(cfg)["enabled"]:
+            self._gateway_redirect("/gateway")
+            return None
+        session, _why = gateway_session_resolve(
+            self.headers.get("Cookie"))
+        if session is None:
+            self._gateway_redirect("/gateway")
+            return None
+        return cfg, session
+
+    def _gateway_redirect(self, location):
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _gateway_ui_chat_stream(self, cfg, session, space, data):
+        # A chat turn at the door, in the dashboard's own
+        # protocol (v0.11.4e): the NDJSON stream — a working
+        # frame at once, heartbeats while the turn composes
+        # (a borrowed answer can take its time), one final
+        # frame carrying the turn. Composition is the door's
+        # one core (_gateway_compose) over the payload's
+        # history; the turn lands in the space's door
+        # conversation and stages for sync-home, exactly as
+        # a door-API turn does. A turn no engine can answer
+        # closes with the protocol's named model state —
+        # never a hollow reply dressed as one.
+        sub = session["sub"]
+        raw = data.get("messages") if isinstance(data, dict) else None
+        history = []
+        last_user = ""
+        for m in (raw or []):
+            if not isinstance(m, dict):
+                continue
+            role = m.get("role")
+            if role not in ("user", "assistant"):
+                continue
+            content = str(m.get("content") or "")
+            if not content.strip():
+                continue
+            history.append({"role": role, "content": content})
+            if role == "user":
+                last_user = content
+        history = history[-24:]
+        try:
+            self.protocol_version = "HTTP/1.1"
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson")
+            self.send_header("Cache-Control",
+                             "no-store, no-cache, must-revalidate")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+        except Exception:
+            self.close_connection = True
+            return
+        lock = threading.Lock()
+        state = {"closed": False}
+
+        def write_frame(obj):
+            if state["closed"]:
+                return
+            try:
+                chunk = (json.dumps(obj) + "\n").encode()
+                with lock:
+                    self.wfile.write(b"%x\r\n" % len(chunk) + chunk + b"\r\n")
+                    self.wfile.flush()
+            except Exception:
+                state["closed"] = True
+
+        write_frame({"frame": "working",
+                     "started": time.strftime(
+                         "%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+
+        def heartbeat():
+            while not state["closed"]:
+                time.sleep(5)
+                if state["closed"]:
+                    break
+                write_frame({"frame": "working"})
+
+        threading.Thread(target=heartbeat, daemon=True).start()
+        try:
+            if not last_user:
+                payload = {
+                    "modelState": "backend-error",
+                    "modelStateNote": "The turn carried no words to "
+                                      "answer — nothing was composed "
+                                      "at the door.",
+                    "mode": "model-state"}
+            else:
+                reply, via, mode = _gateway_compose(cfg, space, history)
+                if not reply:
+                    note = ("No Navi could answer at the door just "
+                            "now — " + str(via) + ". Your words are "
+                            "kept in your space; ask again when she "
+                            "can answer."
+                            if str(via).startswith("unavailable") else
+                            "No Navi could answer at the door just "
+                            "now — the answer came back empty. Your "
+                            "words are kept in your space; ask again "
+                            "when she can answer.")
+                    payload = {"modelState": "unreachable",
+                               "modelStateNote": note,
+                               "mode": "model-state",
+                               "gateway": {"mode": mode, "via": via}}
+                else:
+                    chats = gateway_chats_load(sub)
+                    chats["turns"].append(
+                        {"role": "user", "text": last_user,
+                         "at": time.time(), "mode": mode})
+                    chats["turns"].append(
+                        {"role": "navi", "text": reply,
+                         "at": time.time(), "mode": mode, "via": via})
+                    _gateway_write_json(
+                        os.path.join(gateway_space_dir(sub), "chats.json"),
+                        chats)
+                    gateway_stage_sync_files(space)
+                    payload = {"reply": reply, "mode": "model",
+                               "gateway": {"mode": mode, "via": via}}
+            write_frame({"frame": "final", "status": 200,
+                         "payload": payload})
+        finally:
+            state["closed"] = True
+            try:
+                with lock:
+                    self.wfile.write(b"0\r\n\r\n")
+                    self.wfile.flush()
+            except Exception:
+                pass
+            self.close_connection = True
+
     def _send_with_cookie(self, code, payload, cookie):
         body = json.dumps(payload).encode()
         self.send_response(code)
@@ -62048,7 +62588,14 @@ class Handler(BaseHTTPRequestHandler):
                 # rather than pretending nothing happened.
                 _err = ("Your gateway session was refused — "
                         + _why + ". Sign in again to open the door.")
-            self._send(200, gateway_page_html(_cfg, _sess, _err).encode(),
+            if _sess:
+                # Signed in (v0.11.4e): the door is not the
+                # destination — behind it is Apex itself, at
+                # the gateway mount. The login screen is for
+                # strangers; a session goes through.
+                self._gateway_redirect("/gateway/app")
+                return
+            self._send(200, gateway_page_html(_cfg, None, _err).encode(),
                        "text/html; charset=utf-8")
         elif _path == "/gateway/signin":
             _cfg = load_config()
@@ -62099,6 +62646,78 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Set-Cookie", gateway_cookie_header(_token))
             self.send_header("Content-Length", "0")
             self.end_headers()
+            return
+        elif _path == "/gateway/app" or _path.startswith("/gateway/app/"):
+            # Apex itself, behind the door (v0.11.4e): the
+            # real dashboard, served whole under the gateway
+            # mount — the shell at the mount's root, its own
+            # files under it, jailed to the app tree. The
+            # page gate bounces a stranger (or a closed
+            # gateway) to the door page; a session is served.
+            _gate = self._gateway_ui_page_session()
+            if _gate is None:
+                return
+            _cfg, _sess = _gate
+            _rel = _path[len("/gateway/app"):].lstrip("/")
+            if not _rel:
+                self._send(200, gateway_ui_shell_html(_cfg, _sess),
+                           "text/html; charset=utf-8")
+            else:
+                _asset = gateway_ui_asset(_rel)
+                if _asset is None:
+                    self._send(404, {"ok": False,
+                                     "error": "gateway-ui: no such "
+                                              "file at the door — "
+                                              "this mount serves "
+                                              "only the dashboard's "
+                                              "own files"})
+                else:
+                    self._send(200, _asset[0], _asset[1])
+            return
+        elif _path.startswith("/api/gateway/ui/"):
+            # The scoped namespace (v0.11.4e): the dashboard's
+            # calls at the door, answered from the session's
+            # own space — the account-scoped surfaces in the
+            # dashboard's own shapes, and a named refusal for
+            # everything else. The seat API is never
+            # dispatched to from here.
+            _gate = self._gateway_session_or_refuse()
+            if _gate is None:
+                return
+            _cfg, _sess = _gate
+            _sub = _sess["sub"]
+            _route = _path[len("/api/gateway/ui/"):]
+            if _route == "status":
+                self._send(200, gateway_ui_status_payload(_cfg, _sess))
+            elif _route == "chats":
+                _store, _seeded = gateway_uichats_load(_sub)
+                self._send(200, {"chats": _store["chats"],
+                                 "uploads": _store["uploads"]})
+            elif _route == "persona":
+                _per = gateway_ui_persona_load(_sub)
+                self._send(200, {"soul": _per["soul"],
+                                 "memory": _per["memory"]})
+            elif _route == "shards":
+                _per = gateway_ui_persona_load(_sub)
+                self._send(200, {"ok": True, "active": _per["active"],
+                                 "shards": [{"slug": s["name"],
+                                             "name": s["name"],
+                                             "text": s["text"]}
+                                            for s in _per["shards"]]})
+            elif _route == "profile":
+                _prof = _gateway_read_json(
+                    os.path.join(gateway_space_dir(_sub), "profile.json"),
+                    {})
+                self._send(200, {"ok": True, "profile":
+                                 _prof if isinstance(_prof, dict) else {}})
+            elif _route == "held":
+                _manifest = gateway_manifest_load(_sub)
+                self._send(200, {"ok": True,
+                                 "entries": _manifest["entries"],
+                                 "files": sorted(
+                                     gateway_held_files(_sub).keys())})
+            else:
+                self._send(200, gateway_ui_refusal(_route))
             return
         elif _path in ("/api/gateway/status", "/api/gateway/chats",
                        "/api/gateway/held", "/api/gateway/profile",
@@ -66585,6 +67204,93 @@ class Handler(BaseHTTPRequestHandler):
             gateway_session_destroy(self.headers.get("Cookie"))
             self._send_with_cookie(200, {"ok": True, "signedOut": True},
                                    gateway_cookie_clear_header())
+        elif self.path.split("?")[0].startswith("/api/gateway/ui/"):
+            # The scoped namespace's writes (v0.11.4e): one
+            # session gate, the space written always the
+            # session's own — a chatId, slug or name in the
+            # body shapes content inside that space; it never
+            # routes the write (§07). Surfaces outside the
+            # set answer the namespace's named refusal.
+            _gate = self._gateway_session_or_refuse()
+            if _gate is None:
+                return
+            _cfg, _sess = _gate
+            _sub = _sess["sub"]
+            _space = gateway_space_load(_sub) or gateway_space_ensure(_sess)
+            _sdir = gateway_space_dir(_sub)
+            _route = self.path.split("?")[0][len("/api/gateway/ui/"):]
+            if _route == "chat":
+                self._gateway_ui_chat_stream(
+                    _cfg, _sess, _space, self._body())
+                return
+            data = self._body()
+            if _route == "chats/sync":
+                gateway_uichats_sync(_sub, data.get("chats"),
+                                     data.get("uploads"))
+                gateway_stage_sync_files(_space)
+                self._send(200, {"ok": True, "scar": []})
+            elif _route == "chats/delete":
+                gateway_uichats_delete(_sub, data.get("id"))
+                gateway_stage_sync_files(_space)
+                self._send(200, {"ok": True})
+            elif _route == "persona":
+                gateway_ui_persona_save(
+                    _sub,
+                    soul=data.get("soul")
+                    if isinstance(data.get("soul"), str) else None,
+                    memory=data.get("memory")
+                    if isinstance(data.get("memory"), str) else None)
+                gateway_stage_sync_files(_space)
+                self._send(200, {"ok": True})
+            elif _route == "shards/apply":
+                _per = _gateway_read_json(
+                    os.path.join(_sdir, "persona.json"), {})
+                if not isinstance(_per, dict):
+                    _per = {}
+                _shards = _per.get("shards")
+                if not isinstance(_shards, dict):
+                    _shards = {}
+                _slug = data.get("slug")
+                if _slug in (None, ""):
+                    _per["active"] = None
+                    _per["shards"] = _shards
+                    _gateway_write_json(
+                        os.path.join(_sdir, "persona.json"), _per)
+                    gateway_stage_sync_files(_space)
+                    self._send(200, {"ok": True, "active": None})
+                elif str(_slug) in _shards:
+                    _per["active"] = str(_slug)
+                    _per["shards"] = _shards
+                    _gateway_write_json(
+                        os.path.join(_sdir, "persona.json"), _per)
+                    gateway_stage_sync_files(_space)
+                    self._send(200, {"ok": True,
+                                     "active": _per["active"]})
+                else:
+                    # The switch gate's refusal path, in the
+                    # namespace's convention: refused BY NAME
+                    # and the stored active does not move.
+                    self._send(200, {"ok": False,
+                                     "error": "unknown shard: no "
+                                              "shard named '"
+                                              + str(_slug)
+                                              + "' is installed in "
+                                              "this space — the "
+                                              "active shard did "
+                                              "not move"})
+            elif _route == "profile":
+                _prof = {"name": str(data.get("name") or ""),
+                         "bio": str(data.get("bio") or ""),
+                         "updated": time.time()}
+                if data.get("callsign") is not None:
+                    _prof["callsign"] = str(data.get("callsign") or "")
+                _gateway_write_json(os.path.join(_sdir, "profile.json"),
+                                    _prof)
+                gateway_stage_sync_files(_space)
+                self._send(200, {"ok": True, "profile": _prof})
+            else:
+                self._send(200, gateway_ui_refusal(_route))
+            return
         elif self.path in ("/api/gateway/note", "/api/gateway/chat",
                            "/api/gateway/profile", "/api/gateway/persona",
                            "/api/gateway/persona/shard",
