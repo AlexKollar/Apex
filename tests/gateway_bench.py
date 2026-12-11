@@ -532,9 +532,15 @@ def main():
           "Held here" in text and "your instance holds your work" in text
           and "link is parked here" in text
           and "comes back for it" in text)
-    check("8: the PeT collects no credential — no password field, no form on the login screen",
+    check("8: the PeT collects no credential — no password field, no form, and none of the DHD door's fields (no access code, no device name, no input at all)",
           "type='password'" not in text and 'type="password"' not in text
-          and "<form" not in text)
+          and "<form" not in text and "<input" not in text
+          and "gate-code" not in text and "Name this device" not in text
+          and "Access code" not in text)
+    check("8: the screen carries the reference DHD screen's marks — the APEX wordmark over Powered by Navi, and the PeT's domain in teal on the knock line",
+          "<h1 class='word'>APEX</h1>" in text
+          and "class='knock'" in text
+          and "pet.nocturnerow.com" in text)
     check("8: the screen wears the DHD door's design language — the dial ring centerpiece over the gate's starfield",
           "ring-wrap" in text and "class='ring'" in text
           and "Apex dial ring" in text and "class='stars'" in text
