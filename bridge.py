@@ -456,16 +456,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.11.4"
+SHIPPED_VERSION = "0.11.5"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-11.112"
+BRIDGE_BUILD = "2026-12-11.113"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 112
+SHIPPED_BUILD_SEQ = 113
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -27801,7 +27801,7 @@ def github_apply_import(cfg, fetched):
                     "operatorName": str(parsed.get("operatorName") or ""),
                     "theme": str(parsed.get("theme") or ""),
                     "layout": (str(parsed.get("layout") or "")
-                               if str(parsed.get("layout") or "") in ("standard", "lcars") else ""),
+                               if str(parsed.get("layout") or "") in ("standard", "lcars", "pet") else ""),
                     "motion": (str(parsed.get("motion") or "")
                                if str(parsed.get("motion") or "") in ("full", "potato") else ""),
                     "uiScale": (parsed.get("uiScale")

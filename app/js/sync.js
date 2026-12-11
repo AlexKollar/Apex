@@ -12,8 +12,8 @@
 function adoptDashboardSlice(d) {
   if (!d) return;
   if (typeof d.operatorName === "string") CONFIG.operatorName = d.operatorName;
-  if (["dark", "light", "contrast", "nord", "terminal", "glass", "nocturne", "abyss", "casefile", "bloodmoon", "phosphor", "lcars"].indexOf(d.theme) !== -1) CONFIG.theme = d.theme;
-  if (d.layout === "lcars" || d.layout === "standard") CONFIG.layout = d.layout;
+  if (["dark", "light", "contrast", "nord", "terminal", "glass", "nocturne", "abyss", "casefile", "bloodmoon", "phosphor", "lcars", "pet"].indexOf(d.theme) !== -1) CONFIG.theme = d.theme;
+  if (d.layout === "lcars" || d.layout === "standard" || d.layout === "pet") CONFIG.layout = d.layout;
   if (d.motion === "potato" || d.motion === "full") CONFIG.motion = d.motion;
   if ([1, 1.1, 1.25, 1.5].indexOf(Number(d.uiScale)) !== -1) CONFIG.uiScale = Number(d.uiScale);
   if (typeof d.operatorPicture === "string" && /^data:image\//.test(d.operatorPicture) && d.operatorPicture.length <= 420000) CONFIG.operatorPicture = d.operatorPicture;

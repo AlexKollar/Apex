@@ -61,13 +61,17 @@ function applyTheme() { document.body.dataset.theme = CONFIG.theme || "nocturne"
 // same shape as the theme beside it. "full" is the default —
 // the attribute always names the effective choice.
 function applyMotion() { document.body.dataset.motion = CONFIG.motion === "potato" ? "potato" : "full"; }
-// LCARS Mode (v0.6.5e, #325): the Layout axis, beside the theme.
-// The layout is a root-level rendering fact — a body attribute
-// the stylesheet's layout block keys on — stored in the config
-// exactly like the theme and riding the same backup. "standard"
-// is the default and the shipped geometry; "lcars" re-geometries
-// the same DOM. The attribute always names the effective choice.
-function applyLayout() { document.body.dataset.layout = CONFIG.layout === "lcars" ? "lcars" : "standard"; }
+// The Layout axis (v0.6.5e, #325; the PET layout, v0.11.5e,
+// #642): beside the theme. The layout is a root-level rendering
+// fact — a body attribute the stylesheet's layout block keys
+// on — stored in the config exactly like the theme and riding
+// the same backup. "standard" is the default and the shipped
+// geometry; "lcars" re-geometries the same DOM; "pet" rearranges
+// it into the handheld device. The attribute always names the
+// effective choice; an unknown stored value reads standard.
+var LAYOUTS = ["standard", "lcars", "pet"];
+function layoutOf(v) { return LAYOUTS.indexOf(v) !== -1 ? v : "standard"; }
+function applyLayout() { document.body.dataset.layout = layoutOf(CONFIG.layout); }
 // The translation contract (#325): flipping layout, in either
 // direction, from anywhere, is a re-render — never a navigation
 // or a reset. State that lives in a store (the open case, the
@@ -77,8 +81,8 @@ function applyLayout() { document.body.dataset.layout = CONFIG.layout === "lcars
 // — is snapshotted here and put back after the render, so the
 // operator's place survives the flip exactly.
 function setLayout(next) {
-  var target = next === "lcars" ? "lcars" : "standard";
-  if ((CONFIG.layout || "standard") === target) { applyLayout(); return; }
+  var target = layoutOf(next);
+  if (layoutOf(CONFIG.layout) === target) { CONFIG.layout = target; applyLayout(); return; }
   var fields = {}, scrolls = {};
   try {
     document.querySelectorAll("#view-root input, #view-root textarea, #view-root select").forEach(function (el) {
