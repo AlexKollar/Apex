@@ -73,6 +73,18 @@ Cases (the bake's acceptance gates):
      the namespace); out-of-surface refusals named, the
      seat config untouched by them; and cross-account
      isolation across the whole namespace.
+  10. The door, as a browser walks it (the door fix,
+      2026-12-11): the shell fetched at its exact served
+      URL, its references resolved the way a browser
+      resolves them (the <base> the mount now injects,
+      then the document URL), every one answering 200;
+      the served shell and config.js stamped with the
+      live version at serve time while the tree's baked
+      seed keeps its factory stamp; the root face
+      stamped the same way. This section exists because
+      section 9 fetched the mount's assets at their
+      mount URLs directly and never took the browser's
+      step — the gap the field found first.
 
 Contract ambiguities the bench does NOT silently settle
 (it accepts any answer inside the contract's words and
@@ -1157,6 +1169,84 @@ def main():
     check("9: A's space files are byte-identical before/after B's namespace battery",
           a_before9 == a_after9,
           "changed=%s" % [k for k in a_before9 if a_before9.get(k) != a_after9.get(k)][:4])
+
+    print("10: the door, as a browser walks it — the base, the browser-shaped fetch, the true footer (the door fix, 2026-12-11)")
+    # The field failure this section exists to catch: the
+    # mount served the shell at /gateway/app (no trailing
+    # slash) with its relative references untouched, so a
+    # real browser resolved them against /gateway/ and
+    # every stylesheet and script 404'd — section 9 fetched
+    # the assets at their mount URLs directly and never
+    # took the browser's step. This section takes it: the
+    # shell at its exact served URL, its references
+    # resolved the way a browser resolves them (the <base>
+    # first, then the document URL), each one fetched and
+    # answered for. And the footer's truth: the served
+    # shell and config.js carry the live version, stamped
+    # in the serving, while the tree's baked seed keeps
+    # its factory stamp — the tree is never edited.
+    shutil.copyfile(os.path.join(repo_dir, "VERSION"),
+                    os.path.join(tmp, "VERSION"))
+    live_ver = mod.app_version()
+    live_status = mod.app_version_status()
+    code, _h, _p, shell10 = client.get("/gateway/app")
+    check("10: the shell is served signed-in at its exact URL",
+          code == 200, "status=%s" % code)
+    import re as _re10
+    base_m = _re10.search(r'<base[^>]+href="([^"]*)"', shell10)
+    check("10: the served shell carries the mount's base element",
+          base_m is not None and base_m.group(1) == "/gateway/app/",
+          "base=%s" % (base_m.group(1) if base_m else None))
+    origin = "http://127.0.0.1:%d" % port
+    doc_url = origin + "/gateway/app"
+    eff_base = (urllib.parse.urljoin(doc_url, base_m.group(1))
+                if base_m else doc_url)
+    refs10 = []
+    for tag in _re10.findall(r'<(?:link|script|img)\b[^>]*>', shell10):
+        mm = _re10.search(r'(?:href|src)="([^"]+)"', tag)
+        if mm:
+            refs10.append(mm.group(1))
+    bad10 = []
+    cfg10 = ""
+    for ref in refs10:
+        if ref.startswith(("http://", "https://", "data:")):
+            continue
+        resolved = urllib.parse.urljoin(eff_base, ref)
+        path10 = urllib.parse.urlparse(resolved).path
+        c2, _h2, _p2, t2 = client.get(path10)
+        if c2 != 200:
+            bad10.append("%s -> %s (%s)" % (ref, path10, c2))
+        if ref.endswith("js/config.js"):
+            cfg10 = t2
+    check("10: every reference the shell names resolves browser-wise and answers 200",
+          not bad10 and len(refs10) >= 50,
+          "refs=%d bad=%s" % (len(refs10), bad10[:4]))
+    blob10 = _re10.search(r'NAVI_SETTINGS = \{"rev":\d+,"backend":"[^"]*","version":"([^"]*)","versionStatus":"([^"]*)"', shell10)
+    check("10: the served shell's settings are stamped with the live version (the footer reads true)",
+          blob10 is not None and blob10.group(1) == live_ver
+          and blob10.group(2) == live_status,
+          "served=%s live=%s/%s" % ((blob10.groups() if blob10 else None),
+                                    live_ver, live_status))
+    cv10 = _re10.search(r'\bversion: "([^"]*)"', cfg10)
+    check("10: config.js, fetched the browser's way through the mount, is stamped with the live version too",
+          cv10 is not None and cv10.group(1) == live_ver,
+          "config.js=%s live=%s" % ((cv10.group(1) if cv10 else None), live_ver))
+    with open(os.path.join(tmp, "app", "index.html"), encoding="utf-8") as f:
+        disk_shell = f.read()
+    disk_blob = _re10.search(r'NAVI_SETTINGS = \{"rev":\d+,"backend":"[^"]*","version":"([^"]*)"', disk_shell)
+    check("10: the tree's baked seed keeps its factory stamp — the truth is stamped in the serving, never in the tree",
+          disk_blob is not None and disk_blob.group(1) != live_ver,
+          "disk=%s live=%s" % ((disk_blob.group(1) if disk_blob else None), live_ver))
+    code, _h, _p, root_shell = client.get("/")
+    root_blob = _re10.search(r'NAVI_SETTINGS = \{"rev":\d+,"backend":"[^"]*","version":"([^"]*)"', root_shell)
+    check("10: the root face's shell is stamped with the live version as well",
+          code == 200 and root_blob is not None and root_blob.group(1) == live_ver,
+          "status=%s root=%s live=%s" % (code, (root_blob.group(1) if root_blob else None), live_ver))
+    code, _h, _p, root_cfg = client.get("/js/config.js")
+    rcv = _re10.search(r'\bversion: "([^"]*)"', root_cfg)
+    check("10: the root face's config.js is stamped with the live version as well",
+          code == 200 and rcv is not None and rcv.group(1) == live_ver,
+          "status=%s root=%s live=%s" % (code, (rcv.group(1) if rcv else None), live_ver))
 
     stub.shutdown()
     srv.shutdown()

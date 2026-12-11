@@ -16337,6 +16337,52 @@ _GATEWAY_UI_MARKER_JS = (
     "});")
 
 
+
+def _stamp_served_settings(html):
+    # Serve-time version truth (the door fix, 2026-12-11):
+    # the shell's baked NAVI_SETTINGS seed names the build
+    # the package was cut from, and the package harness pins
+    # that factory stamp by design — so after the first
+    # release moves, the seed on disk is never the live
+    # version. The bridge already knows the truth (the
+    # VERSION file, via app_version / app_version_status);
+    # every face that serves the shell stamps it in as the
+    # bytes leave — the same doctrine as the gateway's
+    # other adaptations: the tree is untouched, the serving
+    # tells the truth.
+    idx = html.find("NAVI_SETTINGS = {")
+    if idx < 0:
+        return html
+    seg = html[idx:idx + 512]
+    seg = re.sub(r'"version":"[^"]*"',
+                 lambda m: '"version":' + json.dumps(app_version()),
+                 seg, count=1)
+    seg = re.sub(r'"versionStatus":"[^"]*"',
+                 lambda m: '"versionStatus":'
+                 + json.dumps(app_version_status()),
+                 seg, count=1)
+    return html[:idx] + seg + html[idx + 512:]
+
+
+def _stamp_served_config_js(data):
+    # The same stamp for js/config.js, whose baked CONFIG
+    # literal carries the same factory seed: the served
+    # copy names the live build on every face. (The page
+    # then re-reads the version from the stamped
+    # NAVI_SETTINGS, so the two never disagree.)
+    try:
+        text = data.decode("utf-8")
+    except Exception:
+        return data
+    text = re.sub(r'(\bversion:\s*")[^"]*(")',
+                  lambda m: m.group(1) + app_version() + m.group(2),
+                  text, count=1)
+    text = re.sub(r'(\bversionStatus:\s*")[^"]*(")',
+                  lambda m: m.group(1) + app_version_status()
+                  + m.group(2), text, count=1)
+    return text.encode("utf-8")
+
+
 def gateway_ui_shell_html(cfg, session):
     # The dashboard's own shell, served through the door —
     # the file on disk untouched; the adaptations live in
@@ -16347,7 +16393,12 @@ def gateway_ui_shell_html(cfg, session):
     # mothership's operator), and the NAVI_GATEWAY marker
     # with the door's own sign-out riding it (the app has
     # no gateway sign-out of its own; the door's session
-    # manners are the door's to carry). The scripts the
+    # manners are the door's to carry), the live version
+    # stamped over the baked settings seed (the seed is a
+    # factory stamp the package harness pins by design;
+    # the serving tells the truth), and the base element
+    # the mount owes the shell's relative references.
+    # The scripts the
     # shell loads come through the mount's asset route,
     # which rewrites their API literals into the scoped
     # namespace — the adaptation is in the serving there
@@ -16359,8 +16410,20 @@ def gateway_ui_shell_html(cfg, session):
               + " through the PeT door (the gateway mount) -->\n")
     name = str(session.get("name") or session.get("username") or "")
     if name and '"operatorName":""' in html:
-        html = html.replace('"operatorName":""',
+        html = html.replace('"operatorName":"',
                             '"operatorName":' + json.dumps(name), 1)
+    html = _stamp_served_settings(html)
+    if "<head>" in html:
+        # The base the mount owes the shell (the door fix,
+        # 2026-12-11): the shell's references are relative,
+        # and the mount serves it at /gateway/app — with no
+        # trailing slash, a browser resolves them against
+        # /gateway/ and every stylesheet and script 404s.
+        # The base names the mount's root, so the shell's
+        # own references land under it, where the asset
+        # route serves them.
+        html = html.replace(
+            "<head>", "<head>\n<base href=\"/gateway/app/\">", 1)
     space = gateway_space_load(session["sub"]) or {}
     marker = {"account": {"sub": str(session.get("sub") or ""),
                           "username": session.get("username") or "",
@@ -16429,6 +16492,8 @@ def gateway_ui_asset(rel):
             return None
         if m.group(1) == "js":
             data = _gateway_ui_rewrite_js(data)
+            if m.group(2) == "config":
+                data = _stamp_served_config_js(data)
             return data, "text/javascript; charset=utf-8"
         return data, "text/css; charset=utf-8"
     if rel in ("favicon-32.png", "apple-touch-icon.png", "icon-180.png"):
@@ -61866,11 +61931,20 @@ class Handler(BaseHTTPRequestHandler):
             except OSError:
                 self._send(404, {"ok": False, "error": "not found"})
                 return
+            if _am.group(1) == "js" and _am.group(2) == "config":
+                # config.js leaves stamped with the live
+                # version, like the shell (the door fix,
+                # 2026-12-11 — see _stamp_served_config_js).
+                _adata = _stamp_served_config_js(_adata)
             self._send(200, _adata, "text/css; charset=utf-8" if _am.group(1) == "css" else "text/javascript; charset=utf-8")
             return
         if self.path.split("?")[0] in ("/", "/index.html"):
+            # The shell, with the live version stamped over
+            # its baked settings seed as it leaves (the door
+            # fix, 2026-12-11 — see _stamp_served_settings).
             with open(os.path.join(ROOT, "app", "index.html"), "rb") as f:
-                html = f.read()
+                html = _stamp_served_settings(
+                    f.read().decode("utf-8")).encode("utf-8")
             # Stamp the served page with the build and the install
             # folder it came from, as an HTML comment at the very top.
             # When the page at localhost:8675 is in doubt, viewing its
