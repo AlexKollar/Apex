@@ -481,11 +481,11 @@ SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-11.114"
+BRIDGE_BUILD = "2026-12-11.115"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 114
+SHIPPED_BUILD_SEQ = 115
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -16086,14 +16086,24 @@ def _gateway_login_shell(body, shake=False):
 #   * The held-mode surface set is the account's own:
 #     status, chat, chats, persona, shards, profile, held
 #     — each in the dashboard's own protocol shapes, so
-#     the real UI runs unmodified. Everything else in the
-#     namespace answers a NAMED refusal as 200 {ok: false}
-#     — never 403 (the dashboard's gateGuard reloads the
-#     page on any 403; an out-of-surface poll would loop
-#     it) and never a seat dispatch. The one 403 in the
-#     namespace is the session gate's own, which composes
-#     with gateGuard into a clean bounce to the login
-#     screen.
+#     the real UI runs unmodified. Named answers in the
+#     namespace are 200 {ok: false} — never 403 (the
+#     dashboard's gateGuard reloads the page on any 403;
+#     an out-of-surface poll would loop it) and never a
+#     seat dispatch. The one 403 in the namespace is the
+#     session gate's own, which composes with gateGuard
+#     into a clean bounce to the login screen.
+#   * v0.11.7e (Alex's ruling, 2026-12-11): the surface
+#     set is now EVERY surface — "they run through apex
+#     regardless of if they are the 'Home instance's' or
+#     not." House surfaces serve this bridge's data,
+#     account surfaces the session account's slice, the
+#     home seat's control surfaces their resting state to
+#     guests and their acts to the operator's own door
+#     session. The old refusal — "the home instance's own
+#     surface — it does not exist at the door" — is gone;
+#     see gateway_ui_get / gateway_ui_post and the
+#     doctrine block at the v0.11.7e section below.
 #   * Routed mode: the home Navi answers through the
 #     door over the borrow road and the space's record
 #     syncs home. The Mesh has no HTTP-tunnel road (the
@@ -16110,18 +16120,14 @@ GATEWAY_UI_SURFACES = ("status", "chat", "chats", "persona",
 
 
 def gateway_ui_refusal(route):
-    # The namespace's answer to a surface that does not
-    # exist at the door: named, in the seat's own
-    # unavailable-surface convention (200, ok: false), so
-    # the dashboard shows the refusal in its own error
-    # language instead of mistaking it for a gate.
-    return {"ok": False,
-            "error": "gateway-ui: '" + str(route or "") + "' is the "
-                     "home instance's own surface — it does not "
-                     "exist at the door. Behind this door stand "
-                     "your own: chat with Navi, your chats, your "
-                     "persona, your profile, and your held work — "
-                     "all scoped to your own instance-space."}
+    # RETIRED in v0.11.7e — the refusal class this function
+    # carried ("the home instance's own surface — it does
+    # not exist at the door") is overruled by Alex's
+    # ruling: every surface runs through Apex at the door.
+    # The name survives one build as a tombstone so any
+    # stale caller lands on the new not-found instead of
+    # the old text; the dispatch no longer calls it.
+    return gateway_ui_unknown(route)
 
 
 def _gateway_uichats_path(sub):
@@ -29250,6 +29256,1605 @@ def gateway_ui_gitlab_save_settings(sub, data):
         patch["backup_backend"] = data["backup_backend"]
     gateway_backup_save(sub, patch)
     return None
+
+
+# ============================================================
+# Every surface at the door (v0.11.7e) — Alex's ruling
+# (2026-12-11): "We need to go through the app and fix all
+# of these. So they run through apex regardless of if they
+# are the 'Home instance's' or not."
+#
+# The namespace used to answer every surface outside its
+# small served set with one refusal — "the home instance's
+# own surface — it does not exist at the door" — and the
+# dashboard painted that text in the surface's own card
+# (the field's screenshots: github in Settings, wire /
+# intel / ctf on the dashboard). That class is dead. The
+# door is Apex on this bridge, and every surface now
+# answers in its real shape, with its data scoped to
+# exactly whose it is:
+#
+#   * HOUSE surfaces serve this bridge's own data — the
+#     same Wire, CVE center, CTF and bounty boards the
+#     seat sees — to any door session; their acts are the
+#     house's own machinery and run the same way.
+#   * ACCOUNT surfaces serve the session account's slice
+#     of this bridge. The account-parameterized builders
+#     are called with the session's account key (below):
+#     the operator's door session resolves to the seat's
+#     own account — his door session IS his home instance
+#     — and a guest account resolves to its own partition,
+#     which starts empty and holds only its own work.
+#     Single-tenant stores (the Vault, the bell, the one
+#     GitHub credential, Sync) serve the operator his own
+#     and a guest the surface's honest empty state in its
+#     real shape.
+#   * The home seat's CONTROL surfaces (shell, sudo, boot,
+#     bridge settings, updater, engine/hardware/DHD/Mesh
+#     acts, installs and runs) act on the operator's
+#     machine with the operator's credentials. The
+#     operator's door session dispatches them — they are
+#     his. Another account's session reads the surface's
+#     resting state and is answered on acts in the
+#     surface's own words — never a dispatch, never
+#     another account's data.
+#
+# The seat's own builders are called wherever they exist,
+# so a door answer's shape cannot drift from the seat's.
+# ============================================================
+
+def gateway_ui_is_operator(cfg, session):
+    # The operator's door session: the session's sub is the
+    # sub the seat's Row Account link names. No link on
+    # this bridge -> no door session is the operator (the
+    # safe default: every session is a guest of the seat).
+    link = rowaccount_link()
+    if not link:
+        return False
+    return str(session.get("sub") or "") == str(link.get("sub") or "")
+
+
+def gateway_ui_account_key(cfg, session):
+    # The account key the account-parameterized builders
+    # are called with at the door: the seat's own account
+    # for the operator's session ("operator" — the seat's
+    # default resolution), a per-account partition for a
+    # guest. A partition key is stable per account, holds
+    # only that account's work on this bridge, and can
+    # never collide with a seat account's name.
+    if gateway_ui_is_operator(cfg, session):
+        return "operator"
+    return "gateway-" + gateway_spacekey(session.get("sub"))[:16]
+
+
+def gateway_ui_seat_act_refusal(surface):
+    # The namespace's answer to a control act from a
+    # session that does not hold the home seat: named, in
+    # words, with the surface's own name — the act belongs
+    # to the home seat, and this door shows the surface's
+    # state instead of taking the act for another account.
+    return {"ok": False,
+            "error": "gateway-ui: the " + surface + " act belongs to "
+                     "this bridge's home seat — it runs the "
+                     "operator's own machine and credentials, so a "
+                     "door session for another account can see the "
+                     "surface's state but cannot take its acts. "
+                     "Nothing was changed."}
+
+
+def gateway_ui_unknown(route):
+    # A route that is not an Apex surface at any seat: a
+    # plain named not-found (the refusal class's generic
+    # text is gone from the tree).
+    return {"ok": False,
+            "error": "gateway-ui: '" + str(route or "") + "' is not "
+                     "an Apex surface — no seat answers to that "
+                     "name either."}
+
+
+def gateway_ui_github_payload(cfg, session):
+    # The GitHub surface at the door. The operator's
+    # session: the seat's own payload — his credential,
+    # his backup record. A guest session: the same shape
+    # built from the SPACE's own backup record, signed
+    # out — this bridge holds no GitHub credential for
+    # their account, and none of the operator's facts
+    # (login, buckets, repo, records) ride the answer.
+    if gateway_ui_is_operator(cfg, session):
+        return github_status_payload(cfg)
+    sub = str(session.get("sub") or "")
+    rec = gateway_backup_load(sub)
+    client_id = github_signin_client_id(cfg)
+    return {
+        "ok": True,
+        "repoUrl": GITHUB_REPO_URL,
+        "issuesUrl": GITHUB_REPO_URL + "/issues",
+        "clientId": client_id,
+        "clientIdConfigured": bool(client_id),
+        "signedIn": False,
+        "login": "",
+        "doorSpace": True,
+        "backupBackend": rec["backup_backend"],
+        "backupRepo": rec["backup_repo"],
+        "backupPrivate": rec["backup_private"],
+        "backupItems": rec["backup_items"],
+        "intervalDays": rec["backup_interval_days"],
+        "lastBackupAt": rec["last_backup_at"],
+        "lastBackupFileCount": rec["last_backup_file_count"],
+        "lastBackupResult": rec["last_backup_result"],
+        "lastImportAt": rec["last_import_at"],
+        "lastImportResult": rec["last_import_result"],
+        "identities": {
+            "operator": {
+                "signedIn": False,
+                "login": "",
+                "scopesNote": "Acts as you — the only GitHub credential Apex holds. Behind this door, GitHub sign-in belongs to the bridge's home seat; your own backup road here is the house GitLab.",
+                "buckets": None,
+            },
+            "automation": {
+                "note": "Releases are published from the operator's signed-in browser session and the local git remote. Apex holds no release credential — by design.",
+            },
+        },
+    }
+
+
+def gateway_ui_rowaccount_payload(cfg, session):
+    # The Row Account surface at the door: the session IS
+    # a Row Account session, so the card reads the
+    # session's own account — linked by the sign-in
+    # itself. The operator's session gets the seat's own
+    # payload (the link record and the session are the
+    # same facts, his either way).
+    if gateway_ui_is_operator(cfg, session):
+        return rowaccount_status_payload()
+    sc = rowaccount_signin_config()
+    gs = gateway_settings(cfg)
+    return {
+        "ok": True,
+        "issuer": gs.get("issuer") or sc["issuer"],
+        "clientId": gs.get("client_id") or "",
+        "clientIdConfigured": bool(gs.get("client_id")),
+        "clientIdMismatch": False,
+        "expectedClientId": ROWACCOUNT_HOUSE_CLIENT_ID,
+        "redirectUri": gateway_redirect_uri(cfg),
+        "linked": True,
+        "link": {
+            "username": session.get("username") or "",
+            "name": session.get("name") or "",
+            "email": session.get("email") or "",
+            "linkedAt": session.get("created") or "",
+            "subTail": str(session.get("sub") or "")[-4:],
+        },
+        "pending": None,
+        "doorSession": True,
+    }
+
+
+def gateway_ui_notifications_payload(cfg, session):
+    # The bell at the door: the operator's session reads
+    # the bridge's bell (it is his); a guest's bell on
+    # this bridge is empty — their account has no records
+    # here, and the empty answer is in the bell's shape.
+    if gateway_ui_is_operator(cfg, session):
+        return notifications_payload(cfg, force=True)
+    return {"unread": 0, "items": []}
+
+
+def gateway_ui_push_payload(cfg, session):
+    # Push state at the door: the node's VAPID public key
+    # is public by design and rides any session's answer;
+    # the tray's subscriptions are the operator's devices
+    # — his session reads them, a guest reads none (their
+    # devices are not on this node's tray).
+    if gateway_ui_is_operator(cfg, session):
+        return push_state_payload(cfg)
+    return {"ok": True, "vapidPublicKey": push_vapid_public(),
+            "subscriptions": []}
+
+
+def gateway_ui_sync_payload(cfg, session):
+    # Sync at the door: the operator's session reads the
+    # bridge's Sync record (his account's, #200). A
+    # guest's account has never synced on this bridge —
+    # the resting shape says exactly that. (A space's own
+    # sync-home road is the gateway's and already runs;
+    # this surface is the seat Sync card's state.)
+    if gateway_ui_is_operator(cfg, session):
+        return sync_state_payload()
+    return {
+        "signedIn": False,
+        "login": "",
+        "route": "Backup repo",
+        "lastSyncAt": None,
+        "lastSyncEpoch": 0,
+        "lastResult": "",
+        "lastState": "",
+        "lastTrigger": "",
+        "progress": {"active": False, "phase": "done"},
+        "receipt": None,
+        "incomplete": [],
+    }
+
+
+def gateway_ui_chat_route_answer(cfg, session, chat_id):
+    # The route pill at the door, in chat_route_answer's
+    # shape: the door's road is the gateway's own — the
+    # server Navi answering on this bridge (the local
+    # face), or the account's home Navi answering over
+    # the borrow road when home is online (the mesh
+    # face). No per-chat store stands behind the door;
+    # home presence decides the road.
+    space = gateway_space_load(session.get("sub")) or {}
+    home = gateway_mode(cfg, space) == "home-online"
+    effective = {"mode": "mesh"} if home else {"mode": "local"}
+    return {"ok": True, "chatId": str(chat_id or "")[:80],
+            "route": None, "effective": effective,
+            "automatic": True, "engineGoverned": None,
+            "available": {"fedinets": [], "mesh": home,
+                          "local": True},
+            "gateway": {"mode": "home-online" if home
+                        else "home-offline"}}
+
+
+def gateway_ui_warroom_member(cfg, session):
+    # The War Room's chairs, for a door session: the
+    # operator (his room, his seat's author), or a Row
+    # username matching a remote chair's author id
+    # (elric / spartan — the room's own author names).
+    # Returns the author id the session speaks as, or
+    # None when the account holds no chair.
+    if gateway_ui_is_operator(cfg, session):
+        return "alex"
+    uname = str(session.get("username") or "").strip().lower()
+    if uname in ("elric", "spartan"):
+        return uname
+    return None
+
+
+def gateway_ui_warroom_payload(cfg, session, chat_id=None):
+    # The room at the door: a chair-holder reads the
+    # host's room (this bridge is the room's home — the
+    # mothership founded the fedinet the room rides). An
+    # account with no chair gets the room's honest empty
+    # (the dark-door convention: the reason named, the
+    # shape whole, no messages).
+    author = gateway_ui_warroom_member(cfg, session)
+    if author is None:
+        return {"ok": False,
+                "error": "This Row account holds no chair in the "
+                         "War Room — the room's chairs are bound "
+                         "on its host, and this account is not one "
+                         "of them.",
+                "home": True, "members": [],
+                "chats": [], "chatId": None, "chatEpoch": 0,
+                "messages": [],
+                "naviJoins": warroom_settings(cfg)["naviJoins"],
+                "pacing": "Navi speaks only when addressed, once "
+                          "per address, never twice in a row."}
+    with WARROOM_LOCK:
+        store = _warroom_load()
+        return warroom_payload(cfg, store, True, chat_id=chat_id)
+
+
+def gateway_ui_seat_bound_answer(surface, why):
+    # The named answer for the two families that stay
+    # seat-bound for EVERY door session (v0.11.7e): voice
+    # action posts (Chapter 101's road, commissioned
+    # separately) and the seat/* family (a door session
+    # carries no seat claim to switch, show a code for, or
+    # mint a seat Mesh card with). The answer names the
+    # surface and the reason; it is not the retired
+    # refusal class — the surfaces' state reads above
+    # still answer truly.
+    return {"ok": False,
+            "error": surface + " is worked at the home seat "
+                     "itself — " + why + " Nothing was changed."}
+
+
+def gateway_ui_guest_store_answer(store):
+    # A guest session's vault-backed stores (the case
+    # store, the daybook, the dossier) do not exist on
+    # this bridge: the seat's account axis is the operator
+    # and Ciel, and every other account key resolves to
+    # the operator's own store — so a guest's work can
+    # neither be served from nor written into another
+    # account's store. The answer names it plainly; the
+    # guest's own store lives in their home instance.
+    return {"ok": False,
+            "error": "gateway-ui: this bridge holds no "
+                     + store + " store for a guest account "
+                     "— the " + store + " at this door is "
+                     "the home seat's own, and another "
+                     "account's store is never served or "
+                     "written from a door session. Your "
+                     + store + " lives in your home "
+                     "instance. Nothing was changed."}
+
+
+GATEWAY_UI_OPERATOR_ACTS_POST = frozenset([
+    "wire/settings", "wire/feeds", "wire/feeds/remove",
+    "intel/settings", "intel/watchlist",
+    "ctf/settings", "bounties/settings",
+    "pulse/create", "pulse/state", "pulse/remove",
+    "pulse/attach",
+])
+
+
+class _GatewayUiRedispatch:
+    # gateway_ui_post's answer when the seat branch itself
+    # should answer: the operator's own session at the door,
+    # walking a heavy seat route (the Studio acts, the Mesh
+    # settings save, the public-door settings). The handler
+    # re-enters the seat's POST chain with this request's
+    # body replayed; the seat account resolves to the
+    # operator because a gateway cookie is neither a seat
+    # cookie nor a door-device cookie — which is exactly
+    # who an operator session is. Guests never reach it:
+    # gateway_ui_post answers them the named seat-act
+    # refusal first.
+    def __init__(self, route):
+        self.route = route
+
+
+GATEWAY_UI_REDISPATCH_POST = frozenset([
+    "mesh/settings", "mesh/peers/png", "mesh/peers/remove",
+    "mesh/peers/repair", "mesh/peers/can-borrow",
+    "mesh/peers/relay", "mesh/peers/tunnel",
+    "mesh/peers/tunnel-authorize",
+    "settings/residency", "settings/updater-channel",
+    "settings/sync-choice", "settings/doors",
+    "settings/trusted-proxies", "settings/public",
+    "settings/public/restart", "settings/public/regenerate",
+    "settings/public/devices/approve",
+    "settings/public/devices/deny",
+    "settings/public/devices/revoke",
+    "guardian/settings",
+    "shell", "shell/session/open", "shell/session/input",
+    "shell/session/close", "shell/session/resize",
+    "sudo/arm", "sudo/disarm", "boot/arm", "boot/disarm",
+    "update/apply", "update/rollback",
+    "engine/source", "engine/download",
+    "hardware/redetect", "hardware/override",
+    "dhd/toggle", "dhd/install", "dhd/domain", "dhd/cert",
+    "llamafile/connect", "open", "downloads/save",
+    "sync/run", "sync/seat",
+    "rowaccount/settings", "rowaccount/signin/start",
+    "rowaccount/link", "rowaccount/unlink",
+    "rowaccount/cancel",
+    "github/settings", "github/client-id", "github/backup",
+    "github/import/preview", "github/import/apply",
+    "github/signin/start", "github/signin/poll",
+    "github/signout", "github/badge-sync/start",
+    "github/badge-sync/apply", "github/badge-sync/dismiss",
+    "notifications/read", "notifications/clear",
+    "push/subscribe", "push/remove", "push/unsubscribe",
+    "fedichat",
+    "workflows/create", "workflows/delete", "workflows/run",
+    "chips/run", "chips/save", "chips/create",
+    "chips/install", "chips/update", "chips/delete",
+    "chips/export", "chips/publish", "chips/readme",
+    "chips/readme-save", "chips/readme-restore",
+    "rag/install", "rag/update", "rag/delete", "rag/toggle",
+    "rag/forge", "rag/update-pack", "rag/export",
+    "rag/export-png", "rag/install-cartridge",
+    "rag/publish", "rag/readme", "rag/readme-save",
+    "rag/readme-restore",
+    "deck/install",
+    "shards/install", "shards/update", "shards/remove",
+    "shards/publish", "shards/save-current",
+    "shards/preview",
+    "vault/save", "vault/delete", "vault/move",
+    "vault/folder", "vault/delete-folder",
+])
+
+GATEWAY_UI_ACT_SURFACES = {
+    "github": "GitHub", "shell": "The shell",
+    "sudo": "Sudo arming", "boot": "Boot arming",
+    "mesh": "Mesh settings", "dhd": "The DHD door",
+    "engine": "The engine source",
+    "hardware": "Hardware detection",
+    "update": "Bridge updates", "sync": "Sync",
+    "rowaccount": "The Row Account link",
+    "push": "Push subscriptions", "vault": "The Vault",
+    "workflows": "Workflows", "chips": "Chip Studio",
+    "rag": "The RAG forge", "deck": "The ChipDeck",
+    "shards": "Persona Studio", "fedichat": "FediChat",
+    "llamafile": "The engine connection",
+    "open": "Open on the machine", "downloads": "Downloads",
+    "guardian": "Guardian settings",
+    "settings": "That setting", "intel": "The Intel Center",
+    "federation": "Federation",
+}
+
+
+def gateway_ui_post(cfg, session, route, data):
+    # The namespace's POST answers for every surface beyond
+    # the originally served set (v0.11.7e — the ruling: the
+    # surfaces run through Apex at the door). Returns a
+    # payload dict, a _GatewayUiRedispatch for the operator
+    # routes the seat branch itself answers, or None when
+    # the route is not a surface (the caller answers the
+    # named not-found). House acts run on the house's own
+    # state; account acts run under the SESSION's account
+    # key, so no act ever touches another account's state;
+    # control acts are the operator's alone.
+    if not isinstance(data, dict):
+        data = {}
+    sub = str(session.get("sub") or "")
+    operator = gateway_ui_is_operator(cfg, session)
+    acct = gateway_ui_account_key(cfg, session)
+
+    # Voice action posts: the trained voice reaches the
+    # door with Chapter 101's build; until it lands, the
+    # mic and the call are the seat's, for every session —
+    # named, never the retired refusal.
+    if route == "voice" or route.startswith("voice/"):
+        return gateway_ui_seat_bound_answer(
+            "Voice control",
+            "her voice through the door is Chapter 101's "
+            "build, commissioned and on the roadmap; until "
+            "it lands, the mic and the call are worked from "
+            "the seat, while the door's voice state above "
+            "already answers truly.")
+    # The seat family: a door session carries no seat
+    # claim — no switching, no seat codes, no seat Mesh
+    # cards, no feedstock in another seat's root.
+    if route == "seat" or route.startswith("seat/"):
+        return gateway_ui_seat_bound_answer(
+            "Seat switching",
+            "seats are claimed at the seat's own door, with "
+            "its code; a door session holds its own Row "
+            "account's space and no seat claim to switch "
+            "with.")
+    # A guest's bell is empty by construction; marking it
+    # read or clearing it is an honest no-op success.
+    if route in ("notifications/read", "notifications/clear") \
+            and not operator:
+        return {"unread": 0, "items": []}
+    # Federation: the state act answers for any session
+    # under its own account key (the act's own tiering
+    # governs the rest); crown and write acts are the
+    # operator's, through the seat branch itself.
+    if route == "federation":
+        if operator:
+            return _GatewayUiRedispatch(route)
+        if str(data.get("act") or "") == "state":
+            return federation_act(data, False, account=acct)
+        return gateway_ui_seat_act_refusal("Federation")
+    # The operator's control and heavy seat acts: the seat
+    # branch answers for the operator; a guest is refused
+    # by name and nothing moves.
+    if route in GATEWAY_UI_REDISPATCH_POST:
+        if operator:
+            return _GatewayUiRedispatch(route)
+        return gateway_ui_seat_act_refusal(
+            GATEWAY_UI_ACT_SURFACES.get(
+                route.split("/")[0], "That surface"))
+
+    # ---- Guest gates: the acts a guest session never
+    # takes on this bridge. Vault-backed stores (cases,
+    # daybook, dossier) do not exist for a guest here —
+    # the seat's account axis resolves every non-seat key
+    # to the operator's own store, so dispatching would
+    # write the operator's casework. House configuration
+    # acts and her page's acts are the home seat's. Each
+    # answer names itself; nothing moves.
+    if not operator:
+        if route in ("cases/create", "cases/file",
+                     "cases/delete-finding",
+                     "cases/file-reply",
+                     "cases/start-from-reply",
+                     "cases/evidence", "cases/update",
+                     "cases/register", "cases/review",
+                     "cases/report", "cases/open",
+                     "cases/chat", "cases/shelf",
+                     "cases/draft", "cases/delete",
+                     "wire/start-case", "intel/file"):
+            return gateway_ui_guest_store_answer("case")
+        if route == "day":
+            return gateway_ui_guest_store_answer("daybook")
+        if route == "dossier":
+            return gateway_ui_guest_store_answer("dossier")
+        if route in GATEWAY_UI_OPERATOR_ACTS_POST:
+            return gateway_ui_seat_act_refusal(
+                GATEWAY_UI_ACT_SURFACES.get(
+                    route.split("/")[0], "That surface"))
+        if route in ("rowsown/act",
+                     "rowsown/musing-from-reply"):
+            return gateway_ui_seat_act_refusal("Row's Own")
+        if route == "seraph/act":
+            return gateway_ui_seat_act_refusal("Seraph")
+        if route in ("settings/feed",
+                     "settings/context-weight",
+                     "settings/row-content-notify"):
+            return gateway_ui_seat_act_refusal("That setting")
+
+    # ---- House acts: the house's own state, whoever asks.
+    if route == "wire/refresh":
+        return WIRE.refresh_now()
+    if route == "wire/settings":
+        cfg2 = load_config()
+        block = cfg2.get("wire") \
+            if isinstance(cfg2.get("wire"), dict) else {}
+        if "enabled" in data:
+            block["enabled"] = data.get("enabled") is not False
+        if "intervalMinutes" in data:
+            block["intervalMinutes"] = _mesh_int(
+                data.get("intervalMinutes"), 30)
+        if "retentionDays" in data:
+            block["retentionDays"] = _mesh_int(
+                data.get("retentionDays"), 7)
+        cfg2["wire"] = block
+        save_config(cfg2)
+        return {"ok": True, "wire": wire_settings(cfg2)}
+    if route == "wire/feeds":
+        name = str(data.get("name") or "").strip()[:80]
+        url = str(data.get("url") or "").strip()[:500]
+        if not name:
+            return {"ok": False,
+                    "error": "Give the feed a name first."}
+        if wire_mod is None:
+            ok, sentence, count = False, \
+                "The wire engine is not loaded in this bridge.", 0
+        else:
+            ok, sentence, count = wire_mod.validate_feed(url)
+        if not ok:
+            return {"ok": False, "error": sentence}
+        cfg2 = load_config()
+        block = cfg2.get("wire") \
+            if isinstance(cfg2.get("wire"), dict) else {}
+        feeds = wire_settings(cfg2)["feeds"]
+        fid = "custom-" + hashlib.sha1(
+            url.encode("utf-8")).hexdigest()[:10]
+        if any(f["id"] == fid for f in feeds):
+            return {"ok": False,
+                    "error": "That feed is already on the wire."}
+        feeds.append({"id": fid, "name": name, "url": url})
+        block["feeds"] = feeds
+        cfg2["wire"] = block
+        save_config(cfg2)
+        return {"ok": True, "wire": wire_settings(cfg2),
+                "sentence": "Feed added — " + str(count)
+                + " items on its current front page. "
+                "It joins the next pull."}
+    if route == "wire/feeds/remove":
+        fid = str(data.get("id") or "")
+        cfg2 = load_config()
+        block = cfg2.get("wire") \
+            if isinstance(cfg2.get("wire"), dict) else {}
+        feeds = [f for f in wire_settings(cfg2)["feeds"]
+                 if f["id"] != fid]
+        block["feeds"] = feeds
+        cfg2["wire"] = block
+        save_config(cfg2)
+        return {"ok": True, "wire": wire_settings(cfg2)}
+    if route == "wire/start-case":
+        result, err = case_birth_from_wire(
+            str(data.get("link") or ""), account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "birth": result}
+    if route == "intel/refresh":
+        return INTEL.refresh_now()
+    if route == "intel/watchlist":
+        terms = data.get("terms")
+        if not isinstance(terms, list):
+            return {"ok": False, "error":
+                    "The watchlist rides as a list of terms."}
+        cfg2 = load_config()
+        block = cfg2.get("intel") \
+            if isinstance(cfg2.get("intel"), dict) else {}
+        block["watchlist"] = [str(t).strip() for t in terms
+                              if str(t).strip()][:40]
+        cfg2["intel"] = block
+        save_config(cfg2)
+        try:
+            INTEL.compute_matches()
+        except Exception:
+            pass
+        return {"ok": True,
+                "watchlist": intel_settings(cfg2)["watchlist"]}
+    if route == "intel/settings":
+        cfg2 = load_config()
+        block = cfg2.get("intel") \
+            if isinstance(cfg2.get("intel"), dict) else {}
+        if "enabled" in data:
+            block["enabled"] = data.get("enabled") is not False
+        if "collectorPeer" in data:
+            block["collectorPeer"] = str(
+                data.get("collectorPeer") or "").strip()
+        if "fallbackLocal" in data:
+            block["fallbackLocal"] = \
+                data.get("fallbackLocal") is True
+        if "cadenceHours" in data:
+            block["cadenceHours"] = _mesh_int(
+                data.get("cadenceHours"), 6)
+        if isinstance(data.get("sources"), dict):
+            src = block.get("sources") \
+                if isinstance(block.get("sources"), dict) else {}
+            for k in ("nvd", "kev", "epss", "cisa", "rss", "edb"):
+                if k in data["sources"]:
+                    src[k] = data["sources"][k] is not False
+            block["sources"] = src
+        cfg2["intel"] = block
+        save_config(cfg2)
+        return {"ok": True, "intel": intel_settings(cfg2)}
+    if route == "intel/search":
+        try:
+            _days = int(data.get("days") or 0)
+        except Exception:
+            _days = 0
+        try:
+            return INTEL.search(
+                str(data.get("q") or ""),
+                kev_only=data.get("kevOnly") is True,
+                matched_only=data.get("matchedOnly") is True,
+                days=_days or None,
+                limit=data.get("limit") or 25)
+        except Exception as e:
+            return {"ok": False, "error":
+                    "The intel store could not be searched: "
+                    + str(e)[:160]}
+    if route == "intel/file":
+        slug = str(data.get("case") or "")
+        cid = str(data.get("cve") or "").upper()
+        item = None
+        try:
+            item = INTEL.item(cid)
+        except Exception:
+            item = None
+        if item is None:
+            return {"ok": False, "error":
+                    "That record is not in the local intel store."}
+        if _case_manifest(slug, acct) is None:
+            return {"ok": False, "error": "No such case."}
+        gen_at = ""
+        coll = ""
+        try:
+            with open(INTEL.digest_path, encoding="utf-8") as f:
+                _dg = json.load(f)
+            gen_at = str(_dg.get("generated_at") or "")
+            coll = str((_dg.get("collector") or {}).get("name")
+                       or "")
+        except Exception:
+            gen_at = ""
+        cvss = item.get("cvss")
+        sev = "info"
+        if isinstance(cvss, (int, float)):
+            sev = "critical" if cvss >= 9 else \
+                "high" if cvss >= 7 else \
+                "medium" if cvss >= 4 else "low"
+        body_lines = [
+            item.get("title") or cid, "",
+            item.get("description") or "", "",
+            "- **CVE:** " + cid,
+            "- **CVSS:** "
+            + (str(cvss) if cvss is not None else "—")
+            + ((" (" + item["cvssSeverity"] + ")")
+               if item.get("cvssSeverity") else ""),
+            "- **EPSS:** "
+            + (str(item["epss"])
+               if item.get("epss") is not None else "—"),
+            "- **Known-exploited (CISA KEV):** "
+            + ("yes — remediation due "
+               + (item.get("kevDue") or "?")
+               if item.get("kev") else "no"),
+            "- **Products (CPE):** "
+            + (", ".join(item.get("products") or []) or "—"),
+            "",
+            "Filed from The Wire — " + cid
+            + ", per the intel digest generated "
+            + (gen_at or "at an unstamped time")
+            + ((" by " + coll) if coll else "")
+            + ". Sources: NVD / CISA KEV / EPSS, as stamped "
+            "in the Center.",
+        ]
+        exs = item.get("exploits") or []
+        if exs:
+            e0 = exs[0]
+            total_ex = item.get("exploitCount") or len(exs)
+            body_lines += ["", "Public exploit code: EDB-"
+                           + str(e0.get("edb"))
+                           + " (" + str(e0.get("type")
+                                        or "exploit")
+                           + " · "
+                           + str(e0.get("platform")
+                                 or "unknown platform") + ")"
+                           + ((" — plus " + str(total_ex - 1)
+                               + " more in the index")
+                              if total_ex > 1 else "")
+                           + " — Exploit-DB, mirrored locally "
+                           "and joined by CVE id."]
+        refs = item.get("refs") or []
+        if refs:
+            body_lines += ["", "References: "
+                           + " · ".join(refs[:5])]
+        filed, err = case_file_entry(
+            slug, "finding", "Intel — " + cid,
+            "\n".join(body_lines), sev, False, account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "filed": filed}
+    if route == "ctf/refresh":
+        return CTF.refresh_now()
+    if route == "ctf/settings":
+        cfg2 = load_config()
+        block = cfg2.get("ctf") \
+            if isinstance(cfg2.get("ctf"), dict) else {}
+        if "enabled" in data:
+            block["enabled"] = data.get("enabled") is not False
+        if "intervalMinutes" in data:
+            block["intervalMinutes"] = _mesh_int(
+                data.get("intervalMinutes"), 60)
+        cfg2["ctf"] = block
+        save_config(cfg2)
+        return {"ok": True, "ctf": ctf_settings(cfg2)}
+    if route == "bounties/refresh":
+        return BOUNTIES.refresh_now()
+    if route == "bounties/settings":
+        cfg2 = load_config()
+        block = cfg2.get("bounties") \
+            if isinstance(cfg2.get("bounties"), dict) else {}
+        if "enabled" in data:
+            block["enabled"] = data.get("enabled") is not False
+        if "intervalMinutes" in data:
+            block["intervalMinutes"] = _mesh_int(
+                data.get("intervalMinutes"), 360)
+        cfg2["bounties"] = block
+        save_config(cfg2)
+        return {"ok": True, "bounties": bounties_settings(cfg2)}
+    if route == "pulse/create":
+        with _pulse_lock:
+            _watch, _err = pulse_create(
+                str(data.get("topic") or ""),
+                data.get("terms")
+                if isinstance(data.get("terms"), list) else None,
+                str(data.get("case") or ""))
+        if _err:
+            return {"ok": False, "error": _err}
+        return {"ok": True, "watch": _watch,
+                "pulse": pulse_payload(load_config())}
+    if route == "pulse/state":
+        _watch, _err = pulse_set_state(
+            str(data.get("id") or ""), str(data.get("state") or ""))
+        if _err:
+            return {"ok": False, "error": _err}
+        return {"ok": True, "pulse": pulse_payload(load_config())}
+    if route == "pulse/remove":
+        _watch, _err = pulse_remove(str(data.get("id") or ""))
+        if _err:
+            return {"ok": False, "error": _err}
+        return {"ok": True, "pulse": pulse_payload(load_config())}
+    if route == "pulse/attach":
+        _watch, _err = pulse_attach(
+            str(data.get("id") or ""), str(data.get("case") or ""))
+        if _err:
+            return {"ok": False, "error": _err}
+        return {"ok": True, "pulse": pulse_payload(load_config())}
+    if route == "pulse/run":
+        return {"ok": True,
+                "summary": pulse_run(load_config(),
+                                     reason="manual"),
+                "pulse": pulse_payload(load_config())}
+    if route == "mesh/health":
+        return {"ok": True, "health": mesh_health_check(cfg)}
+
+    # ---- Account acts: the SESSION's account key, always.
+    if route == "cases/create":
+        detail, err = case_create(
+            data.get("name"), data.get("client"),
+            data.get("scope"),
+            data.get("fields")
+            if isinstance(data.get("fields"), dict) else None,
+            account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        chat = case_chat_ensure(detail["slug"], acct)
+        detail["chatId"] = chat["id"] if chat else None
+        return {"ok": True, "case": detail}
+    if route == "cases/file":
+        filed, err = case_file_entry(
+            str(data.get("case") or ""),
+            str(data.get("kind") or "finding"),
+            data.get("title"), data.get("body"),
+            str(data.get("severity") or "info"),
+            data.get("internal") is True, account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "filed": filed}
+    if route == "cases/delete-finding":
+        with DOSSIER_LOCK:
+            _res, _err = case_delete_finding(
+                str(data.get("case") or ""),
+                str(data.get("file") or ""),
+                str(data.get("reason") or ""), account=acct)
+        if _err:
+            return {"ok": False, "error": _err}
+        return {"ok": True, "deleted": _res,
+                "case": case_detail_payload(
+                    str(data.get("case") or ""), account=acct)}
+    if route == "cases/file-reply":
+        filing, err = case_file_reply(
+            data.get("chatId"), data.get("text"),
+            data.get("part"), account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "filed": filing}
+    if route == "cases/start-from-reply":
+        started, err = case_start_from_reply(
+            data.get("chatId"), data.get("text"),
+            data.get("part"), account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "started": started}
+    if route == "cases/evidence":
+        try:
+            raw = base64.b64decode(
+                str(data.get("dataBase64") or ""))
+        except Exception:
+            raw = b""
+        saved, err = case_add_evidence(
+            str(data.get("case") or ""), data.get("name"), raw,
+            str(data.get("description") or ""),
+            str(data.get("acquired") or ""),
+            str(data.get("custody") or ""), account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "evidence": saved}
+    if route == "cases/update":
+        detail, err = case_update(
+            str(data.get("case") or ""),
+            data.get("fields")
+            if isinstance(data.get("fields"), dict) else {},
+            account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "case": detail}
+    if route == "cases/register":
+        if data.get("unverified") is True:
+            detail, err = case_register_add_lead(
+                str(data.get("case") or ""),
+                str(data.get("register") or ""),
+                data.get("heading"),
+                data.get("fields")
+                if isinstance(data.get("fields"), dict) else {},
+                data.get("body"), account=acct)
+        else:
+            detail, err = case_register_add(
+                str(data.get("case") or ""),
+                str(data.get("register") or ""),
+                data.get("heading"),
+                data.get("fields")
+                if isinstance(data.get("fields"), dict) else {},
+                data.get("body"), account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "case": detail}
+    if route == "cases/review":
+        detail, err = case_review(
+            str(data.get("case") or ""),
+            str(data.get("register") or ""),
+            str(data.get("key") or ""),
+            str(data.get("action") or ""), account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "case": detail}
+    if route == "cases/report":
+        text, withheld, err = case_report(
+            str(data.get("case") or ""), account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "report": text,
+                "withheld": withheld}
+    if route == "cases/open":
+        slug = str(data.get("case") or "")
+        cfg2 = load_config()
+        block = cfg2.get("casefiles") \
+            if isinstance(cfg2.get("casefiles"), dict) else {}
+        chat_id = None
+        if slug and _case_manifest(slug, acct) is not None:
+            chat = case_chat_ensure(slug, acct)
+            chat_id = chat["id"] if chat else None
+            if acct == "operator":
+                block["open"] = slug
+                cfg2["casefiles"] = block
+                save_config(cfg2)
+        else:
+            slug = ""
+            if acct == "operator":
+                block.pop("open", None)
+                cfg2["casefiles"] = block
+                save_config(cfg2)
+        return {"ok": True, "open": slug, "chatId": chat_id}
+    if route == "cases/chat":
+        slug = str(data.get("case") or "")
+        chat = case_chat_ensure(slug, acct) if slug else None
+        if chat is None:
+            return {"ok": False, "error": "No such case."}
+        return {"ok": True, "chatId": chat["id"], "chat": chat}
+    if route == "cases/shelf":
+        slug = str(data.get("case") or "")
+        act = str(data.get("act") or "list")
+        if act == "add":
+            card = data.get("card") \
+                if isinstance(data.get("card"), dict) else {}
+            ref, note, err = case_shelf_add(
+                slug, card, by="operator", account=acct)
+            if err:
+                return {"ok": False, "error": err}
+            return {"ok": True, "note": note, "ref": ref,
+                    "shelf": case_shelf(slug, acct),
+                    "chatId": (case_chat_for(slug, acct)
+                               or {}).get("id")}
+        if act == "remove":
+            gone, err = case_shelf_remove(
+                slug, str(data.get("ref") or ""), account=acct)
+            if err:
+                return {"ok": False, "error": err}
+            return {"ok": True, "removed": gone,
+                    "shelf": case_shelf(slug, acct)}
+        if _case_manifest(slug, acct) is None:
+            return {"ok": False, "error": "No such case."}
+        return {"ok": True, "shelf": case_shelf(slug, acct),
+                "chatId": (case_chat_for(slug, acct)
+                           or {}).get("id")}
+    if route == "cases/draft":
+        draft, err = case_draft_from_chat(
+            data.get("chatId"), load_config(), account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "draft": draft}
+    if route == "cases/delete":
+        gone, err = case_delete(
+            str(data.get("case") or ""), account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "deleted": gone}
+    if route == "day":
+        return daybook_act(data, load_config(), account=acct)
+    if route == "rowsown/act":
+        return rowsown_act(str(data.get("action") or ""),
+                           data, account=acct)
+    if route == "rowsown/musing-from-reply":
+        posted, err = rowsown_musing_from_reply(
+            data.get("chatId"), data.get("text"), account=acct)
+        if err:
+            return {"ok": False, "error": err}
+        return {"ok": True, "posted": posted}
+    if route == "seraph/act":
+        return seraph_act(str(data.get("action") or ""),
+                          data, account=acct)
+    if route == "dossier":
+        return dossier_act(data, False, account=acct)
+    if route == "warroom/post":
+        member = gateway_ui_warroom_member(cfg, session)
+        if member is None:
+            return {"ok": False, "error":
+                    "This Row account holds no chair in the "
+                    "War Room — the room's chairs are bound "
+                    "on its host, and this account is not one "
+                    "of them."}
+        text = str(data.get("text") or "").strip()
+        if not text:
+            return {"ok": False, "error":
+                    "The message carried no text — nothing "
+                    "was posted to the War Room."}
+        chat_id = str(data.get("chatId") or "") or None
+        chat_epoch = data.get("chatEpoch")
+        if member == "alex":
+            name = str((accounts_cfg(cfg).get("operator")
+                        or {}).get("displayName")
+                       or session.get("name") or "Alex")
+        else:
+            name = str(session.get("name") or member)
+        with WARROOM_LOCK:
+            store = _warroom_load()
+            res = warroom_apply_post(
+                cfg, store, member, name, text,
+                ask_navi=bool(data.get("askNavi")),
+                chat_id=chat_id, chat_epoch=chat_epoch)
+            _warroom_save(store)
+            out = warroom_payload(
+                cfg, store, True,
+                chat_id=res.get("chatId") or chat_id)
+        for k in ("message", "navi", "cleared", "dropped",
+                  "error"):
+            if k in res:
+                out[k] = res[k]
+        out["ok"] = bool(res.get("ok"))
+        return out
+    if route == "warroom/chats":
+        member = gateway_ui_warroom_member(cfg, session)
+        if member is None:
+            return {"ok": False, "error":
+                    "This Row account holds no chair in the "
+                    "War Room — the room's chairs are bound "
+                    "on its host, and this account is not one "
+                    "of them."}
+        op = str(data.get("op") or "")
+        chat_id = str(data.get("chatId") or "") or None
+        with WARROOM_LOCK:
+            store = _warroom_load()
+            res = warroom_chats_apply(
+                store, op, data.get("name"), chat_id)
+            if res.get("ok"):
+                _warroom_save(store)
+            out = warroom_payload(
+                cfg, store, True,
+                chat_id=res.get("chatId") or chat_id)
+        out["ok"] = bool(res.get("ok"))
+        if not res.get("ok"):
+            out["error"] = res.get("error") or \
+                "The room refused that change."
+        return out
+    if route == "warroom/settings":
+        member = gateway_ui_warroom_member(cfg, session)
+        if member is None:
+            return {"ok": False, "error":
+                    "This Row account holds no chair in the "
+                    "War Room — the room's chairs are bound "
+                    "on its host, and this account is not one "
+                    "of them."}
+        if not isinstance(data.get("naviJoins"), bool):
+            return {"ok": False, "error":
+                    "naviJoins must be true or false — the "
+                    "switch was not moved."}
+        cfg2 = load_config()
+        w = dict(cfg2.get("warroom") or {})
+        w["naviJoins"] = data["naviJoins"]
+        cfg2["warroom"] = w
+        save_config(cfg2)
+        return {"ok": True, "naviJoins":
+                warroom_settings(load_config())["naviJoins"]}
+    if route == "chat/route":
+        ans = gateway_ui_chat_route_answer(cfg, session,
+                                           data.get("chatId"))
+        return {"ok": False, "reason": "gateway-road",
+                "error": "The chat road is not picked from "
+                         "the door — her home presence "
+                         "decides which road a door chat "
+                         "rides, and door chats already ride "
+                         "it.",
+                "route": ans.get("route")}
+    if route == "chats/put":
+        rec = data.get("chat") \
+            if isinstance(data.get("chat"), dict) else data
+        cid = _chat_clean_id(rec.get("id")) \
+            if isinstance(rec, dict) else None
+        msgs = rec.get("messages") \
+            if isinstance(rec, dict) else None
+        if not cid or not isinstance(msgs, list):
+            return {"ok": False, "error":
+                    "That chat record was refused — it "
+                    "needs a usable id and a messages list."}
+        store, _seeded = gateway_uichats_load(sub)
+        rec = dict(rec)
+        rec["id"] = cid
+        store["chats"] = [c for c in store["chats"]
+                          if c.get("id") != cid] + [rec]
+        gateway_uichats_save(sub, store)
+        _space = gateway_space_load(sub)
+        if _space is not None:
+            gateway_stage_sync_files(_space)
+        return {"ok": True, "chat": rec}
+    if route == "settings/feed":
+        want = data.get("enabled")
+        if not isinstance(want, bool):
+            return {"ok": False, "error":
+                    "The switch takes a true or a false — "
+                    "nothing else moves it."}
+        stood = _feed_settings_save(load_config(), want, acct)
+        if stood is None:
+            return {"ok": False, "error":
+                    "The switch did not move — the bridge "
+                    "could not save the setting to its "
+                    "config file, so the Feed stays exactly "
+                    "as it was."}
+        return {"ok": True,
+                "feed": feed_payload(load_config(), acct)}
+    if route == "settings/context-weight":
+        want = data.get("light")
+        if not isinstance(want, bool):
+            return {"ok": False, "error":
+                    "The switch takes a true or a false — "
+                    "nothing else moves it."}
+        stood = _context_weight_settings_save(
+            load_config(), want, acct)
+        if stood is None:
+            return {"ok": False, "error":
+                    "The switch did not move — the bridge "
+                    "could not save the setting to its "
+                    "config file, so the context weight "
+                    "stays exactly as it was."}
+        return {"ok": True, "contextWeight":
+                context_weight_payload(load_config(), acct)}
+    if route == "settings/row-content-notify":
+        want = data.get("enabled")
+        if not isinstance(want, bool):
+            return {"ok": False, "error":
+                    "The switch takes a true or a false — "
+                    "nothing else moves it."}
+        stood = _row_content_notify_settings_save(
+            load_config(), want, acct)
+        if stood is None:
+            return {"ok": False, "error":
+                    "The switch did not move — the bridge "
+                    "could not save the setting to its "
+                    "config file, so Row content "
+                    "notifications stay exactly as they "
+                    "were."}
+        return {"ok": True, "notify":
+                row_content_notify_payload(load_config(),
+                                           acct)}
+    if route == "shards/verify":
+        return {"ok": True, "verify": shard_verify(
+            str(data.get("text") or ""))}
+    return None
+
+
+def gateway_ui_get(cfg, session, route, query):
+    # The namespace's GET answers for every surface beyond
+    # the originally served set (v0.11.7e). Returns
+    # (payload, ctype, extra_headers) — payload a dict for
+    # JSON, bytes for files — or None when the route is
+    # not a surface (the caller answers the named
+    # not-found). Every branch is the seat branch's own
+    # computation, scoped per the doctrine above.
+    sub = str(session.get("sub") or "")
+    op = gateway_ui_is_operator(cfg, session)
+    acct = gateway_ui_account_key(cfg, session)
+    q = lambda name: (query.get(name) or [""])[0]
+    J = lambda payload: (payload, None, {})
+
+    # ---- House surfaces: this bridge's own data.
+    if route == "wire":
+        return J(WIRE.state())
+    if route == "wire/article":
+        return J(WIRE.read_article(q("url")))
+    if route == "intel":
+        try:
+            return J(INTEL.state())
+        except Exception as e:
+            return J({"ok": False,
+                      "error": "The intel store could not be read: "
+                               + str(e)[:160],
+                      "sources": [], "queue": [], "advisories": [],
+                      "watchlist": []})
+    if route == "intel/item":
+        item = None
+        try:
+            item = INTEL.item(q("cve"))
+        except Exception:
+            item = None
+        if item is None:
+            return J({"ok": False,
+                      "error": "Not in the local intel store."})
+        return J({"ok": True, "item": item})
+    if route == "intel/digest":
+        try:
+            return J(INTEL.build_digest())
+        except Exception as e:
+            return J({"ok": False, "error": str(e)[:160]})
+    if route == "ctf":
+        return J(CTF.state())
+    if route == "bounties":
+        return J(BOUNTIES.state())
+    if route == "row/dispatches":
+        return J(row_dispatches_payload())
+    if route == "row/podcast":
+        return J(row_podcast_payload())
+    if route == "row/article":
+        return J(row_article_payload(q("url")))
+    if route == "pulse":
+        return J(pulse_payload(cfg))
+    if route == "doors":
+        return J(doors_payload(cfg))
+    if route == "commands":
+        return J({"commands": installed_commands()})
+    if route == "hardware":
+        return J({"profile": hardware_profile_view(cfg)})
+    if route == "engine/state":
+        return J({"ok": True, "engine": engine_state_payload(cfg)})
+    if route == "guardian/state":
+        try:
+            return J(GUARDIAN.state())
+        except Exception as e:
+            return J({"enabled": False, "pressure": "ok", "freeMb": 0,
+                      "reserveMb": 1024, "llamafileRssMb": 0,
+                      "generating": False,
+                      "mesh": {"enabled": False, "peers": 0},
+                      "top": [], "offenders": [], "expendable": [],
+                      "settings": {}, "log": [],
+                      "error": "Guardian state failed: " + str(e)})
+    if route == "residency":
+        return J(residency_payload(cfg))
+    if route == "residency/config":
+        return J({"ok": True, "config": residency_config(cfg)})
+    if route == "spellbook":
+        return J(spellbook_payload())
+    if route == "operator/badge-info":
+        return J({"nodeName": str(mesh_settings(cfg).get("nodeName")
+                                  or "")})
+    if route == "greeting":
+        if op:
+            return J(greeting_payload(cfg))
+        # A guest is greeted by their own name: the seat's
+        # greeting composition, named for the session,
+        # without advancing the seat's greeted-digest
+        # state (that state is the seat's own).
+        _gname = str(session.get("name")
+                     or session.get("username") or "")
+        try:
+            _gdigest = _pulse_digest_lines()
+        except Exception:
+            _gdigest = []
+        return J(greeting_compose(cfg=cfg, advance=False,
+                                  digest=_gdigest,
+                                  name=_gname))
+    if route == "github/issues":
+        return J(github_issues_payload())
+    if route == "github/pulse":
+        return J(github_pulse_payload())
+    if route == "update/check":
+        chan = q("channel")
+        return J(update_check_payload(
+            cfg, chan if chan in ("stable", "edge") else None))
+
+    # ---- Account surfaces: the session account's slice.
+    if route == "github":
+        return J(gateway_ui_github_payload(cfg, session))
+    if route == "rowaccount":
+        return J(gateway_ui_rowaccount_payload(cfg, session))
+    if route == "notifications":
+        return J(gateway_ui_notifications_payload(cfg, session))
+    if route == "push/state":
+        return J(gateway_ui_push_payload(cfg, session))
+    if route == "sync":
+        return J(gateway_ui_sync_payload(cfg, session))
+    if route == "cases":
+        if not op:
+            # A guest's case store does not exist on this
+            # bridge: the seat's account axis is the
+            # operator and Ciel, and every other key
+            # resolves to the operator's own vault — so a
+            # guest reads the honest empty, never the
+            # seat's casework.
+            return J({"cases": []})
+        return J(cases_list_payload(False, account=acct))
+    if route == "cases/detail":
+        if not op:
+            return J({"ok": False, "error": "No such case."})
+        detail = case_detail_payload(q("case"), account=acct)
+        if detail is None:
+            return J({"ok": False, "error": "No such case."})
+        return J({"ok": True, "case": detail})
+    if route == "day":
+        if not op:
+            return J({"ok": True, "captures": [],
+                      "proposals": [], "reminders": [],
+                      "orders": [], "brief": None,
+                      "lastBriefDay": ""})
+        return J(daybook_payload(cfg, account=acct))
+    if route == "rowsown":
+        return J(rowsown_state_payload(cfg, acct))
+    if route == "seraph/state":
+        return J(seraph_payload())
+    if route == "chat/route":
+        return J(gateway_ui_chat_route_answer(cfg, session,
+                                              q("chatId")))
+    if route == "warroom":
+        return J(gateway_ui_warroom_payload(cfg, session,
+                                            q("chat") or None))
+    if route == "vault/list":
+        if op:
+            return J(vault_list_payload())
+        return J({"notes": [], "folders": []})
+    if route == "vault/search":
+        if op:
+            return J({"hits": vault_search(q("q"), 8)})
+        return J({"hits": []})
+    if route == "vault/raw":
+        if not op:
+            return J({"ok": False, "error": "no such vault file"})
+        rel = vault_join(q("path"))
+        data, ctype = (None, None)
+        if rel is not None:
+            data, ctype = vault_raw_payload(rel)
+        if data is None:
+            return J({"ok": False, "error": "no such vault file"})
+        return (data, ctype,
+                {"X-Content-Type-Options": "nosniff",
+                 "Content-Security-Policy": "sandbox"})
+    if route == "vault/export":
+        if not op:
+            return J(gateway_ui_seat_act_refusal("Vault export"))
+        vault_ensure_seed()
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            if os.path.isdir(VAULT_DIR):
+                for base, dirs, files in os.walk(VAULT_DIR):
+                    dirs.sort()
+                    for name in sorted(files):
+                        full = os.path.join(base, name)
+                        z.write(full, os.path.relpath(
+                            full, VAULT_DIR).replace(os.sep, "/"))
+        return (buf.getvalue(), "application/zip", {})
+    if route == "voice":
+        try:
+            return J(voice_status(cfg))
+        except Exception as e:
+            try:
+                vc = voice_config(cfg)
+            except Exception:
+                vc = dict(VOICE_DEFAULTS)
+            detail = ("The bridge's voice check itself failed: "
+                      + type(e).__name__ + ": " + str(e))
+            return J({
+                "enabled": vc["enabled"], "config": vc,
+                "python": sys.executable,
+                "venv": VOICE_VENV_SITE_PACKAGES,
+                "stt": {"engine": "faster-whisper",
+                        "model": vc["stt_model"], "available": False,
+                        "detail": detail},
+                "tts": {"engine": vc["tts_engine"],
+                        "voice": vc["tts_voice"], "available": False,
+                        "detail": detail},
+                "voices": [{"id": vc["tts_voice"],
+                            "label": vc["tts_voice"],
+                            "source": "current"}],
+                "voices_source": "current", "call": None})
+    if route == "voice/calls":
+        if op:
+            return J({"calls": load_voice_calls()})
+        return J({"calls": []})
+    if route == "persona/context-weight":
+        return J({"ok": True,
+                  "contextWeight": context_weight_payload(cfg, acct)})
+
+    # ---- The home seat's surfaces: the resting state for
+    # a guest, the operator's own read for his session.
+    if route == "sudo/audit":
+        if op:
+            return J({"ok": True, "entries": sudo_audit_entries(100),
+                      "sudo": sudo_state(cfg)})
+        return J({"ok": True, "entries": [],
+                  "sudo": {"enabled": False, "state": "off"}})
+    if route == "shell/session/state":
+        chat_id = q("chatId") or "main"
+        try:
+            since = int(q("since") or 0)
+        except Exception:
+            since = 0
+        if op:
+            return J(shell_session_state(chat_id, since))
+        return J({"ok": True, "live": False, "ended": False,
+                  "chatId": str(chat_id), "altScreen": False,
+                  "screen": None, "cursor": None, "seq": 0,
+                  "events": []})
+    if route.startswith("operations/"):
+        if op:
+            found = op_snapshot(
+                urllib.parse.unquote(route.rsplit("/", 1)[-1]))
+            if found:
+                return J({"ok": True, "operation": found})
+        return J({"ok": False, "error": "operation not found"})
+    if route == "pathcomplete":
+        if op:
+            return J({"entries": path_complete(q("prefix"))})
+        return J({"entries": []})
+    if route == "update/result":
+        if op:
+            return J(update_result_payload())
+        return J({"ok": True, "state": "none"})
+    if route == "mesh/card.png":
+        if not op:
+            return J(gateway_ui_seat_act_refusal("Mesh card"))
+        if not mesh_settings(cfg)["enabled"]:
+            return J({"ok": False,
+                      "error": "Apex | Mesh is off on this machine — "
+                               "turn it on from the Mesh page first."})
+        ok_id, err_id = mesh_ensure_identity(cfg)
+        if not ok_id:
+            return J({"ok": False, "error": err_id})
+        ok_cert, err_cert = mesh_ensure_cert()
+        if not ok_cert:
+            return J({"ok": False, "error": err_cert})
+        refusal = mesh_card_refusal(cfg)
+        if refusal:
+            return J({"ok": False, "error": refusal})
+        return (build_mesh_card_png(cfg), "image/png", {})
+
+    # ---- Machine reads: this bridge's public face — the
+    # catalogs are GitHub searches, the files and renders
+    # are the machine's own artifacts. Any session reads;
+    # the acts that change the machine are POSTs, gated
+    # there.
+    if route == "chips/catalog":
+        try:
+            return J(chip_catalog_view())
+        except Exception as e:
+            return J({"error": "GitHub search failed: " + str(e),
+                      "fetchedAt": None, "chips": []})
+    if route in ("chips/readme", "rag/readme"):
+        repo = q("repo")
+        if not repo or "/" not in repo:
+            return J({"ok": False, "error": "No repo was named."})
+        try:
+            md = github_text(
+                "https://api.github.com/repos/" + repo + "/readme",
+                "application/vnd.github.raw+json")
+            return J({"ok": True, "markdown": md})
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return J({"ok": False,
+                          "error": "This repo has no README."})
+            return J({"ok": False,
+                      "error": "GitHub answered HTTP " + str(e.code)
+                               + " — the README could not be loaded."})
+        except Exception:
+            return J({"ok": False,
+                      "error": "GitHub could not be reached — the "
+                               "README could not be loaded."})
+    if route == "rag/catalog":
+        try:
+            return J(rag_catalog_view())
+        except Exception as e:
+            return J({"error": "GitHub search failed: " + str(e),
+                      "fetchedAt": None, "packs": []})
+    if route == "rag/packs":
+        return J({"packs": local_rag_packs()})
+    if route == "rag/pack-source":
+        slug = os.path.basename(q("slug"))
+        pack = rag_pack_documents(slug) if slug else None
+        if pack:
+            return J({"ok": True, "slug": slug, "name": pack["name"],
+                      "description": pack["description"],
+                      "documents": pack["documents"],
+                      "icon": valid_icon_art(
+                          (_rag_pack_index(slug) or {}).get("icon"))
+                      or []})
+        return J({"ok": False,
+                  "error": "That pack is not in the folder."})
+    if route == "rag/cartridge.png":
+        slug = os.path.basename(q("slug"))
+        payload = rag_cartridge_payload(slug) if slug else None
+        if payload is None:
+            return J({"error": "not found"})
+        png = build_rag_cartridge_png(payload)
+        if len(png) > RAG_CARTRIDGE_MAX_BYTES:
+            return J({"error": "too big for a picture"})
+        return (png, "image/png", {})
+    if route in ("rag/export-file", "chips/export-file",
+                 "chips/file", "deck/file"):
+        name = os.path.basename(q("file") or q("name"))
+        folder = {"rag/export-file": RAG_EXPORTS_DIR,
+                  "chips/export-file": CHIPS_EXPORTS_DIR,
+                  "chips/file": CHIPS_DIR,
+                  "deck/file": MESH_CARDS_DIR}[route]
+        path = os.path.join(folder, name)
+        if name.endswith(".png") and os.path.isfile(path):
+            with open(path, "rb") as f:
+                return (f.read(), "image/png", {})
+        if route != "deck/file" and name.endswith(".zip") \
+                and os.path.isfile(path):
+            with open(path, "rb") as f:
+                return (f.read(), "application/zip", {})
+        return J({"error": "not found"})
+    if route == "chips/source":
+        name = os.path.basename(q("file") or q("name"))
+        if not name:
+            name = chip_file_for_full_name(q("full_name")
+                                           or q("fullName"))
+        path = os.path.join(CHIPS_DIR, name)
+        payload = None
+        if name and name.lower().endswith(".png") \
+                and os.path.isfile(path):
+            try:
+                with open(path, "rb") as f:
+                    payload = parse_cartridge_png(f.read())
+            except Exception:
+                payload = None
+        if payload:
+            payload["ok"] = True
+            payload["file"] = name
+            return J(payload)
+        return J({"ok": False,
+                  "error": "That chip could not be read."})
+    if route == "deck":
+        return J(deck_contents(cfg))
+    if route == "workflows":
+        return J({
+            "workflows": load_workflows(),
+            "chips": [{"file": c["file"], "name": c["name"],
+                       "source": c.get("source"),
+                       "sourceKey": c.get("sourceKey"),
+                       "locallyEdited": bool(c.get("locallyEdited")),
+                       "unreadable": bool(c.get("unreadable")),
+                       "requirements": list(c.get("requirements")
+                                            or [])}
+                      for c in local_chips()]})
+    if route == "shards/template":
+        return J({"ok": True, "template": SHARD_TEMPLATE,
+                  "blank": SHARD_BLANK_SCAFFOLD,
+                  "defaultColor": SHARD_DEFAULT_COLOR})
+    if route == "shards/catalog":
+        return J(shard_catalog_view())
+    if route == "shards/inspect":
+        full = q("repo")
+        try:
+            fname, text = fetch_shard_markdown(full)
+            v = shard_verify(text)
+            return J({"ok": True, "file": fname, "markdown": text,
+                      "manifest": v["manifest"], "verify": v,
+                      "cardSvg": shard_card_svg(v["manifest"] or {})})
+        except Exception as e:
+            return J({"ok": False, "error": str(e)})
+    if route == "shards/text":
+        # The door's shards are the SPACE's (the persona
+        # surface above owns them); an installed-at-the-seat
+        # slug the space does not hold is answered from the
+        # space's store, which is the door's truth.
+        slug = os.path.basename(q("slug"))
+        per = gateway_ui_persona_load(sub)
+        for s in per["shards"]:
+            if s["name"] == slug:
+                return J({"ok": True, "slug": slug,
+                          "markdown": s["text"],
+                          "verify": shard_verify(s["text"])})
+        return J({"ok": False,
+                  "error": "That shard is not installed."})
+    if route == "shards/card.svg":
+        slug = os.path.basename(q("slug"))
+        man = None
+        if slug:
+            per = gateway_ui_persona_load(sub)
+            for s in per["shards"]:
+                if s["name"] == slug:
+                    p = shard_parse(s["text"])
+                    man = p[0] if p else None
+                    break
+            if man is None:
+                text, _i = _shard_read(slug)
+                if text is not None:
+                    p = shard_parse(text)
+                    man = p[0] if p else None
+        if man is None:
+            raw_color = q("color")
+            hexv, _d = _shard_color_hex(raw_color)
+            man = {"name": q("name") or "Unnamed shard",
+                   "description": q("description"),
+                   "version": q("version"),
+                   "colorHex": hexv or SHARD_DEFAULT_COLOR}
+        return (shard_card_svg(man).encode("utf-8"),
+                "image/svg+xml", {})
+    if route == "fedichat/media":
+        # The seat's jail, verbatim: a blob hash, referenced
+        # by a line held in the named room on this node,
+        # recomputed before it is served. The rooms are the
+        # operator's federation rooms — a guest session is
+        # answered with the seat's own miss.
+        if not op:
+            return J({"ok": False, "error": "no such room image"})
+        sha = q("sha")
+        data, ctype = (None, None)
+        if re.fullmatch(r"[0-9a-f]{64}", sha or ""):
+            _im, fedm = _fed_find(federation_settings(cfg), q("fed"))
+            if fedm is not None:
+                for lm in fedichat_log_read(q("fed"), q("room")):
+                    media = lm.get("media")
+                    if isinstance(media, dict) \
+                            and str(media.get("sha") or "") == sha:
+                        data = fedichat_media_read(sha)
+                        ctype = str(media.get("type")
+                                    or "application/octet-stream")
+                        break
+        if data is None:
+            return J({"ok": False, "error": "no such room image"})
+        return (data, ctype,
+                {"X-Content-Type-Options": "nosniff",
+                 "Content-Security-Policy": "sandbox"})
+    return None
+
 
 def load_chip_installs():
     try:
@@ -64089,9 +65694,11 @@ class Handler(BaseHTTPRequestHandler):
             # The scoped namespace (v0.11.4e): the dashboard's
             # calls at the door, answered from the session's
             # own space — the account-scoped surfaces in the
-            # dashboard's own shapes, and a named refusal for
-            # everything else. The seat API is never
-            # dispatched to from here.
+            # dashboard's own shapes. v0.11.7e: every surface
+            # runs through Apex here (gateway_ui_get) — the
+            # seat's ROUTES are still never dispatched to
+            # from here; the seat's builders are called with
+            # the door's scoping instead.
             _gate = self._gateway_session_or_refuse()
             if _gate is None:
                 return
@@ -64132,11 +65739,41 @@ class Handler(BaseHTTPRequestHandler):
                 # space's GitLab backup state in the real
                 # shape, so the Settings GitHub & Backup tab
                 # lights up for the GitLab backend behind the
-                # door. The github surface stays the named
-                # refusal it has always been here.
+                # door.
                 self._send(200, gateway_ui_gitlab_payload(_cfg, _sess))
             else:
-                self._send(200, gateway_ui_refusal(_route))
+                # v0.11.7e: every other surface runs through
+                # Apex at the door too — house data for house
+                # surfaces, the session account's slice for
+                # account surfaces, the resting state for the
+                # home seat's control surfaces (see
+                # gateway_ui_get). A route no seat knows is
+                # the only not-found left.
+                _qs = urllib.parse.parse_qs(
+                    urllib.parse.urlparse(self.path).query)
+                _res = gateway_ui_get(_cfg, _sess, _route, _qs)
+                if _res is None:
+                    self._send(200, gateway_ui_unknown(_route))
+                else:
+                    _payload, _ctype, _hdrs = _res
+                    if _ctype is None and not _hdrs:
+                        self._send(200, _payload)
+                    elif isinstance(_payload, (bytes, bytearray)):
+                        self.send_response(200)
+                        self.send_header("Content-Type",
+                                         _ctype or
+                                         "application/octet-stream")
+                        self.send_header("Content-Length",
+                                         str(len(_payload)))
+                        for _hk, _hv in _hdrs.items():
+                            self.send_header(_hk, _hv)
+                        self.end_headers()
+                        try:
+                            self.wfile.write(_payload)
+                        except Exception:
+                            pass
+                    else:
+                        self._send(200, _payload, _ctype)
             return
         elif _path in ("/api/gateway/status", "/api/gateway/chats",
                        "/api/gateway/held", "/api/gateway/profile",
@@ -65932,6 +67569,37 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(502, {"error": str(e), "exec": exec_block})
 
     def do_POST(self):
+        self._do_POST_impl()
+
+    def _gateway_redispatch(self, route, data):
+        # v0.11.7e: the operator's own session at the door,
+        # walking one of the seat's heavy routes — the seat
+        # branch itself answers, with this request's body
+        # replayed through the _body override (the socket
+        # body was already read once by the gateway branch)
+        # and the seat account resolving to the operator: a
+        # gateway cookie is neither a seat cookie nor a
+        # door-device cookie, so resolution falls to the
+        # operator, which is exactly who an operator session
+        # is. Only ever called for the operator's session;
+        # guests are answered by name before this is reached.
+        # The foreign-request and public-gate checks re-run
+        # inside _do_POST_impl and pass identically — they
+        # judge this request's own headers, which already
+        # carried it through the gateway branch.
+        saved_path = self.path
+        self.path = "/api/" + route
+        self._body = lambda: data
+        try:
+            self._do_POST_impl()
+        finally:
+            self.path = saved_path
+            try:
+                del self._body
+            except AttributeError:
+                pass
+
+    def _do_POST_impl(self):
         if self._refused_as_foreign():
             return
         cfg = load_config()
@@ -68637,8 +70305,10 @@ class Handler(BaseHTTPRequestHandler):
             # session gate, the space written always the
             # session's own — a chatId, slug or name in the
             # body shapes content inside that space; it never
-            # routes the write (§07). Surfaces outside the
-            # set answer the namespace's named refusal.
+            # routes the write (§07). v0.11.7e: the set is
+            # every surface — the originally served routes
+            # keep their precedence below, and the rest run
+            # through Apex at the door (gateway_ui_post).
             _gate = self._gateway_session_or_refuse()
             if _gate is None:
                 return
@@ -68755,7 +70425,19 @@ class Handler(BaseHTTPRequestHandler):
                     self._send(200, gateway_gitlab_apply_import(
                         _sub, _fetched))
             else:
-                self._send(200, gateway_ui_refusal(_route))
+                # v0.11.7e: every other surface runs through
+                # Apex at the door (gateway_ui_post) — house
+                # acts on the house's state, account acts
+                # under the session's account key, the
+                # operator's heavy seat acts answered by the
+                # seat branch itself through the re-dispatch.
+                _res = gateway_ui_post(_cfg, _sess, _route, data)
+                if isinstance(_res, _GatewayUiRedispatch):
+                    self._gateway_redispatch(_res.route, data)
+                elif _res is None:
+                    self._send(200, gateway_ui_unknown(_route))
+                else:
+                    self._send(200, _res)
             return
         elif self.path in ("/api/gateway/note", "/api/gateway/chat",
                            "/api/gateway/profile", "/api/gateway/persona",
