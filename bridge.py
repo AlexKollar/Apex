@@ -456,16 +456,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.11.1"
+SHIPPED_VERSION = "0.11.2"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-11.109"
+BRIDGE_BUILD = "2026-12-11.110"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 109
+SHIPPED_BUILD_SEQ = 110
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -15772,33 +15772,70 @@ def gateway_handle_callback(cfg, params):
     return identity, ""
 
 
-def gateway_page_html(cfg, session=None):
-    # The door page: one page, two faces — the sign-in card
-    # for a stranger, the account's own room for a session.
-    # Row Core dress (charcoal field, bone type, teal only
-    # where something is live), one fluid column that holds
-    # 360px as honestly as a desktop.
+def gateway_page_html(cfg, session=None, error=""):
+    # The door page: one page, two faces — the PeT login
+    # screen for a stranger (v0.11.2e), the account's own
+    # room for a session. Row Core dress (charcoal field,
+    # bone type and strokes, teal only where something is
+    # live), one fluid column that holds 360px as honestly
+    # as a desktop. The login screen collects NOTHING: no
+    # password field, no credential form — the sign-in
+    # action goes through the existing OAuth door
+    # (/gateway/signin) and the passport office does the
+    # asking. A failure is named on the screen itself
+    # (error=), never a silent dead end.
     gs = gateway_settings(cfg)
     if not gs["enabled"]:
-        body = ("<h1>The PeT</h1>"
-                "<p class='dim'>Nocturne Row's Global Gateway — the "
-                "gateway is not enabled on this "
-                "bridge. The door exists; it is simply closed.</p>")
+        body = ("<div class='mark' aria-hidden='true'>PeT</div>"
+                "<h1>The PeT</h1>"
+                "<p class='kicker'>Nocturne Row's Global Gateway</p>"
+                "<div class='error' role='alert'>"
+                "<h2>Gateway closed</h2>"
+                "<p>The gateway is not enabled on this bridge. The "
+                "door exists; it is simply closed — there is no "
+                "sign-in to attempt here until the operator opens "
+                "it.</p></div>")
         return _gateway_page_shell("The PeT — Nocturne Row's Global Gateway", body)
     if not session:
-        body = ("<h1>The PeT</h1>"
-                "<p class='dim'>Nocturne Row's Global Gateway.</p>"
-                "<p>One door back to your own Rowhouse, from anywhere. "
-                "Your Row account is the passport: sign in and the "
-                "gateway routes you to your own instance — or, while "
-                "your house is dark, holds your work here and syncs it "
-                "home when the instance returns. Navi holds the door "
-                "either way.</p>"
-                "<p><a class='btn' href='/gateway/signin'>Sign in with "
-                "your Row account</a></p>"
-                "<p class='dim'>The gateway only ever routes an account "
-                "to its own instance and its own space. No one reaches "
-                "across.</p>")
+        err = ""
+        if error:
+            err = ("<div class='error' role='alert'>"
+                   "<h2>Sign-in did not complete</h2><p>"
+                   + _rowaccount_esc(error) + "</p>"
+                   "<p>Nothing was signed in. You can try the door "
+                   "again below.</p></div>")
+        body = ("<div class='mark' aria-hidden='true'>PeT</div>"
+                "<h1>The PeT</h1>"
+                "<p class='kicker'>Nocturne Row's Global Gateway</p>"
+                "<p class='lede'>This is the Row's front door: one "
+                "door back to your own Rowhouse, from anywhere in "
+                "the world. Your Row account is the passport — "
+                "Navi holds the door, and the door opens only "
+                "onto your own instance and your own space.</p>"
+                + err +
+                "<div class='card'><h2>Sign in</h2>"
+                "<p><a class='btn primary' href='/gateway/signin'>"
+                "Sign in with your Row account</a></p>"
+                "<p class='dim'>The PeT never asks for your "
+                "password and never sees it: sign-in happens at "
+                "the house passport office, and this door only "
+                "receives the word that you are who the office "
+                "says you are.</p></div>"
+                "<div class='card'><h2>How the door answers</h2>"
+                "<ul class='modes'>"
+                "<li><span class='live' aria-hidden='true'></span>"
+                "<b>Routed home:</b> when your own Rowhouse "
+                "instance answers, the PeT routes you straight "
+                "to it and your own Navi answers there.</li>"
+                "<li><span class='heldot' aria-hidden='true'>"
+                "</span><b>Held here:</b> when your instance "
+                "doesn't answer, the PeT holds your work here "
+                "under your account — Navi at the door answers "
+                "meanwhile — and syncs it home when your "
+                "instance returns.</li></ul></div>"
+                "<p class='dim'>The gateway only ever routes an "
+                "account to its own instance and its own space. "
+                "No one reaches across.</p>")
         return _gateway_page_shell("The PeT — Nocturne Row's Global Gateway", body)
     space = gateway_space_load(session["sub"]) or {}
     mode = gateway_mode(cfg, space)
@@ -15806,8 +15843,9 @@ def gateway_page_html(cfg, session=None):
     who = _rowaccount_esc(session.get("name")
                            or session.get("username") or "Row account")
     body = (
+        "<div class='mark' aria-hidden='true'>PeT</div>"
         "<h1>The PeT</h1>"
-        "<p class='dim'>Nocturne Row's Global Gateway.</p>"
+        "<p class='kicker'>Nocturne Row's Global Gateway</p>"
         "<p>Signed in as <b>" + who + "</b> · mode: <b>" + mode + "</b> "
         + live + "</p>"
         "<div class='card'><h2>Talk to Navi</h2>"
@@ -15859,27 +15897,66 @@ def gateway_page_html(cfg, session=None):
 
 
 def _gateway_page_shell(title, body):
-    return ("<!doctype html><meta charset='utf-8'>"
+    # Row Core, full dark (v0.11.2e shell): charcoal field,
+    # bone type and strokes, square caps, beveled corners
+    # (a clipped corner on the cards and the mark, the
+    # Row's own glyph discipline), teal ONLY on the live
+    # marker. One fluid column: box-sizing everywhere,
+    # max-width not width, wraps allowed — no horizontal
+    # scroll at 360px. Real focus, visibly: every link and
+    # button takes a bone outline on :focus-visible.
+    return ("<!doctype html><html lang='en'><meta charset='utf-8'>"
             "<meta name='viewport' content='width=device-width, "
             "initial-scale=1'><title>" + _rowaccount_esc(title) + "</title>"
-            "<style>body{background:#05070C;color:#E8E4D8;"
+            "<style>*{box-sizing:border-box}"
+            "body{background:#05070C;color:#E8E4D8;"
             "font-family:system-ui,sans-serif;margin:0;padding:24px 16px;}"
-            "main{max-width:560px;margin:auto}h1{font-size:24px;"
-            "letter-spacing:.04em}h2{font-size:17px}.dim{color:#9a958a;"
-            "font-size:14px}.card{border:1px solid #2a2f38;"
-            "border-radius:10px;padding:14px;margin:14px 0}"
+            "main{max-width:560px;margin:auto}"
+            "h1{font-size:28px;letter-spacing:.06em;margin:10px 0 2px;"
+            "text-transform:uppercase}"
+            "h2{font-size:17px;letter-spacing:.03em}"
+            ".kicker{color:#9a958a;font-size:13px;letter-spacing:.14em;"
+            "text-transform:uppercase;margin:0 0 14px}"
+            ".lede{font-size:16px;line-height:1.55}"
+            ".mark{display:inline-block;border:2px solid #E8E4D8;"
+            "color:#E8E4D8;font-weight:700;letter-spacing:.18em;"
+            "font-size:13px;padding:8px 10px 8px 12px;"
+            "clip-path:polygon(0 0,calc(100% - 10px) 0,100% 10px,"
+            "100% 100%,10px 100%,0 calc(100% - 10px))}"
+            ".dim{color:#9a958a;font-size:14px;line-height:1.5}"
+            ".card{border:1px solid #3a4150;padding:16px;margin:14px 0;"
+            "background:#090c12;clip-path:polygon(0 0,"
+            "calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,"
+            "0 calc(100% - 12px))}"
+            ".error{border:1px solid #E8E4D8;border-left:6px solid "
+            "#E8E4D8;background:#0d0a08;padding:14px 16px;margin:14px 0}"
+            ".error h2{margin:0 0 6px;font-size:16px;"
+            "text-transform:uppercase;letter-spacing:.05em}"
+            ".error p{margin:6px 0;line-height:1.5}"
+            ".modes{list-style:none;margin:8px 0;padding:0}"
+            ".modes li{margin:10px 0;line-height:1.55;font-size:15px}"
+            ".heldot{display:inline-block;width:9px;height:9px;"
+            "border:2px solid #E8E4D8;margin-right:8px;"
+            "vertical-align:middle}"
             ".btn{display:inline-block;min-height:44px;line-height:44px;"
-            "padding:0 18px;background:#123332;color:#E8E4D8;"
-            "border:1px solid #1f4d4a;border-radius:8px;"
-            "text-decoration:none;font-size:15px;cursor:pointer}"
+            "padding:0 18px;background:#0b0f14;color:#E8E4D8;"
+            "border:1px solid #E8E4D8;text-decoration:none;"
+            "font-size:15px;cursor:pointer;font-family:inherit}"
+            ".btn.primary{background:#123332;border-color:#1f4d4a}"
             ".btn.ghost{background:transparent}"
-            ".row{display:flex;gap:8px;margin:8px 0}"
-            ".row input{flex:1;min-height:44px;background:#0b0f14;"
-            "color:#E8E4D8;border:1px solid #2a2f38;border-radius:8px;"
+            "a:focus-visible,button:focus-visible,input:focus-visible"
+            "{outline:2px solid #E8E4D8;outline-offset:3px}"
+            ".row{display:flex;gap:8px;margin:8px 0;flex-wrap:wrap}"
+            ".row input{flex:1;min-width:0;min-height:44px;"
+            "background:#0b0f14;color:#E8E4D8;border:1px solid #3a4150;"
             "padding:0 10px;font-size:15px}"
             ".live{display:inline-block;width:9px;height:9px;"
-            "border-radius:50%;background:#2dd4bf;vertical-align:middle}"
-            "</style><main>" + body + "</main>")
+            "border-radius:50%;background:#2dd4bf;vertical-align:middle;"
+            "margin-right:8px}"
+            "@media (max-width:480px){body{padding:18px 12px}"
+            "h1{font-size:24px}.btn.primary{display:block;"
+            "text-align:center}}"
+            "</style><main>" + body + "</main></html>")
 
 
 def _gateway_own_sub():
@@ -61871,7 +61948,17 @@ class Handler(BaseHTTPRequestHandler):
             _cfg = load_config()
             _sess, _why = gateway_session_resolve(
                 self.headers.get("Cookie"))
-            self._send(200, gateway_page_html(_cfg, _sess).encode(),
+            _qs = urllib.parse.parse_qs(
+                urllib.parse.urlparse(self.path).query)
+            _err = (_qs.get("error") or [""])[0]
+            if not _sess and not _err and _why \
+                    and _why != "no gateway session cookie":
+                # A cookie was presented and refused (expired
+                # or unrecognized): the login screen names it
+                # rather than pretending nothing happened.
+                _err = ("Your gateway session was refused — "
+                        + _why + ". Sign in again to open the door.")
+            self._send(200, gateway_page_html(_cfg, _sess, _err).encode(),
                        "text/html; charset=utf-8")
         elif _path == "/gateway/signin":
             _cfg = load_config()
@@ -61883,11 +61970,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             _start = gateway_signin_start(_cfg)
             if not _start.get("ok"):
-                self._send(200, _gateway_page_shell(
-                    "The Global Gateway",
-                    "<h1>The Global Gateway</h1><p>"
-                    + _rowaccount_esc(_start.get("error") or "")
-                    + "</p>").encode(), "text/html; charset=utf-8")
+                # Sign-in could not even start (the issuer is
+                # unreachable, or no client id stands): the
+                # login screen itself names it — no dead end.
+                self._send(200, gateway_page_html(
+                    _cfg, None, _start.get("error") or "").encode(),
+                    "text/html; charset=utf-8")
                 return
             self.send_response(302)
             self.send_header("Location", _start["authorizeUrl"])
@@ -61906,12 +61994,12 @@ class Handler(BaseHTTPRequestHandler):
             _params = {k: v[0] for k, v in _qs.items()}
             _identity, _err = gateway_handle_callback(_cfg, _params)
             if _identity is None:
-                self._send(200, _gateway_page_shell(
-                    "The Global Gateway",
-                    "<h1>Sign-in did not complete</h1><p>"
-                    + _rowaccount_esc(_err)
-                    + "</p><p><a class='btn' href='/gateway'>Back to "
-                      "the door</a></p>").encode(),
+                # A failed leg lands back on the login screen
+                # with the failure named on it (v0.11.2e) —
+                # the screen's own error state, with the
+                # sign-in action right there to try again.
+                self._send(200, gateway_page_html(
+                    _cfg, None, _err).encode(),
                     "text/html; charset=utf-8")
                 return
             gateway_space_ensure(_identity)
