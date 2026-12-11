@@ -49,6 +49,12 @@ Cases (the bake's acceptance gates):
      at an operator door.
   7. Session hygiene: signout destroys the session; an
      expired or forged cookie refuses by name.
+  8. The PeT login screen (v0.11.2e): signed-out GET
+     /gateway serves the login screen (wordmark, the
+     /gateway/signin action, both mode lines, no
+     credential field); an unreachable issuer renders
+     the named error state on the screen; a signed-in
+     visitor sees their room, never the login screen.
 
 Contract ambiguities the bench does NOT silently settle
 (it accepts any answer inside the contract's words and
@@ -501,6 +507,43 @@ def main():
     with open(mod.ROWACCOUNT_LINK_PATH, "wb") as f:
         f.write(sentinel)
     seed_gateway(True)
+
+    print("8: the PeT login screen — signed-out, error, and signed-in faces (v0.11.2e)")
+    anon = Client(port)
+    code, _h, _p, text = anon.get("/gateway")
+    check("8: signed-out GET /gateway serves the login screen (PeT wordmark + gateway line)",
+          code == 200 and "The PeT" in text
+          and "Nocturne Row's Global Gateway" in text,
+          "status=%s" % code)
+    check("8: the login screen's sign-in action goes through the existing OAuth door (/gateway/signin)",
+          "href='/gateway/signin'" in text and "Sign in with your Row account" in text)
+    check("8: the routed-home mode line is on the screen",
+          "Routed home" in text and "routes you straight" in text)
+    check("8: the held-here mode line is on the screen",
+          "Held here" in text and "holds your work here" in text)
+    check("8: the PeT collects no credential — no password field, no form on the login screen",
+          "type='password'" not in text and 'type="password"' not in text
+          and "<form" not in text)
+    check("8: the screen is viewport-correct with 44px targets and a visible focus rule (structural)",
+          "width=device-width" in text and "min-height:44px" in text
+          and ":focus-visible" in text and "max-width:560px" in text)
+    # The error state, by name: point the issuer at a dead
+    # port and ask the door to start a sign-in — the login
+    # screen itself must name the failure, not dead-end.
+    write_config({"gateway": {"enabled": True, "issuer": "http://127.0.0.1:9"},
+                  "mesh": {"enabled": True, "role": "both", "nodeName": "BenchGateway",
+                           "borrow": {"enabled": True, "peers": []},
+                           "lend": {"enabled": False}, "port": 8765,
+                           "nodeId": "g" * 64}})
+    code, _h, _p, text = anon.get("/gateway/signin")
+    check("8: an unreachable issuer renders the named error state on the login screen",
+          code == 200 and "Sign-in did not complete" in text
+          and ("did not answer its OIDC discovery" in text
+               or "passport office" in text)
+          and "href='/gateway/signin'" in text,
+          "status=%s body=%s" % (code, text[:160].replace("\n", " ")))
+    seed_gateway(True)
+
     ev = []
     ok = door_signin(client, stub_port, "A", ev)
     check("2: the OIDC flow mints a gateway session", ok, " | ".join(ev))
@@ -536,6 +579,10 @@ def main():
           "posts=%d" % len(STUB["token_posts"]))
     code, _h, _p, text = client.get("/gateway")
     check("2: GET /gateway answers the door page", code == 200 and "gateway" in text.lower(),
+          "status=%s" % code)
+    check("8: a signed-in visitor does NOT see the login screen (their own room instead)",
+          "Talk to Navi" in text and "Sign in with your Row account" not in text
+          and "How the door answers" not in text,
           "status=%s" % code)
     code, _h, payload, text = client.get("/api/gateway/status")
     acct = (payload or {}).get("account") or {}
