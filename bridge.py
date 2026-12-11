@@ -109,6 +109,26 @@ Stdlib only. Endpoints:
                       would change, per essential; writes nothing
   POST /api/github/import/apply -> restores the backup's essentials
                       (only ever called after a preview + confirm)
+  GET  /api/gitlab -> the house GitLab backup road's state: the
+                      backup grant, the shared backup facts, and
+                      this road's own last backup/import records
+                      (v0.11.6e, Chapter 103)
+  POST /api/gitlab/settings -> the backup configuration's second
+                      save door (the same shared record the GitHub
+                      settings route writes)
+  POST /api/gitlab/grant/start -> begins the backup grant: an
+                      OAuth + PKCE round-trip on the Row Account's
+                      registered redirect URI, asking for the api
+                      scope; the callback binds the token set into
+                      config/rowaccount-auth.json (0600) only when
+                      its owner is the linked Row Account
+  POST /api/gitlab/grant/revoke -> deletes the stored grant
+  POST /api/gitlab/backup {dashboard} -> the same essentials, to
+                      the operator's repo at the house GitLab
+  POST /api/gitlab/import/preview {dashboard} / import/apply ->
+                      the same preview/apply discipline, fetched
+                      from the house GitLab; the apply's record
+                      lands in the GitLab block
   GET  /api/sync -> Quick Sync state: the Operator sign-in, the
                       last round's verdict and when it ran (Build 3,
                       issue #176)
@@ -456,16 +476,16 @@ VERSION_PATH = os.path.join(ROOT, "VERSION")
 # 1.0.0 placeholder that used to flash in the dashboard's menu
 # footer and then "revert" the freshly baked number. This constant
 # is exactly as old as the code answering, never older.
-SHIPPED_VERSION = "0.11.5"
+SHIPPED_VERSION = "0.11.6"
 SHIPPED_VERSION_STATUS = "edge"
 
 # This build's stamp — the dashboard baked into the same package
 # carries the identical value and compares it against /api/status.
-BRIDGE_BUILD = "2026-12-11.113"
+BRIDGE_BUILD = "2026-12-11.114"
 # Edge build sequence (build .86): this package is its Edge
 # version's publication number SHIPPED_BUILD_SEQ — 0.3.0e
 # Build 3. The Updater's third comparison tier reads it.
-SHIPPED_BUILD_SEQ = 113
+SHIPPED_BUILD_SEQ = 114
 # The one port this build's bridge binds. Deliberately NOT read from
 # navi.config.json: the launchers poll this port, so a config carried
 # across from an older package build (which recorded the old port)
@@ -16086,7 +16106,7 @@ def _gateway_login_shell(body, shake=False):
 
 GATEWAY_UI_PREFIX = "/api/gateway/ui"
 GATEWAY_UI_SURFACES = ("status", "chat", "chats", "persona",
-                       "shards", "profile", "held")
+                       "shards", "profile", "held", "gitlab")
 
 
 def gateway_ui_refusal(route):
@@ -16280,9 +16300,28 @@ def gateway_ui_status_payload(cfg, session):
     # it: no sudo, no updater, no door/mesh administration.
     base = gateway_status_payload(cfg, session)
     mode = base.get("mode") or "home-offline"
+    # The payload must speak the dashboard's own status
+    # dialect, or the page paints a lie from true facts
+    # (field defect, 2026-12-11): presenceState() reads
+    # engine.effective.state against its own enum
+    # (local-serving / mesh-serving / mesh-joining /
+    # mesh-down / none) and renderStatus() reads the
+    # top-level llamafile_reachable / modelState keys.
+    # This composition originally answered state "ready"
+    # — a word in neither vocabulary — with the engine
+    # up and answering, so the door painted "her model
+    # is disconnected" over a healthy engine and the
+    # chat treated every line as a shell command. The
+    # states below are the enum's own: the server engine
+    # serving this door is local to the bridge serving
+    # the page; the home engine answering through the
+    # door rides the borrow road, as a Mesh lender does.
+    # The via and the detail keep the distinction the
+    # enum cannot carry.
     if mode == "home-online":
+        alive = True
         engine = {"via": "home",
-                  "effective": {"state": "ready",
+                  "effective": {"state": "mesh-serving",
                                 "detail": "Your home Navi answers "
                                           "through the door."}}
     else:
@@ -16294,7 +16333,8 @@ def gateway_ui_status_payload(cfg, session):
         except Exception:
             alive = False
         engine = {"via": "server",
-                  "effective": {"state": "ready" if alive else "down",
+                  "effective": {"state": "local-serving" if alive
+                                else "down",
                                 "detail": "The server Navi holds "
                                           "the door while your home "
                                           "is dark." if alive else
@@ -16306,6 +16346,8 @@ def gateway_ui_status_payload(cfg, session):
             "versionStatus": app_version_status(cfg),
             "bridge": BRIDGE_BUILD,
             "buildSeq": SHIPPED_BUILD_SEQ,
+            "llamafile_reachable": alive,
+            "modelState": "ready" if alive else "unreachable",
             "seat": {"account": "gateway:" + str(session.get("sub") or ""),
                      "name": session.get("name")
                              or session.get("username") or ""},
@@ -16321,18 +16363,42 @@ def gateway_ui_status_payload(cfg, session):
 _GATEWAY_UI_MARKER_JS = (
     "document.addEventListener('DOMContentLoaded', function () {"
     "try {"
-    "var nav = document.getElementById('nav');"
-    "if (!nav || document.getElementById('gw-signout')) return;"
+    "var place = function () {"
+    "if (document.getElementById('gw-signout')) return;"
+    "var inner = document.querySelector("
+    "'#nav-children-utilities .nav-children-inner');"
+    "if (!inner) return;"
     "var f = document.createElement('form');"
     "f.id = 'gw-signout'; f.method = 'post';"
     "f.action = '/gateway/signout';"
-    "f.style.cssText = 'margin-left:auto;padding:6px 10px;';"
+    "f.style.display = 'contents';"
     "var b = document.createElement('button');"
-    "b.type = 'submit'; b.textContent = 'Sign out of the PeT';"
-    "b.style.cssText = 'background:none;border:1px solid "
-    "currentColor;color:inherit;font:inherit;font-size:11px;"
-    "padding:4px 8px;cursor:pointer;';"
-    "f.appendChild(b); nav.appendChild(f);"
+    "b.type = 'submit'; b.id = 'nav-child-utilities-SignOut';"
+    "b.className = 'nav-child';"
+    "b.setAttribute('aria-label', 'Sign out of the PeT');"
+    "b.innerHTML = '<span class=\\'ic\\'><svg aria-hidden=\\'true\\' "
+    "focusable=\\'false\\' width=\\'16\\' height=\\'16\\' "
+    "viewBox=\\'0 0 24 24\\' fill=\\'none\\' stroke=\\'currentColor\\' "
+    "stroke-width=\\'2\\' stroke-linecap=\\'round\\' "
+    "stroke-linejoin=\\'round\\'><path d=\\'M9 21H5a2 2 0 0 1-2-2V5a2 "
+    "2 0 0 1 2-2h4\\'/><polyline points=\\'16 17 21 12 16 7\\'/>"
+    "<line x1=\\'21\\' y1=\\'12\\' x2=\\'9\\' y2=\\'12\\'/></svg></span>"
+    "<span class=\\'lbl\\'>Sign out of the PeT</span>"
+    "<span class=\\'nav-tip\\' aria-hidden=\\'true\\'>"
+    "Sign out of the PeT</span>';"
+    "b.style.transitionDelay = '275ms';"
+    "f.appendChild(b); inner.appendChild(f);"
+    "};"
+    "place();"
+    "if (typeof window.render === 'function' "
+    "&& !window.__gwSignoutPlace) {"
+    "var orig = window.render;"
+    "window.render = function () {"
+    "var r = orig.apply(this, arguments);"
+    "try { place(); } catch (e) {}"
+    "return r; };"
+    "window.__gwSignoutPlace = true;"
+    "}"
     "} catch (e) {}"
     "});")
 
@@ -16410,7 +16476,7 @@ def gateway_ui_shell_html(cfg, session):
               + " through the PeT door (the gateway mount) -->\n")
     name = str(session.get("name") or session.get("username") or "")
     if name and '"operatorName":""' in html:
-        html = html.replace('"operatorName":"',
+        html = html.replace('"operatorName":""',
                             '"operatorName":' + json.dumps(name), 1)
     html = _stamp_served_settings(html)
     if "<head>" in html:
@@ -16436,8 +16502,9 @@ def gateway_ui_shell_html(cfg, session):
               "// dashboard is scoped to the signed-in Row\n"
               "// account's own instance-space. The marker names\n"
               "// the account and the mode; the sign-out is the\n"
-              "// door's own, appended into the nav — the app\n"
-              "// carries no gateway sign-out of its own.\n"
+              "// door's own, seated in the nav's Utilities\n"
+              "// group (the operator's ruling, 2026-12-11) —\n"
+              "// the app carries no gateway sign-out of its own.\n"
               "window.NAVI_GATEWAY = " + json.dumps(marker) + ";\n"
               + _GATEWAY_UI_MARKER_JS + "\n</script>\n")
     anchor = "<!-- The dashboard's scripts"
@@ -26074,8 +26141,16 @@ def github_settings(cfg):
     # ride along, in the canonical order.
     items = [i for i in GITHUB_BACKUP_ITEMS if i in GITHUB_CORE_BACKUP_ITEMS or i in items]
     interval = gh.get("backup_interval_days")
+    backend = gh.get("backup_backend")
     return {
         "client_id": str(gh.get("client_id") or "").strip(),
+        # v0.11.6e (Chapter 103): the backup's road — GitHub,
+        # or the house GitLab alongside it. The choice is one
+        # key in this same block because the rest of this
+        # record (repo, visibility, checklist, interval)
+        # describes THE BACKUP, not the road; a config from
+        # any earlier build reads as "github", unchanged.
+        "backup_backend": backend if backend in ("github", "gitlab") else "github",
         "backup_repo": str(gh.get("backup_repo") or "navi-backup").strip() or "navi-backup",
         "backup_private": gh.get("backup_private") is not False,
         "backup_items": items,
@@ -26235,6 +26310,7 @@ def github_status_payload(cfg):
         "clientIdConfigured": bool(client_id),
         "signedIn": auth is not None,
         "login": auth["login"] if auth else "",
+        "backupBackend": s["backup_backend"],
         "backupRepo": s["backup_repo"],
         "backupPrivate": s["backup_private"],
         "backupItems": s["backup_items"],
@@ -26509,6 +26585,12 @@ def rowaccount_handle_callback(params):
                 "</title><body style='background:#0b0f14;color:#dbe7ee;"
                 "font-family:system-ui,sans-serif;padding:40px;max-width:560px;margin:auto'>"
                 "<h2>" + title + "</h2><p>" + body + "</p></body>")
+    # v0.11.6e: the backup grant rides this same registered
+    # redirect URI, told apart by its state — a grant callback
+    # is answered by the grant's own leg, never by the sign-in
+    # flow (whose state it does not carry).
+    if gitlab_grant_state_matches(params.get("state")):
+        return gitlab_grant_handle_callback(params)
     err = params.get("error")
     if err:
         return page("Row Account sign-in did not complete",
@@ -27684,7 +27766,15 @@ def _github_safe_part(part):
     return bool(re.match(r"^[A-Za-z0-9._-]+$", part)) and part not in (".", "..")
 
 
-def github_apply_import(cfg, fetched):
+def github_apply_import(cfg, fetched, record=None):
+    # v0.11.6e: the apply is transport-free — it restores the
+    # fetched set, whichever road carried it. Its one
+    # road-shaped act is the closing last-import record;
+    # `record` is the seam: a callable taking the
+    # {last_import_at, last_import_result} patch. Default
+    # None keeps the shipped behavior exactly (the GitHub
+    # block's record); the GitLab road passes its own block's
+    # saver, so each road's card reads its own last import.
     files, manifest = fetched["files"], fetched["manifest"]
     items = [i for i in (manifest.get("items") or []) if i in GITHUB_BACKUP_ITEMS]
     applied = []
@@ -27896,7 +27986,11 @@ def github_apply_import(cfg, fetched):
     if vault_refused:
         result += (" Refused as deleted: "
                    + ", ".join(sorted(vault_refused)) + ".")
-    save_github_settings({"last_import_at": _now_iso(), "last_import_result": result})
+    _record_patch = {"last_import_at": _now_iso(), "last_import_result": result}
+    if record is not None:
+        record(_record_patch)
+    else:
+        save_github_settings(_record_patch)
     return {"ok": True, "result": result, "applied": applied, "dashboard": dashboard_out,
             "vaultRefused": sorted(vault_refused)}
 
@@ -27920,16 +28014,1242 @@ def github_auto_backup_loop():
     # after the bridge starts and again while it runs. A backup that
     # comes due while the machine is off runs at the next launch —
     # nothing here pretends otherwise.
+    # v0.11.6e: the rhythm follows the operator's chosen backend —
+    # the GitHub road exactly as shipped when the choice is GitHub
+    # (the default every earlier config reads as), the house
+    # GitLab road when the choice is GitLab. The inactive road's
+    # records stand untouched; switching the choice is what moves
+    # the rhythm, and the switch gate owns that act.
     time.sleep(25)
     while True:
         try:
             cfg = load_config()
-            if github_backup_due(cfg):
+            if github_settings(cfg)["backup_backend"] == "gitlab":
+                if gitlab_backup_due(cfg):
+                    gitlab_run_backup(cfg)
+            elif github_backup_due(cfg):
                 github_run_backup(cfg)
         except Exception:
             pass
         time.sleep(1800)
 
+
+# ============================================================
+# House GitLab backups — the second road (v0.11.6e, Chapter
+# 103 "The Copies Come Home"; Alex's ruling 2026-12-11:
+# "Build it — GitLab alongside GitHub, operator's choice").
+#
+# What backs up does not change: github_collect_backup builds
+# the payload and the navi-backup/1 manifest, and the shipped
+# preview/apply (github_import_changes / github_apply_import)
+# restore it — all transport-free. This section is the road:
+# a credential, a transport, and the run/fetch pair that speak
+# GitLab's API v4 instead of GitHub's.
+#
+# The credential is the build's center. The Row Account
+# sign-in spends its token once and discards it (v0.9.2e
+# doctrine) — no GitLab API token exists on a seat until the
+# operator grants one. The backup grant is its own act: a
+# second OAuth round-trip against the same registered house
+# app, on the same registered redirect URI, asking for the
+# `api` scope the identity scopes do not carry. Its token set
+# lives in the runtime's protected store —
+# config/rowaccount-auth.json, mode 0600, beside the GitHub
+# sign-in's own file — and nowhere else: never in the config
+# file, never in a backup payload, never in a status answer,
+# never logged (#568: accounts are held once by the runtime
+# in its protected store). The grant binds only to the Row
+# Account the seat's link already names — the link is the
+# seat's record of which account it speaks for, and a grant
+# that could bind elsewhere would be a silent identity
+# split, refused here by design.
+GITLAB_AUTH_PATH = os.path.join(ROOT, "config", "rowaccount-auth.json")
+GITLAB_BACKUP_SCOPE = "api"
+_gitlab_grant_flows = {}
+_GITLAB_LOCK = threading.Lock()
+
+
+def gitlab_settings(cfg):
+    # The GitLab road's own run records, in the github block's
+    # shape (github_settings is the model): the shared facts
+    # (repo, visibility, checklist, interval) are read from
+    # github_settings — one backup configuration, two roads —
+    # while the last-run facts are this road's alone, kept in
+    # the config's `gitlab` block, so neither road's card ever
+    # reads the other's history.
+    gl = cfg.get("gitlab") if isinstance(cfg.get("gitlab"), dict) else {}
+    return {
+        "last_backup_at": gl.get("last_backup_at"),
+        "last_backup_file_count": gl.get("last_backup_file_count"),
+        "last_backup_result": str(gl.get("last_backup_result") or ""),
+        "last_import_at": gl.get("last_import_at"),
+        "last_import_result": str(gl.get("last_import_result") or ""),
+    }
+
+
+def save_gitlab_settings(patch):
+    try:
+        with open(CONFIG_PATH) as f:
+            cfg = json.load(f)
+    except Exception:
+        cfg = {}
+    gl = cfg.get("gitlab") if isinstance(cfg.get("gitlab"), dict) else {}
+    gl.update(patch)
+    cfg["gitlab"] = gl
+    os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
+    with open(CONFIG_PATH, "w") as f:
+        json.dump(cfg, f, indent=2)
+    return gitlab_settings(cfg)
+
+
+def gitlab_auth():
+    # The stored grant, or None. The record carries the token
+    # set the passport office returned plus the binding facts
+    # (whose token it is) — the payload shape mirrors
+    # github_auth's so consumers read both roads alike.
+    try:
+        with open(GITLAB_AUTH_PATH) as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data.get("access_token"):
+            return {
+                "access_token": str(data["access_token"]),
+                "refresh_token": str(data.get("refresh_token") or ""),
+                "expires_at": data.get("expires_at"),
+                "scope": str(data.get("scope") or ""),
+                "username": str(data.get("username") or ""),
+                "sub": str(data.get("sub") or ""),
+                "granted_at": str(data.get("grantedAt") or ""),
+            }
+    except Exception:
+        pass
+    return None
+
+
+def gitlab_save_auth(token_set, username, sub):
+    data = {"access_token": str(token_set.get("access_token") or ""),
+            "username": str(username or ""), "sub": str(sub or ""),
+            "grantedAt": _now_iso()}
+    if token_set.get("refresh_token"):
+        data["refresh_token"] = str(token_set["refresh_token"])
+    if token_set.get("expires_in"):
+        try:
+            data["expires_at"] = int(time.time()) + int(token_set["expires_in"])
+        except Exception:
+            pass
+    if token_set.get("scope"):
+        data["scope"] = str(token_set["scope"])
+    os.makedirs(os.path.dirname(GITLAB_AUTH_PATH), exist_ok=True)
+    with open(GITLAB_AUTH_PATH, "w") as f:
+        json.dump(data, f, indent=1)
+    os.chmod(GITLAB_AUTH_PATH, 0o600)
+    return gitlab_auth()
+
+
+def gitlab_delete_auth():
+    try:
+        os.remove(GITLAB_AUTH_PATH)
+    except Exception:
+        pass
+
+
+def gitlab_refresh_auth():
+    # Renew the grant from its refresh token. Returns the new
+    # stored record, or None when renewal is impossible (no
+    # refresh token, or the office refuses) — the caller words
+    # the failure; nothing here retries or loops.
+    auth = gitlab_auth()
+    if not auth or not auth.get("refresh_token"):
+        return None
+    sc = rowaccount_signin_config()
+    doc, err = _rowaccount_discovery(sc["issuer"])
+    if err:
+        return None
+    st, tok = _rowaccount_http("POST", doc["token_endpoint"], form={
+        "grant_type": "refresh_token",
+        "refresh_token": auth["refresh_token"],
+        "client_id": sc["client_id"],
+    })
+    if st != 200 or not isinstance(tok, dict) or not tok.get("access_token"):
+        return None
+    if not tok.get("refresh_token"):
+        tok["refresh_token"] = auth["refresh_token"]
+    return gitlab_save_auth(tok, auth["username"], auth["sub"])
+
+
+def gitlab_ensure_fresh_token():
+    # The GitHub wrapper's discipline, on this road: renew
+    # BEFORE the call when the recorded expiry says the token
+    # is dead or nearly so. Returns (auth-or-None, attempted).
+    auth = gitlab_auth()
+    if not auth:
+        return None, False
+    exp = auth.get("expires_at")
+    if exp and float(exp) - time.time() < 120:
+        renewed = gitlab_refresh_auth()
+        if renewed:
+            return renewed, True
+        return auth, True
+    return auth, False
+
+
+def _gitlab_api_once(method, path, token, body=None, raw=False):
+    # One GitLab API v4 request; returns (status, parsed JSON
+    # or text — or bytes when raw) and never raises for an
+    # HTTP error: the caller words the failure, the standing
+    # convention on both roads.
+    sc = rowaccount_signin_config()
+    url = sc["issuer"].rstrip("/") + "/api/v4" + path
+    headers = {"Accept": "application/json", "User-Agent": "navi-apex-bridge"}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = resp.read()
+            if raw:
+                return resp.status, payload
+            text = payload.decode("utf-8", "replace")
+            try:
+                return resp.status, json.loads(text)
+            except Exception:
+                return resp.status, text
+    except urllib.error.HTTPError as e:
+        payload = e.read()
+        if raw:
+            return e.code, payload
+        text = payload.decode("utf-8", "replace")
+        try:
+            return e.code, json.loads(text)
+        except Exception:
+            return e.code, text
+    except Exception as e:
+        return 0, (b"" if raw else str(e))
+
+
+def gitlab_api(method, path, body=None, raw=False):
+    # The authenticated-call wrapper, mirroring github_api:
+    # the stored grant is renewed pre-emptively when its
+    # expiry says so, and a 401 earns exactly one renewal and
+    # one retry — one renewal per call, never a loop. No
+    # grant held: the call still goes out unauthenticated and
+    # the office's refusal is the caller's to word (the
+    # status surfaces never reach this without a grant).
+    auth, attempted = gitlab_ensure_fresh_token()
+    token = auth["access_token"] if auth else None
+    status, resp = _gitlab_api_once(method, path, token, body, raw)
+    if status == 401 and not attempted:
+        renewed = gitlab_refresh_auth()
+        if renewed and renewed.get("access_token") \
+                and renewed["access_token"] != token:
+            status, resp = _gitlab_api_once(
+                method, path, renewed["access_token"], body, raw)
+    return status, resp
+
+
+def _gitlab_project_ref(cfg, auth):
+    # The backup repo's project reference: the grant owner's
+    # own namespace, the shared configuration's repo name.
+    s = github_settings(cfg)
+    return str(auth.get("username") or "") + "/" + s["backup_repo"]
+
+
+def _gitlab_project_path(cfg, auth):
+    return "/projects/" + urllib.parse.quote(
+        _gitlab_project_ref(cfg, auth), safe="")
+
+
+def gitlab_ensure_project(cfg, auth):
+    # (project dict, None) or (None, named error). The repo is
+    # created under the grant owner's own account, private
+    # unless the shared configuration says public — the same
+    # visibility fact the GitHub road honors.
+    s = github_settings(cfg)
+    st, proj = gitlab_api("GET", _gitlab_project_path(cfg, auth))
+    if st == 200 and isinstance(proj, dict):
+        return proj, None
+    if st != 404:
+        return None, ("Could not reach the backup repo "
+                      + _gitlab_project_ref(cfg, auth)
+                      + " at the house GitLab (HTTP " + str(st) + "): "
+                      + github_err_text(proj))
+    st, created = gitlab_api("POST", "/projects", {
+        "name": s["backup_repo"],
+        "path": s["backup_repo"],
+        "visibility": "private" if s["backup_private"] else "public",
+        "initialize_with_readme": True,
+        "description": "Apex backup — her ready-to-fly essentials (Soul, Memory, settings, chips, RAG packs, workflows, the Vault, Mesh pairing cards, chats).",
+    })
+    if st not in (200, 201) or not isinstance(created, dict):
+        return None, ("The house GitLab refused to create the backup repo "
+                      + _gitlab_project_ref(cfg, auth) + " (HTTP "
+                      + str(st) + "): " + github_err_text(created))
+    return created, None
+
+
+def _gitlab_tree_paths(project_id, branch):
+    # Every blob path in the repo, paginated (per_page=100) —
+    # the tree the fetch filter and the tombstone judge read.
+    paths = {}
+    page = 1
+    while True:
+        st, tree = gitlab_api(
+            "GET", "/projects/" + str(project_id)
+            + "/repository/tree?recursive=true&per_page=100&page="
+            + str(page) + "&ref=" + urllib.parse.quote(str(branch), safe=""))
+        if st != 200 or not isinstance(tree, list):
+            return paths if page > 1 else None
+        for entry in tree:
+            if isinstance(entry, dict) and entry.get("type") == "blob" \
+                    and entry.get("path"):
+                paths[str(entry["path"])] = entry.get("id")
+        if len(tree) < 100:
+            return paths
+        page += 1
+
+
+def gitlab_run_backup(cfg, dashboard=None):
+    # The GitHub road's run, on this road: same refusals in
+    # the same words' shape, same collect, same tombstone
+    # leg — only the wire differs.
+    auth = gitlab_auth()
+    if not auth:
+        return {"ok": False, "error": "No GitLab backup grant is held — a backup writes to your Row account at the house GitLab, so it needs the grant (the Backup card's House GitLab grant, one browser round-trip). Navi herself never does."}
+    s = github_settings(cfg)
+    if not s["backup_items"]:
+        return {"ok": False, "error": "Nothing is ticked in the essentials checklist — an empty backup would restore an empty Navi."}
+    proj, err = gitlab_ensure_project(cfg, auth)
+    if err:
+        return {"ok": False, "error": err}
+    pid = proj.get("id")
+    branch = str(proj.get("default_branch") or "main")
+    files, manifest = github_collect_backup(cfg, dashboard)
+    base = "/projects/" + str(pid) + "/repository/files/"
+    for path in sorted(files):
+        ref = base + urllib.parse.quote(path, safe="")
+        gst, _existing = gitlab_api(
+            "GET", ref + "?ref=" + urllib.parse.quote(branch, safe=""))
+        body = {"branch": branch,
+                "content": base64.b64encode(files[path]).decode(),
+                "encoding": "base64",
+                "commit_message": "Navi backup " + manifest["backedUpAt"]}
+        pst, resp = gitlab_api("PUT" if gst == 200 else "POST", ref, body)
+        if pst not in (200, 201):
+            return {"ok": False, "error": "The house GitLab refused " + path + " (HTTP " + str(pst) + "): " + github_err_text(resp)}
+    # The deletion leg, judged exactly as the GitHub road
+    # judges it: the tombstone set condemns, absence never
+    # does (a partial backup keeps what it did not carry).
+    removed = []
+    try:
+        tree_paths = _gitlab_tree_paths(pid, branch)
+        if tree_paths:
+            tombs = _sync_state_load().get("tombstones") or {}
+            for path in _tombstoned_repo_paths(tombs, tree_paths):
+                dst, _resp = gitlab_api(
+                    "DELETE", base + urllib.parse.quote(path, safe=""),
+                    {"branch": branch,
+                     "commit_message": "Apex — a tombstoned file leaves the backup: " + path})
+                if dst in (200, 201, 204, 404):
+                    removed.append(path)
+    except Exception:
+        pass
+    issuer_host = rowaccount_signin_config()["issuer"].rstrip("/")
+    result = (
+        str(len(manifest["items"])) + " essentials written to "
+        + issuer_host + "/" + _gitlab_project_ref(cfg, auth)
+        + (" (private)" if s["backup_private"] else " (PUBLIC)")
+        + (("; " + str(len(removed)) + " tombstoned file"
+            + ("s" if len(removed) != 1 else "")
+            + " removed from the backup")
+           if removed else "")
+    )
+    save_gitlab_settings({"last_backup_at": manifest["backedUpAt"],
+                          "last_backup_file_count": manifest.get("fileCount"),
+                          "last_backup_result": result})
+    return {"ok": True, "result": result, "files": sorted(files),
+            "backedUpAt": manifest["backedUpAt"], "removed": removed}
+
+
+def gitlab_fetch_backup(cfg):
+    # github_fetch_backup's contract, on this road:
+    # ({"files": {path: bytes}, "manifest": {...}}, None) or
+    # (None, error) — the same path filter (a seat restore
+    # never swallows a door backup: door/ is not in it) and
+    # the same manifest discipline: navi-backup/1 or a named
+    # refusal.
+    auth = gitlab_auth()
+    if not auth:
+        return None, "No GitLab backup grant is held — import reads your backup repo at the house GitLab, so it needs the grant."
+    s = github_settings(cfg)
+    st, proj = gitlab_api("GET", _gitlab_project_path(cfg, auth))
+    if st == 404:
+        return None, ("No backup repo yet — " + _gitlab_project_ref(cfg, auth)
+                      + " doesn't exist at the house GitLab. Run a backup first.")
+    if st != 200 or not isinstance(proj, dict):
+        return None, ("Could not read " + _gitlab_project_ref(cfg, auth)
+                      + " at the house GitLab (HTTP " + str(st) + ").")
+    pid = proj.get("id")
+    branch = str(proj.get("default_branch") or "main")
+    blobs = _gitlab_tree_paths(pid, branch)
+    if blobs is None:
+        return None, "Could not list the backup's files at the house GitLab."
+    if "navi-backup.json" not in blobs:
+        return None, _gitlab_project_ref(cfg, auth) + " doesn't hold a Navi backup (no navi-backup.json manifest)."
+    fixed = {
+        "navi-backup.json", "soul.md", "memory.md", "settings.json", "voice.json",
+        "dashboard.json", "chips/installed.json", "chips/workflows.json",
+        "rag-packs/installed.json", "chats/chats.json", "chats/uploads.json",
+        "sync/tombstones.json",
+    }
+    files = {}
+    for path in blobs:
+        if path in fixed or path.startswith("rag-packs/") or path.startswith("vault/") or path.startswith("mesh-cards/") or path.startswith("cards/") or path.startswith("chats/") or (path.startswith("chips/") and path.endswith(".png")):
+            rst, raw = gitlab_api(
+                "GET", "/projects/" + str(pid) + "/repository/files/"
+                + urllib.parse.quote(path, safe="")
+                + "/raw?ref=" + urllib.parse.quote(branch, safe=""),
+                raw=True)
+            if rst == 200 and isinstance(raw, bytes):
+                files[path] = raw
+    try:
+        manifest = json.loads(files["navi-backup.json"].decode("utf-8", "replace"))
+    except Exception:
+        return None, "The backup's manifest could not be read."
+    if not isinstance(manifest, dict) or manifest.get("format") != "navi-backup/1":
+        return None, "That repo's manifest isn't a navi-backup/1 backup."
+    return {"files": files, "manifest": manifest}, None
+
+
+def gitlab_backup_due(cfg):
+    # github_backup_due's truth table, on this road: a grant
+    # held, something ticked, and the interval elapsed
+    # against THIS road's last run.
+    s = github_settings(cfg)
+    rec = gitlab_settings(cfg)
+    if not gitlab_auth() or not s["backup_items"]:
+        return False
+    last = rec["last_backup_at"]
+    if not last:
+        return True
+    try:
+        epoch = calendar.timegm(time.strptime(str(last)[:19], "%Y-%m-%dT%H:%M:%S"))
+    except Exception:
+        return True
+    return (time.time() - epoch) >= s["backup_interval_days"] * 86400
+
+
+def gitlab_grant_start():
+    # The grant's first leg: refuses by name when the bind
+    # cannot be honest (no Row Account link — the grant binds
+    # to the account the link names; no client id — the flow
+    # cannot start), else the authorize URL on the registered
+    # redirect URI, asking for the api scope.
+    sc = rowaccount_signin_config()
+    if not sc["client_id"]:
+        return {"ok": False, "error": "No Row Account OAuth client id is configured yet — the backup grant can't start until one is set (the Row Account card above carries the setup)."}
+    if rowaccount_client_id_mismatch(sc["client_id"]):
+        # #538's doctrine, on this road too: named at home,
+        # before any browser opens — the passport office
+        # would refuse the redirect URI, which is registered
+        # to the house app, and the refusal belongs here.
+        return {"ok": False,
+                "error": "The backup grant can't start: "
+                         + rowaccount_mismatch_error(sc["client_id"]),
+                "mismatch": True}
+    link = rowaccount_link()
+    if not link:
+        return {"ok": False, "error": "Link your Row Account to this seat first (the card above) — the backup grant binds to the account the link names, so a grant can never land on a different Row account than the one this seat wears."}
+    doc, err = _rowaccount_discovery(sc["issuer"])
+    if err:
+        return {"ok": False, "error": err}
+    verifier = base64.urlsafe_b64encode(
+        secrets.token_bytes(32)).rstrip(b"=").decode()
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(24)
+    with _GITLAB_LOCK:
+        for dead in [k for k, v in _gitlab_grant_flows.items()
+                     if time.time() - float(v.get("created") or 0) > 600]:
+            _gitlab_grant_flows.pop(dead, None)
+        _gitlab_grant_flows[state] = {
+            "verifier": verifier, "created": time.time(),
+            "issuer": sc["issuer"], "sub": str(link.get("sub") or "")}
+    q = urllib.parse.urlencode({
+        "client_id": sc["client_id"],
+        "redirect_uri": rowaccount_redirect_uri(),
+        "response_type": "code",
+        "scope": GITLAB_BACKUP_SCOPE,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    })
+    return {"ok": True, "authorizeUrl": doc["authorization_endpoint"] + "?" + q}
+
+
+def _gitlab_grant_page(title, body):
+    return ("<!doctype html><meta charset='utf-8'><title>" + title +
+            "</title><body style='background:#0b0f14;color:#dbe7ee;"
+            "font-family:system-ui,sans-serif;padding:40px;max-width:560px;margin:auto'>"
+            "<h2>" + title + "</h2><p>" + body + "</p></body>")
+
+
+def gitlab_grant_handle_callback(params):
+    # The grant's browser leg, reached from the Row Account
+    # callback route when the state is a grant flow's. Every
+    # failure is named on the page and stores nothing; the
+    # bind itself re-verifies the token's owner against the
+    # linked sub before a single byte is kept.
+    state = params.get("state") or ""
+    with _GITLAB_LOCK:
+        flow = _gitlab_grant_flows.pop(state, None)
+    err = params.get("error")
+    if err:
+        return _gitlab_grant_page(
+            "GitLab backup grant did not complete",
+            "The passport office answered: " + _rowaccount_esc(str(err))
+            + ". No grant was stored. If the answer names the scope, the "
+              "house app's registration does not carry the api scope the "
+              "backup road needs — widening that registration is a "
+              "mothership-side change, named here rather than worked "
+              "around. Return to Apex → Settings → GitHub & Backup and "
+              "try again from the grant card.")
+    if not flow:
+        return _gitlab_grant_page(
+            "GitLab backup grant did not complete",
+            "This callback does not match a backup grant this seat "
+            "started (its state is missing or stale). No grant was "
+            "stored. Start again from the grant card in Apex.")
+    if time.time() - float(flow.get("created") or 0) > 600:
+        return _gitlab_grant_page(
+            "GitLab backup grant expired",
+            "The grant round-trip took longer than ten minutes, so its "
+            "state was dropped. No grant was stored. Start again from "
+            "the grant card in Apex.")
+    code = params.get("code")
+    if not code:
+        return _gitlab_grant_page(
+            "GitLab backup grant did not complete",
+            "The passport office returned no code. No grant was stored.")
+    sc = rowaccount_signin_config()
+    doc, derr = _rowaccount_discovery(flow.get("issuer") or sc["issuer"])
+    if derr:
+        return _gitlab_grant_page(
+            "GitLab backup grant did not complete", _rowaccount_esc(derr))
+    st, tok = _rowaccount_http("POST", doc["token_endpoint"], form={
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": rowaccount_redirect_uri(),
+        "client_id": sc["client_id"],
+        "code_verifier": flow["verifier"],
+    })
+    if st != 200 or not isinstance(tok, dict) or not tok.get("access_token"):
+        detail = github_err_text(tok) if isinstance(tok, dict) else ""
+        return _gitlab_grant_page(
+            "GitLab backup grant did not complete",
+            "The token exchange was refused (HTTP %d). No grant was "
+            "stored. " % st
+            + ("The passport office said: " + _rowaccount_esc(detail) + ". "
+               if detail else "")
+            + "If the refusal names the scope, the house app's "
+              "registration does not carry the api scope the backup road "
+              "needs — widening it is a mothership-side change, named "
+              "here rather than worked around.")
+    ust, user = _gitlab_api_once(
+        "GET", "/user", str(tok["access_token"]))
+    if ust != 200 or not isinstance(user, dict) or not user.get("id"):
+        return _gitlab_grant_page(
+            "GitLab backup grant did not complete",
+            "The passport office issued a token but would not say whose "
+            "it is (HTTP %d). No grant was stored." % ust)
+    if str(user["id"]) != str(flow.get("sub") or ""):
+        return _gitlab_grant_page(
+            "GitLab backup grant refused",
+            "The token the passport office issued belongs to @"
+            + _rowaccount_esc(str(user.get("username") or "another account"))
+            + " — not the Row Account this seat is linked to. A backup "
+              "grant binds only to the linked account, so nothing was "
+              "stored. Sign in at the passport office as the linked "
+              "account and grant again.")
+    gitlab_save_auth(tok, str(user.get("username") or ""), str(user["id"]))
+    return _gitlab_grant_page(
+        "GitLab backup grant held",
+        "The passport office confirms the grant for @"
+        + _rowaccount_esc(str(user.get("username") or ""))
+        + ". This seat now holds a backup credential for your Row "
+          "account at the house GitLab — kept only in this machine's "
+          "protected store, never in a backup. Return to Apex → "
+          "Settings → GitHub & Backup: the House GitLab road is open.")
+
+
+def gitlab_grant_state_matches(state):
+    with _GITLAB_LOCK:
+        return bool(state) and state in _gitlab_grant_flows
+
+
+def gitlab_status_payload(cfg):
+    # The GitLab road's state, in the same per-backend shape
+    # the Settings builder consumes for GitHub — backupItems
+    # an array first among equals, because the door seam's
+    # contract is that a state carries its shape or is not
+    # installed as state.
+    s = github_settings(cfg)
+    rec = gitlab_settings(cfg)
+    auth = gitlab_auth()
+    link = rowaccount_link()
+    sc = rowaccount_signin_config()
+    username = auth["username"] if auth else ""
+    return {
+        "ok": True,
+        "backend": "gitlab",
+        "issuer": sc["issuer"],
+        "backupBackend": s["backup_backend"],
+        "linked": link is not None,
+        "linkUsername": (link or {}).get("username") or "",
+        "grant": {
+            "held": auth is not None,
+            "username": username,
+            "subTail": (auth["sub"][-4:] if auth and auth.get("sub") else ""),
+            "grantedAt": auth["granted_at"] if auth else "",
+            "scope": auth["scope"] if auth else "",
+        },
+        "repoWebUrl": (sc["issuer"].rstrip("/") + "/" + username + "/"
+                       + s["backup_repo"]) if username else "",
+        "backupRepo": s["backup_repo"],
+        "backupPrivate": s["backup_private"],
+        "backupItems": s["backup_items"],
+        "intervalDays": s["backup_interval_days"],
+        "lastBackupAt": rec["last_backup_at"],
+        "lastBackupFileCount": rec["last_backup_file_count"],
+        "lastBackupResult": rec["last_backup_result"],
+        "lastImportAt": rec["last_import_at"],
+        "lastImportResult": rec["last_import_result"],
+    }
+
+
+# ============================================================
+# The door's own GitLab backups (v0.11.6e): behind the PeT
+# gateway, a space's work is the account's own, and its
+# backup road is the house GitLab — the door's own system's
+# road. The space's payload rides the SAME repo the seat
+# road uses, under a door/ prefix with its own manifest, so
+# one account holds one backup repo and two namespaces in
+# it; each road's fetch is blind to the other's prefix. The
+# space's grant is its own: minted through the gateway's
+# registered callback, bound to the session's sub, stored
+# in the space dir (0600) and never served.
+GATEWAY_GITLAB_ITEMS = ["soul", "memory", "settings", "chats"]
+
+
+def _gateway_backup_path(sub):
+    return os.path.join(gateway_space_dir(sub), "backup.json")
+
+
+def _gateway_gitlab_auth_path(sub):
+    return os.path.join(gateway_space_dir(sub), "gitlab-auth.json")
+
+
+def gateway_backup_load(sub):
+    rec = _gateway_read_json(_gateway_backup_path(sub), {})
+    if not isinstance(rec, dict):
+        rec = {}
+    items = rec.get("backup_items")
+    items = [i for i in GATEWAY_GITLAB_ITEMS
+             if i in (items if isinstance(items, list) else GATEWAY_GITLAB_ITEMS)]
+    backend = rec.get("backup_backend")
+    return {
+        "backup_backend": backend if backend in ("github", "gitlab") else "gitlab",
+        "backup_repo": str(rec.get("backup_repo") or "navi-backup").strip() or "navi-backup",
+        "backup_private": rec.get("backup_private") is not False,
+        "backup_items": items,
+        "backup_interval_days": rec.get("backup_interval_days")
+        if rec.get("backup_interval_days") in (1, 3, 5, 7) else 1,
+        "last_backup_at": rec.get("last_backup_at"),
+        "last_backup_file_count": rec.get("last_backup_file_count"),
+        "last_backup_result": str(rec.get("last_backup_result") or ""),
+        "last_import_at": rec.get("last_import_at"),
+        "last_import_result": str(rec.get("last_import_result") or ""),
+    }
+
+
+def gateway_backup_save(sub, patch):
+    rec = _gateway_read_json(_gateway_backup_path(sub), {})
+    if not isinstance(rec, dict):
+        rec = {}
+    rec.update(patch)
+    _gateway_write_json(_gateway_backup_path(sub), rec)
+    return gateway_backup_load(sub)
+
+
+def gateway_gitlab_auth(sub):
+    try:
+        with open(_gateway_gitlab_auth_path(sub)) as f:
+            data = json.load(f)
+        if isinstance(data, dict) and data.get("access_token"):
+            return {"access_token": str(data["access_token"]),
+                    "refresh_token": str(data.get("refresh_token") or ""),
+                    "expires_at": data.get("expires_at"),
+                    "username": str(data.get("username") or ""),
+                    "sub": str(data.get("sub") or ""),
+                    "granted_at": str(data.get("grantedAt") or "")}
+    except Exception:
+        pass
+    return None
+
+
+def gateway_gitlab_save_auth(sub, token_set, username):
+    data = {"access_token": str(token_set.get("access_token") or ""),
+            "username": str(username or ""), "sub": str(sub),
+            "grantedAt": _now_iso()}
+    if token_set.get("refresh_token"):
+        data["refresh_token"] = str(token_set["refresh_token"])
+    if token_set.get("expires_in"):
+        try:
+            data["expires_at"] = int(time.time()) + int(token_set["expires_in"])
+        except Exception:
+            pass
+    path = _gateway_gitlab_auth_path(sub)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(data, f, indent=1)
+    os.chmod(path, 0o600)
+    return gateway_gitlab_auth(sub)
+
+
+def _gateway_gitlab_api(sub, method, path, body=None, raw=False):
+    # The space grant's wire: the seat road's wrapper shape,
+    # scoped — the token comes from the space's own store,
+    # and an expired one is renewed from the space's own
+    # refresh token, once.
+    auth = gateway_gitlab_auth(sub)
+    token = auth["access_token"] if auth else None
+    if auth and auth.get("expires_at") \
+            and float(auth["expires_at"]) - time.time() < 120 \
+            and auth.get("refresh_token"):
+        cfg = load_config()
+        gs = gateway_settings(cfg)
+        doc, err = _rowaccount_discovery(gs["issuer"])
+        if not err:
+            st, tok = _rowaccount_http("POST", doc["token_endpoint"], form={
+                "grant_type": "refresh_token",
+                "refresh_token": auth["refresh_token"],
+                "client_id": gs["client_id"],
+            })
+            if st == 200 and isinstance(tok, dict) and tok.get("access_token"):
+                if not tok.get("refresh_token"):
+                    tok["refresh_token"] = auth["refresh_token"]
+                auth = gateway_gitlab_save_auth(sub, tok, auth["username"])
+                token = auth["access_token"]
+    sc_issuer = gateway_settings(load_config())["issuer"]
+    url = sc_issuer.rstrip("/") + "/api/v4" + path
+    headers = {"Accept": "application/json", "User-Agent": "navi-apex-bridge"}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = resp.read()
+            if raw:
+                return resp.status, payload
+            text = payload.decode("utf-8", "replace")
+            try:
+                return resp.status, json.loads(text)
+            except Exception:
+                return resp.status, text
+    except urllib.error.HTTPError as e:
+        payload = e.read()
+        if raw:
+            return e.code, payload
+        text = payload.decode("utf-8", "replace")
+        try:
+            return e.code, json.loads(text)
+        except Exception:
+            return e.code, text
+    except Exception as e:
+        return 0, (b"" if raw else str(e))
+
+
+def gateway_gitlab_grant_start(cfg, session):
+    # The door grant's first leg: the flow rides the gateway's
+    # own flow store under its own kind, bound to the
+    # session's sub — the callback will bind the token to
+    # that sub and no other, and the space written is the
+    # session's own, as everywhere at this door.
+    gs = gateway_settings(cfg)
+    if not gs["client_id"]:
+        return {"ok": False, "error": "gateway: no Row Account OAuth client id is configured, so the backup grant can't start."}
+    doc, err = _rowaccount_discovery(gs["issuer"])
+    if err:
+        return {"ok": False, "error": "gateway: " + err}
+    verifier = base64.urlsafe_b64encode(
+        secrets.token_bytes(32)).rstrip(b"=").decode()
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    state = secrets.token_urlsafe(24)
+    with _GATEWAY_LOCK:
+        for dead in [k for k, v in _gateway_flows.items()
+                     if time.time() - float(v.get("created") or 0) > 600]:
+            _gateway_flows.pop(dead, None)
+        _gateway_flows[state] = {"verifier": verifier,
+                                 "created": time.time(),
+                                 "issuer": gs["issuer"],
+                                 "kind": "backup-grant",
+                                 "sub": str(session.get("sub") or "")}
+    q = urllib.parse.urlencode({
+        "client_id": gs["client_id"],
+        "redirect_uri": gateway_redirect_uri(cfg),
+        "response_type": "code",
+        "scope": GITLAB_BACKUP_SCOPE,
+        "state": state,
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    })
+    return {"ok": True, "authorizeUrl": doc["authorization_endpoint"] + "?" + q}
+
+
+def gateway_grant_flow_peek(state):
+    with _GATEWAY_LOCK:
+        flow = _gateway_flows.get(state or "")
+        return dict(flow) if isinstance(flow, dict) else None
+
+
+def gateway_gitlab_grant_handle_callback(cfg, params):
+    # The door grant's browser leg. Returns an HTML page —
+    # success or a named failure — and never a session: the
+    # visitor's door session already exists; this leg only
+    # binds a credential into their own space.
+    def page(title, body):
+        return _gateway_page_shell(
+            title, "<div class='mark' aria-hidden='true'>PeT</div><h1>"
+            + _rowaccount_esc(title) + "</h1><p>" + body + "</p>"
+            "<p><a href='/gateway'>Back to your door</a></p>")
+    state = params.get("state") or ""
+    with _GATEWAY_LOCK:
+        flow = _gateway_flows.pop(state, None)
+    if not flow or flow.get("kind") != "backup-grant":
+        return page("Backup grant did not complete",
+                    "This callback does not match a backup grant this "
+                    "door started (its state is missing or stale). No "
+                    "grant was stored.")
+    err = params.get("error")
+    if err:
+        return page("Backup grant did not complete",
+                    "The passport office answered: "
+                    + _rowaccount_esc(str(err))
+                    + ". No grant was stored. If the answer names the "
+                      "scope, the house app's registration does not "
+                      "carry the api scope the backup road needs — "
+                      "widening it is a mothership-side change, named "
+                      "here rather than worked around.")
+    if time.time() - float(flow.get("created") or 0) > 600:
+        return page("Backup grant expired",
+                    "The grant round-trip took longer than ten minutes, "
+                    "so its state was dropped. No grant was stored.")
+    code = params.get("code")
+    if not code:
+        return page("Backup grant did not complete",
+                    "The passport office returned no code. No grant "
+                    "was stored.")
+    gs = gateway_settings(cfg)
+    doc, derr = _rowaccount_discovery(flow.get("issuer") or gs["issuer"])
+    if derr:
+        return page("Backup grant did not complete", _rowaccount_esc(derr))
+    st, tok = _rowaccount_http("POST", doc["token_endpoint"], form={
+        "grant_type": "authorization_code",
+        "code": code,
+        "redirect_uri": gateway_redirect_uri(cfg),
+        "client_id": gs["client_id"],
+        "code_verifier": flow["verifier"],
+    })
+    if st != 200 or not isinstance(tok, dict) or not tok.get("access_token"):
+        return page("Backup grant did not complete",
+                    "The token exchange was refused (HTTP %d). No grant "
+                    "was stored." % st)
+    issuer = flow.get("issuer") or gs["issuer"]
+    ust, user = _gitlab_api_once_at(
+        issuer, "GET", "/user", str(tok["access_token"]))
+    if ust != 200 or not isinstance(user, dict) or not user.get("id"):
+        return page("Backup grant did not complete",
+                    "The passport office issued a token but would not "
+                    "say whose it is (HTTP %d). No grant was stored." % ust)
+    if str(user["id"]) != str(flow.get("sub") or ""):
+        return page("Backup grant refused",
+                    "The token the passport office issued belongs to a "
+                    "different Row account than the one this door "
+                    "session wears. A backup grant binds only to your "
+                    "own account, so nothing was stored.")
+    gateway_space_ensure({"sub": flow["sub"],
+                          "username": str(user.get("username") or ""),
+                          "name": "", "email": ""})
+    gateway_gitlab_save_auth(flow["sub"], tok,
+                             str(user.get("username") or ""))
+    return page("Backup grant held",
+                "Your Row account's backup grant is held in your own "
+                "instance-space — kept only there, never served, never "
+                "in a backup. Return to Apex at your door: the House "
+                "GitLab road is open.")
+
+
+def _gitlab_api_once_at(issuer, method, path, token, body=None, raw=False):
+    # _gitlab_api_once against an explicit issuer (the door
+    # grant's verification leg runs before any space store
+    # exists to read the configured issuer from).
+    url = str(issuer).rstrip("/") + "/api/v4" + path
+    headers = {"Accept": "application/json", "User-Agent": "navi-apex-bridge"}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode()
+        headers["Content-Type"] = "application/json"
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = resp.read()
+            if raw:
+                return resp.status, payload
+            text = payload.decode("utf-8", "replace")
+            try:
+                return resp.status, json.loads(text)
+            except Exception:
+                return resp.status, text
+    except urllib.error.HTTPError as e:
+        payload = e.read()
+        if raw:
+            return e.code, payload
+        text = payload.decode("utf-8", "replace")
+        try:
+            return e.code, json.loads(text)
+        except Exception:
+            return e.code, text
+    except Exception as e:
+        return 0, (b"" if raw else str(e))
+
+
+def gateway_collect_backup(sub):
+    # The space's payload, in the seat collect's discipline:
+    # {path: bytes} under door/, plus its own manifest. The
+    # items are the essentials a space actually holds — the
+    # core trio mapped onto the space's stores, and its
+    # chats. Nothing is invented for the items a space has
+    # no counterpart for.
+    rec = gateway_backup_load(sub)
+    per = gateway_ui_persona_load(sub)
+    prof = _gateway_read_json(
+        os.path.join(gateway_space_dir(sub), "profile.json"), {})
+    store, _seeded = gateway_uichats_load(sub)
+    convo = gateway_chats_load(sub)
+    files = {}
+    items = []
+    if "soul" in rec["backup_items"]:
+        files["door/soul.md"] = str(per.get("soul") or "").encode()
+        items.append("soul")
+    if "memory" in rec["backup_items"]:
+        files["door/memory.md"] = str(per.get("memory") or "").encode()
+        items.append("memory")
+    if "settings" in rec["backup_items"]:
+        files["door/settings.json"] = _json_bytes({
+            "profile": prof if isinstance(prof, dict) else {},
+            "activeShard": per.get("active"),
+        })
+        items.append("settings")
+    if "chats" in rec["backup_items"]:
+        files["door/chats.json"] = _json_bytes(store)
+        files["door/conversation.json"] = _json_bytes(convo)
+        items.append("chats")
+    manifest = {"format": "navi-backup/1", "app": "Apex",
+                "origin": "gateway-space", "bridgeBuild": BRIDGE_BUILD,
+                "backedUpAt": _now_iso(), "items": items,
+                "fileCount": len(files)}
+    files["door/navi-backup.json"] = _json_bytes(manifest)
+    return files, manifest
+
+
+def _gateway_gitlab_project(sub, auth, rec):
+    ref = str(auth.get("username") or "") + "/" + rec["backup_repo"]
+    st, proj = _gateway_gitlab_api(
+        sub, "GET", "/projects/" + urllib.parse.quote(ref, safe=""))
+    if st == 200 and isinstance(proj, dict):
+        return proj, None
+    if st != 404:
+        return None, ("Could not reach the backup repo " + ref
+                      + " at the house GitLab (HTTP " + str(st) + "): "
+                      + github_err_text(proj))
+    st, created = _gateway_gitlab_api(sub, "POST", "/projects", {
+        "name": rec["backup_repo"],
+        "path": rec["backup_repo"],
+        "visibility": "private" if rec["backup_private"] else "public",
+        "initialize_with_readme": True,
+        "description": "Apex backup — the ready-to-fly essentials, seat and door alike (door/ is the PeT space's own set).",
+    })
+    if st not in (200, 201) or not isinstance(created, dict):
+        return None, ("The house GitLab refused to create the backup repo "
+                      + ref + " (HTTP " + str(st) + "): "
+                      + github_err_text(created))
+    return created, None
+
+
+def gateway_gitlab_run_backup(sub):
+    auth = gateway_gitlab_auth(sub)
+    if not auth:
+        return {"ok": False, "error": "No backup grant is held in your space — grant backup access first (the Grant press on this card runs one browser round-trip at the passport office)."}
+    rec = gateway_backup_load(sub)
+    if not rec["backup_items"]:
+        return {"ok": False, "error": "Nothing is ticked in the essentials checklist — an empty backup would restore an empty space."}
+    proj, err = _gateway_gitlab_project(sub, auth, rec)
+    if err:
+        return {"ok": False, "error": err}
+    pid = proj.get("id")
+    branch = str(proj.get("default_branch") or "main")
+    files, manifest = gateway_collect_backup(sub)
+    base = "/projects/" + str(pid) + "/repository/files/"
+    for path in sorted(files):
+        ref = base + urllib.parse.quote(path, safe="")
+        gst, _existing = _gateway_gitlab_api(
+            sub, "GET", ref + "?ref=" + urllib.parse.quote(branch, safe=""))
+        body = {"branch": branch,
+                "content": base64.b64encode(files[path]).decode(),
+                "encoding": "base64",
+                "commit_message": "Navi door backup " + manifest["backedUpAt"]}
+        pst, resp = _gateway_gitlab_api(
+            sub, "PUT" if gst == 200 else "POST", ref, body)
+        if pst not in (200, 201):
+            return {"ok": False, "error": "The house GitLab refused " + path + " (HTTP " + str(pst) + "): " + github_err_text(resp)}
+    issuer = gateway_settings(load_config())["issuer"].rstrip("/")
+    result = (str(len(manifest["items"])) + " essentials written to "
+              + issuer + "/" + str(auth.get("username") or "") + "/"
+              + rec["backup_repo"]
+              + (" (private)" if rec["backup_private"] else " (PUBLIC)")
+              + " under door/")
+    gateway_backup_save(sub, {
+        "last_backup_at": manifest["backedUpAt"],
+        "last_backup_file_count": manifest.get("fileCount"),
+        "last_backup_result": result})
+    return {"ok": True, "result": result, "files": sorted(files),
+            "backedUpAt": manifest["backedUpAt"]}
+
+
+def gateway_gitlab_fetch_backup(sub):
+    # The door restore's read: ONLY door/-prefixed files,
+    # the manifest validated for format AND origin — a seat
+    # backup standing in the same repo is not a door backup
+    # and is never read as one.
+    auth = gateway_gitlab_auth(sub)
+    if not auth:
+        return None, "No backup grant is held in your space — import reads your backup repo at the house GitLab, so it needs the grant."
+    rec = gateway_backup_load(sub)
+    ref = str(auth.get("username") or "") + "/" + rec["backup_repo"]
+    st, proj = _gateway_gitlab_api(
+        sub, "GET", "/projects/" + urllib.parse.quote(ref, safe=""))
+    if st == 404:
+        return None, "No backup repo yet — " + ref + " doesn't exist at the house GitLab. Run a backup first."
+    if st != 200 or not isinstance(proj, dict):
+        return None, "Could not read " + ref + " at the house GitLab (HTTP " + str(st) + ")."
+    pid = proj.get("id")
+    branch = str(proj.get("default_branch") or "main")
+    paths = {}
+    page = 1
+    while True:
+        st, tree = _gateway_gitlab_api(
+            sub, "GET", "/projects/" + str(pid)
+            + "/repository/tree?recursive=true&per_page=100&page="
+            + str(page) + "&ref=" + urllib.parse.quote(branch, safe=""))
+        if st != 200 or not isinstance(tree, list):
+            break
+        for entry in tree:
+            if isinstance(entry, dict) and entry.get("type") == "blob" \
+                    and entry.get("path"):
+                paths[str(entry["path"])] = entry.get("id")
+        if len(tree) < 100:
+            break
+        page += 1
+    if "door/navi-backup.json" not in paths:
+        return None, ref + " holds no door backup (no door/navi-backup.json manifest)."
+    files = {}
+    for path in paths:
+        if not path.startswith("door/"):
+            continue
+        rst, raw = _gateway_gitlab_api(
+            sub, "GET", "/projects/" + str(pid) + "/repository/files/"
+            + urllib.parse.quote(path, safe="")
+            + "/raw?ref=" + urllib.parse.quote(branch, safe=""), raw=True)
+        if rst == 200 and isinstance(raw, bytes):
+            files[path] = raw
+    try:
+        manifest = json.loads(files["door/navi-backup.json"].decode("utf-8", "replace"))
+    except Exception:
+        return None, "The door backup's manifest could not be read."
+    if not isinstance(manifest, dict) or manifest.get("format") != "navi-backup/1" \
+            or manifest.get("origin") != "gateway-space":
+        return None, "That manifest isn't a navi-backup/1 door backup."
+    return {"files": files, "manifest": manifest}, None
+
+
+_GATEWAY_BACKUP_LABELS = {"soul": "Soul document", "memory": "Memory document",
+                          "settings": "Settings & config", "chats": "Chats"}
+
+
+def gateway_gitlab_import_changes(sub, fetched):
+    # The preview, in the frontend's change shape: per item,
+    # what restoring the door backup would do to this space.
+    files = fetched["files"]
+    per = gateway_ui_persona_load(sub)
+    changes = []
+    for item in fetched["manifest"].get("items") or []:
+        label = _GATEWAY_BACKUP_LABELS.get(item, item)
+        if item == "soul" and "door/soul.md" in files:
+            new = files["door/soul.md"].decode("utf-8", "replace")
+            old = str(per.get("soul") or "")
+            changes.append({"item": item, "label": label,
+                            "detail": "Already matches the backup — nothing to change." if new == old else
+                            "Would replace the space's Soul (%d characters) with the backup's (%d characters)." % (len(old), len(new)),
+                            "willChange": new != old})
+        elif item == "memory" and "door/memory.md" in files:
+            new = files["door/memory.md"].decode("utf-8", "replace")
+            old = str(per.get("memory") or "")
+            changes.append({"item": item, "label": label,
+                            "detail": "Already matches the backup — nothing to change." if new == old else
+                            "Would replace the space's Memory (%d characters) with the backup's (%d characters)." % (len(old), len(new)),
+                            "willChange": new != old})
+        elif item == "settings" and "door/settings.json" in files:
+            changes.append({"item": item, "label": label,
+                            "detail": "Would restore the operator profile the backup carries.",
+                            "willChange": True})
+        elif item == "chats" and "door/chats.json" in files:
+            changes.append({"item": item, "label": label,
+                            "detail": "Would restore the chats the backup carries, as the space's set.",
+                            "willChange": True})
+    return changes
+
+
+def gateway_gitlab_apply_import(sub, fetched):
+    # The door restore's apply: the fetched door set lands
+    # in the space's own stores, through the space's own
+    # writers — persona through its save (the active shard
+    # carries the Soul), profile and stores by their files.
+    files = fetched["files"]
+    applied = []
+    soul = files.get("door/soul.md")
+    memory = files.get("door/memory.md")
+    if soul is not None or memory is not None:
+        gateway_ui_persona_save(
+            sub,
+            soul=soul.decode("utf-8", "replace") if soul is not None else None,
+            memory=memory.decode("utf-8", "replace") if memory is not None else None)
+        if soul is not None:
+            applied.append("Soul document")
+        if memory is not None:
+            applied.append("Memory document")
+    if "door/settings.json" in files:
+        try:
+            rec = json.loads(files["door/settings.json"].decode("utf-8", "replace"))
+        except Exception:
+            rec = {}
+        prof = rec.get("profile") if isinstance(rec, dict) else None
+        if isinstance(prof, dict):
+            _gateway_write_json(
+                os.path.join(gateway_space_dir(sub), "profile.json"), prof)
+        applied.append("Settings & config")
+    if "door/chats.json" in files:
+        try:
+            store = json.loads(files["door/chats.json"].decode("utf-8", "replace"))
+        except Exception:
+            store = None
+        if isinstance(store, dict) and isinstance(store.get("chats"), list):
+            gateway_uichats_save(sub, {
+                "chats": [c for c in store["chats"] if isinstance(c, dict)],
+                "uploads": store.get("uploads") if isinstance(store.get("uploads"), list) else [],
+                "tombstones": store.get("tombstones") if isinstance(store.get("tombstones"), dict) else {}})
+            applied.append("Chats")
+    if "door/conversation.json" in files:
+        try:
+            convo = json.loads(files["door/conversation.json"].decode("utf-8", "replace"))
+        except Exception:
+            convo = None
+        if isinstance(convo, dict):
+            _gateway_write_json(
+                os.path.join(gateway_space_dir(sub), "chats.json"), convo)
+    taken = str(fetched["manifest"].get("backedUpAt") or "")
+    result = ("Imported the door backup from "
+              + (taken[:10] if taken else "an unknown date")
+              + " — restored: "
+              + (", ".join(applied) if applied else "nothing (the backup held no restorable sections)")
+              + ".")
+    gateway_backup_save(sub, {"last_import_at": _now_iso(),
+                              "last_import_result": result})
+    return {"ok": True, "result": result, "applied": applied}
+
+
+def gateway_ui_gitlab_payload(cfg, session):
+    # The namespace's GitLab answer: the space's backup state
+    # in the real shape the Settings builder consumes — the
+    # door-fix seam, answered. backupItems is an array; the
+    # grant facts are the space's own; nothing of the
+    # mothership operator's seat rides it.
+    sub = str(session.get("sub") or "")
+    rec = gateway_backup_load(sub)
+    auth = gateway_gitlab_auth(sub)
+    gs = gateway_settings(cfg)
+    return {
+        "ok": True,
+        "backend": "gitlab",
+        "issuer": gs["issuer"],
+        "doorSpace": True,
+        "backupBackend": rec["backup_backend"],
+        "grant": {
+            "held": auth is not None,
+            "username": auth["username"] if auth else "",
+            "subTail": (auth["sub"][-4:] if auth and auth.get("sub") else ""),
+            "grantedAt": auth["granted_at"] if auth else "",
+            "scope": GITLAB_BACKUP_SCOPE,
+        },
+        "repoWebUrl": (gs["issuer"].rstrip("/") + "/"
+                       + auth["username"] + "/" + rec["backup_repo"])
+        if auth and auth.get("username") else "",
+        "backupRepo": rec["backup_repo"],
+        "backupPrivate": rec["backup_private"],
+        "backupItems": rec["backup_items"],
+        "intervalDays": rec["backup_interval_days"],
+        "lastBackupAt": rec["last_backup_at"],
+        "lastBackupFileCount": rec["last_backup_file_count"],
+        "lastBackupResult": rec["last_backup_result"],
+        "lastImportAt": rec["last_import_at"],
+        "lastImportResult": rec["last_import_result"],
+    }
+
+
+def gateway_ui_gitlab_save_settings(sub, data):
+    # The space record's save door: the same validations the
+    # seat route applies, scoped to the space's subset of
+    # items. A refused save names itself and the stored
+    # record does not move.
+    patch = {}
+    repo = str(data.get("backup_repo") or "").strip()
+    if repo:
+        if not re.match(r"^[A-Za-z0-9._-]+$", repo) \
+                or repo.startswith(".") or repo.startswith("-"):
+            return {"ok": False, "error": "Repository names are letters, digits, dots, dashes, and underscores."}
+        patch["backup_repo"] = repo[:100]
+    if isinstance(data.get("backup_private"), bool):
+        patch["backup_private"] = data["backup_private"]
+    if isinstance(data.get("backup_items"), list):
+        chosen = [i for i in data["backup_items"] if i in GATEWAY_GITLAB_ITEMS]
+        patch["backup_items"] = [i for i in GATEWAY_GITLAB_ITEMS
+                                 if i in ("soul", "memory", "settings") or i in chosen]
+    if data.get("backup_interval_days") in (1, 3, 5, 7):
+        patch["backup_interval_days"] = data["backup_interval_days"]
+    if data.get("backup_backend") is not None:
+        if data["backup_backend"] not in ("github", "gitlab"):
+            return {"ok": False, "error": "The backup backend is GitHub or the house GitLab — '" + str(data["backup_backend"]) + "' is not a road Apex backs up on, and the stored choice did not move."}
+        patch["backup_backend"] = data["backup_backend"]
+    gateway_backup_save(sub, patch)
+    return None
 
 def load_chip_installs():
     try:
@@ -62640,6 +63960,13 @@ class Handler(BaseHTTPRequestHandler):
             # backup/import records. (Settings → GitHub & Backup reads
             # it; the GitHub section itself is the project pulse.)
             self._send(200, github_status_payload(load_config()))
+        elif self.path == "/api/gitlab":
+            # v0.11.6e: the house GitLab road's state in one
+            # answer — the grant, the shared backup facts, and
+            # this road's own last backup/import records, in
+            # the same shape the GitHub answer carries.
+            # (Settings → GitHub & Backup reads both.)
+            self._send(200, gitlab_status_payload(load_config()))
         elif _path == "/gateway":
             # The Global Gateway's door page (v0.11.1e): the
             # sign-in card for a stranger, the account's own
@@ -62703,6 +64030,16 @@ class Handler(BaseHTTPRequestHandler):
             _qs = urllib.parse.parse_qs(
                 urllib.parse.urlparse(self.path).query)
             _params = {k: v[0] for k, v in _qs.items()}
+            # v0.11.6e: a backup-grant round-trip lands on this
+            # same registered callback, told apart by its flow
+            # kind — its leg binds a credential into the
+            # visitor's own space and mints NO session.
+            _gflow = gateway_grant_flow_peek(_params.get("state"))
+            if _gflow and _gflow.get("kind") == "backup-grant":
+                self._send(200, gateway_gitlab_grant_handle_callback(
+                    _cfg, _params).encode("utf-8"),
+                    "text/html; charset=utf-8")
+                return
             _identity, _err = gateway_handle_callback(_cfg, _params)
             if _identity is None:
                 # A failed leg lands back on the login screen
@@ -62790,6 +64127,14 @@ class Handler(BaseHTTPRequestHandler):
                                  "entries": _manifest["entries"],
                                  "files": sorted(
                                      gateway_held_files(_sub).keys())})
+            elif _route == "gitlab":
+                # v0.11.6e: the door's own backup road — the
+                # space's GitLab backup state in the real
+                # shape, so the Settings GitHub & Backup tab
+                # lights up for the GitLab backend behind the
+                # door. The github surface stays the named
+                # refusal it has always been here.
+                self._send(200, gateway_ui_gitlab_payload(_cfg, _sess))
             else:
                 self._send(200, gateway_ui_refusal(_route))
             return
@@ -67251,6 +68596,15 @@ class Handler(BaseHTTPRequestHandler):
                 patch["backup_items"] = [i for i in GITHUB_BACKUP_ITEMS if i in GITHUB_CORE_BACKUP_ITEMS or i in chosen]
             if data.get("backup_interval_days") in (1, 3, 5, 7):
                 patch["backup_interval_days"] = data["backup_interval_days"]
+            if data.get("backup_backend") is not None:
+                # v0.11.6e, the switch gate's stored leg: the
+                # choice is one of the two roads or the save is
+                # refused by name and the stored choice does
+                # not move.
+                if data["backup_backend"] not in ("github", "gitlab"):
+                    self._send(200, {"ok": False, "error": "The backup backend is GitHub or the house GitLab — '" + str(data["backup_backend"]) + "' is not a road Apex backs up on, and the stored choice did not move."})
+                    return
+                patch["backup_backend"] = data["backup_backend"]
             save_github_settings(patch)
             self._send(200, github_status_payload(load_config()))
         elif self.path == "/api/github/signin/start":
@@ -67362,6 +68716,44 @@ class Handler(BaseHTTPRequestHandler):
                                     _prof)
                 gateway_stage_sync_files(_space)
                 self._send(200, {"ok": True, "profile": _prof})
+            elif _route == "gitlab/settings":
+                # v0.11.6e: the space's backup record — the
+                # same validations as the seat's save doors,
+                # scoped to the space's own subset.
+                _err = gateway_ui_gitlab_save_settings(_sub, data)
+                if _err:
+                    self._send(200, _err)
+                else:
+                    self._send(200, gateway_ui_gitlab_payload(_cfg, _sess))
+            elif _route == "gitlab/grant/start":
+                self._send(200, gateway_gitlab_grant_start(_cfg, _sess))
+            elif _route == "gitlab/grant/revoke":
+                try:
+                    os.remove(_gateway_gitlab_auth_path(_sub))
+                except Exception:
+                    pass
+                self._send(200, gateway_ui_gitlab_payload(_cfg, _sess))
+            elif _route == "gitlab/backup":
+                self._send(200, gateway_gitlab_run_backup(_sub))
+            elif _route == "gitlab/import/preview":
+                _fetched, _err = gateway_gitlab_fetch_backup(_sub)
+                if _err:
+                    self._send(200, {"ok": False, "error": _err,
+                                     "changes": []})
+                else:
+                    self._send(200, {
+                        "ok": True, "error": None,
+                        "changes": gateway_gitlab_import_changes(
+                            _sub, _fetched),
+                        "backedUpAt": _fetched["manifest"].get("backedUpAt"),
+                    })
+            elif _route == "gitlab/import/apply":
+                _fetched, _err = gateway_gitlab_fetch_backup(_sub)
+                if _err:
+                    self._send(200, {"ok": False, "error": _err})
+                else:
+                    self._send(200, gateway_gitlab_apply_import(
+                        _sub, _fetched))
             else:
                 self._send(200, gateway_ui_refusal(_route))
             return
@@ -68242,6 +69634,72 @@ class Handler(BaseHTTPRequestHandler):
             sync_note_app_session(data.get("seatKey"))
             self._send(200, {"ok": True, "seat": seat_state_payload(self._seat_account()),
                              "sync": sync_state_payload()})
+        elif self.path == "/api/gitlab/settings":
+            # v0.11.6e: the backup configuration's second save
+            # door — the same shared record the GitHub settings
+            # route writes (one configuration, two roads), so
+            # the Settings page's one Save act works whichever
+            # backend is active. Same validations, same words.
+            data = self._body()
+            patch = {}
+            repo = str(data.get("backup_repo") or "").strip()
+            if repo:
+                if not re.match(r"^[A-Za-z0-9._-]+$", repo) or repo.startswith(".") or repo.startswith("-"):
+                    self._send(200, {"ok": False, "error": "Repository names are letters, digits, dots, dashes, and underscores."})
+                    return
+                patch["backup_repo"] = repo[:100]
+            if isinstance(data.get("backup_private"), bool):
+                patch["backup_private"] = data["backup_private"]
+            if isinstance(data.get("backup_items"), list):
+                chosen = [i for i in data["backup_items"] if i in GITHUB_BACKUP_ITEMS]
+                patch["backup_items"] = [i for i in GITHUB_BACKUP_ITEMS if i in GITHUB_CORE_BACKUP_ITEMS or i in chosen]
+            if data.get("backup_interval_days") in (1, 3, 5, 7):
+                patch["backup_interval_days"] = data["backup_interval_days"]
+            if data.get("backup_backend") is not None:
+                if data["backup_backend"] not in ("github", "gitlab"):
+                    self._send(200, {"ok": False, "error": "The backup backend is GitHub or the house GitLab — '" + str(data["backup_backend"]) + "' is not a road Apex backs up on, and the stored choice did not move."})
+                    return
+                patch["backup_backend"] = data["backup_backend"]
+            save_github_settings(patch)
+            self._send(200, gitlab_status_payload(load_config()))
+        elif self.path == "/api/gitlab/grant/start":
+            self._send(200, gitlab_grant_start())
+        elif self.path == "/api/gitlab/grant/revoke":
+            # Revoking deletes the seat's only copy of the
+            # grant. The Row Account link and the backups
+            # already written are untouched.
+            gitlab_delete_auth()
+            self._send(200, gitlab_status_payload(load_config()))
+        elif self.path == "/api/gitlab/backup":
+            data = self._body()
+            dash = data.get("dashboard") if isinstance(data.get("dashboard"), dict) else None
+            self._send(200, gitlab_run_backup(load_config(), dash))
+        elif self.path == "/api/gitlab/import/preview":
+            # Preview writes nothing — the GitLab fetch feeds
+            # the shipped change judge, exactly as the GitHub
+            # road's preview does.
+            data = self._body()
+            dash = data.get("dashboard") if isinstance(data.get("dashboard"), dict) else None
+            fetched, err = gitlab_fetch_backup(load_config())
+            if err:
+                self._send(200, {"ok": False, "error": err, "changes": []})
+            else:
+                changes, _items = github_import_changes(load_config(), fetched, dash)
+                self._send(200, {
+                    "ok": True,
+                    "error": None,
+                    "changes": changes,
+                    "backedUpAt": fetched["manifest"].get("backedUpAt"),
+                })
+        elif self.path == "/api/gitlab/import/apply":
+            # The shipped apply, with its closing record
+            # pointed at this road's block (the record= seam).
+            fetched, err = gitlab_fetch_backup(load_config())
+            if err:
+                self._send(200, {"ok": False, "error": err})
+            else:
+                self._send(200, github_apply_import(
+                    load_config(), fetched, record=save_gitlab_settings))
         elif self.path == "/api/github/backup":
             data = self._body()
             dash = data.get("dashboard") if isinstance(data.get("dashboard"), dict) else None

@@ -1273,6 +1273,11 @@ function wire() {
     bind("ra-edit-config", function () { if (rowState) rowState._raEdit = true; render(); });
     bind("gh-settings-save", ghSaveBackupSettings);
     bind("gh-backup", ghBackupNow);
+    bind("gh-backend-github", function () { ghSetBackend("github"); });
+    bind("gh-backend-gitlab", function () { ghSetBackend("gitlab"); });
+    bind("gl-grant-start", glGrantStart);
+    bind("gl-grant-revoke", glGrantRevoke);
+    bind("gl-retry-state", glRetryState);
     var scSw = document.getElementById("gh-sync-choice");
     if (scSw) scSw.onclick = function () { syncChoiceFlip(); };
     bind("gh-preview", ghImportPreview);

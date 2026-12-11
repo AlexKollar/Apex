@@ -1043,6 +1043,23 @@ def main():
           "sudo" not in (payload or {}) and "updaterChannel" not in (payload or {})
           and seat.get("account") != "operator",
           "keys=%s" % sorted((payload or {}).keys()))
+    eng9 = (payload or {}).get("engine") or {}
+    eff9 = (eng9.get("effective") or {}).get("state")
+    check("9: the scoped status speaks the dashboard's own status dialect — the presence enum for the effective state, and the renderStatus keys (field defect 2026-12-11: state 'ready' painted 'her model is disconnected' over a healthy engine)",
+          eff9 in ("local-serving", "mesh-serving", "mesh-joining",
+                   "mesh-down", "none", "down")
+          and isinstance((payload or {}).get("llamafile_reachable"), bool)
+          and (payload or {}).get("modelState") in ("ready", "unreachable",
+                                                     "warming", "backend-error"),
+          "state=%s reachable=%s modelState=%s" % (
+              eff9, (payload or {}).get("llamafile_reachable"),
+              (payload or {}).get("modelState")))
+    code, _h, payload, text = client.get("/api/gateway/ui/github")
+    check("9: the github surface stays a NAMED refusal at the door — no fabricated state for the Settings builder to choke on or trust (the backup seam stays open for a door backend, e.g. GitLab)",
+          code == 200 and isinstance(payload, dict)
+          and payload.get("ok") is False and "backupItems" not in payload
+          and "gateway-ui" in (payload.get("error") or ""),
+          text[:140])
     code, _h, payload, text = client.get("/api/gateway/ui/chats")
     chats_list = (payload or {}).get("chats") or []
     door_chat = next((c for c in chats_list if str(c.get("id")) == "door"), None)
@@ -1227,6 +1244,34 @@ def main():
           and blob10.group(2) == live_status,
           "served=%s live=%s/%s" % ((blob10.groups() if blob10 else None),
                                     live_ver, live_status))
+    # The blank-door regression (2026-12-11, field-proven
+    # on the operator's phone): the serve-time operatorName
+    # substitution left the seed's closing quote behind, so
+    # the served settings read "operatorName":"Alice Row""
+    # — every substring check in this bench still passed
+    # while the shell's inline settings script was a
+    # SyntaxError, config.js died on the missing global,
+    # and the app never rendered a single card. The guard
+    # is parse-shaped, not substring-shaped: the settings
+    # object must parse whole, exactly as the browser's
+    # parser meets it.
+    import json as _json10
+    parsed10 = None
+    seg_m = _re10.search(r'NAVI_SETTINGS = (\{.*?\});', shell10, _re10.S)
+    if seg_m:
+        try:
+            parsed10 = _json10.loads(seg_m.group(1))
+        except Exception:
+            parsed10 = None
+    check("10: the served shell's NAVI_SETTINGS parses whole as JSON — a doubled quote can no longer hide behind a substring check",
+          parsed10 is not None and parsed10.get("operatorName") == "Alice Row",
+          "parsed=%s" % (parsed10.get("operatorName") if parsed10 else None))
+    mk_m = _re10.search(r'window\.NAVI_GATEWAY.*?</script>', shell10, _re10.S)
+    mk10 = mk_m.group(0) if mk_m else ""
+    check("10: the door's sign-out is seated in the nav's Utilities group (the operator's ruling, 2026-12-11), not appended to the header nav",
+          "#nav-children-utilities" in mk10 and "gw-signout" in mk10
+          and "nav.appendChild(f)" not in mk10,
+          "marker=%s" % mk10[:80])
     cv10 = _re10.search(r'\bversion: "([^"]*)"', cfg10)
     check("10: config.js, fetched the browser's way through the mount, is stamped with the live version too",
           cv10 is not None and cv10.group(1) == live_ver,

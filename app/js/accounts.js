@@ -64,6 +64,17 @@ var settingsTab = "operator";
 function settingsTabValid() { if (["operator", "persona", "appearance", "voice", "github", "system", "engine"].indexOf(settingsTab) < 0) settingsTab = "operator"; }
 var githubMsg = "";          // last action's outcome line, shown on the view
 var githubError = false;     // whether that line is an error
+// House GitLab state (v0.11.6e, Chapter 103): the /api/gitlab
+// answer in live mode — the second backup road, alongside
+// GitHub, the operator's choice. Same state discipline as
+// the GitHub twin: bounded fetch, a latched NAMED terminal
+// failure, and the shape guard — a 200 answer is installed
+// as state only when it carries backupItems as an array.
+var gitlabState = null;      // status payload (live) or simulated state (mock)
+var gitlabLoadError = "";    // the state load's NAMED terminal failure (live)
+var gitlabFetching = false;
+var glAwaiting = false;      // a grant browser round-trip is in flight
+var glPollTimer = null;
 var githubDevice = null;     // {userCode, verificationUri} while a device sign-in runs
 var githubPollTimer = null;
 var githubPreview = null;    // last import preview {ok, changes, backedUpAt}
@@ -236,7 +247,7 @@ function raSaveConfig() {
 }
 var badgeSyncBusy = false;   // a badge-sync pull is in flight (Build 13, #136)
 function mockGithubLoad() {
-  var d = { repoUrl: NAVI_REPO_URL, issuesUrl: NAVI_REPO_URL + "/issues", clientId: "Ov23lijV9Q5ERi6nIAgG", clientIdConfigured: true, signedIn: false, login: "", backupRepo: "navi-backup", backupPrivate: true, backupItems: GH_ITEMS.map(function (i) { return i.id; }), intervalDays: 1, lastBackupAt: null, lastBackupFileCount: null, lastBackupResult: "", lastImportAt: null, lastImportResult: "", hasBackup: false };
+  var d = { repoUrl: NAVI_REPO_URL, issuesUrl: NAVI_REPO_URL + "/issues", clientId: "Ov23lijV9Q5ERi6nIAgG", clientIdConfigured: true, signedIn: false, login: "", backupBackend: "github", backupRepo: "navi-backup", backupPrivate: true, backupItems: GH_ITEMS.map(function (i) { return i.id; }), intervalDays: 1, lastBackupAt: null, lastBackupFileCount: null, lastBackupResult: "", lastImportAt: null, lastImportResult: "", hasBackup: false };
   try { var raw = localStorage.getItem("navi.github"); if (raw) { var p = JSON.parse(raw); for (var k in d) if (p[k] !== undefined) d[k] = p[k]; } } catch (e) {}
   d.backupItems = ghWithCore(d.backupItems);
   return d;
@@ -264,6 +275,24 @@ function fetchGithub(thenRender) {
   var attempt = 0;
   var run = function () {
     fetchJsonBounded("/api/github").then(function (j) {
+      // A 200 answer is not necessarily a state (field
+      // defect, 2026-12-11): through the PeT door the
+      // namespace answers this surface with its named
+      // refusal ({ok: false, error: …}), and installing
+      // that object as the state crashed the Settings
+      // builder on gh.backupItems. A state carries its
+      // shape — backupItems an array — or it is a named
+      // load failure, painted on the card in the refusal's
+      // own words. The seam is deliberate: the day a door
+      // backup surface exists (the GitLab build), it
+      // answers in this shape and the tab lights up
+      // unchanged; nothing GitHub-shaped is presumed here.
+      if (!j || !Array.isArray(j.backupItems)) {
+        githubFetching = false;
+        if (!githubState) githubLoadError = (j && j.error) || "The GitHub state answer carried no state shape — it was not installed as state.";
+        settle();
+        return;
+      }
       githubState = j; githubFetching = false; githubLoadError = "";
       settle();
     }).catch(function () {
@@ -276,6 +305,149 @@ function fetchGithub(thenRender) {
   run();
 }
 function ghRetryState() { githubLoadError = ""; fetchGithub(true); }
+function mockGitlabLoad() {
+  var d = { ok: true, backend: "gitlab", issuer: "https://git.nocturnerow.com", backupBackend: "github", linked: true, linkUsername: "row.operator", grant: { held: false, username: "", subTail: "", grantedAt: "", scope: "api" }, repoWebUrl: "", backupRepo: "navi-backup", backupPrivate: true, backupItems: GH_ITEMS.map(function (i) { return i.id; }), intervalDays: 1, lastBackupAt: null, lastBackupFileCount: null, lastBackupResult: "", lastImportAt: null, lastImportResult: "", hasBackup: false };
+  try { var raw = localStorage.getItem("navi.gitlab"); if (raw) { var p = JSON.parse(raw); for (var k in d) if (p[k] !== undefined) d[k] = p[k]; } } catch (e) {}
+  d.backupItems = ghWithCore(d.backupItems);
+  return d;
+}
+function mockGitlabSave() { try { localStorage.setItem("navi.gitlab", JSON.stringify(gitlabState)); } catch (e) {} }
+function fetchGitlab(thenRender) {
+  if (CONFIG.backend !== "live") { if (!gitlabState) gitlabState = mockGitlabLoad(); if (thenRender) render(); return; }
+  if (gitlabFetching) return;
+  // The latch, same as the GitHub twin's: a terminal failure
+  // rests until an explicit act asks again.
+  if (gitlabLoadError && !thenRender) return;
+  gitlabFetching = true;
+  gitlabLoadError = "";
+  var settle = function () { if (thenRender || view === "Settings" || view === "GitHub") render(); };
+  var attempt = 0;
+  var run = function () {
+    fetchJsonBounded("/api/gitlab").then(function (j) {
+      // The shape guard, the door seam's contract: a state
+      // carries backupItems as an array or it is a named
+      // load failure in the answer's own words — never
+      // installed as state.
+      if (!j || !Array.isArray(j.backupItems)) {
+        gitlabFetching = false;
+        if (!gitlabState) gitlabLoadError = (j && j.error) || "The GitLab state answer carried no state shape — it was not installed as state.";
+        settle();
+        return;
+      }
+      gitlabState = j; gitlabFetching = false; gitlabLoadError = "";
+      if (glAwaiting && j.grant && j.grant.held) { glAwaiting = false; glStopPolling(); ghSetMsg("The backup grant is held for @" + (j.grant.username || "your Row account") + " — the house GitLab road is open.", false); }
+      settle();
+    }).catch(function () {
+      if (attempt < STATE_FETCH_RETRY_DELAYS.length) { var d = STATE_FETCH_RETRY_DELAYS[attempt]; attempt++; setTimeout(run, d); return; }
+      gitlabFetching = false;
+      if (!gitlabState) gitlabLoadError = "The bridge did not answer the GitLab state call — it was asked " + (attempt + 1) + " times and stayed silent. A bridge from before v0.11.6e has no GitLab backup endpoints; on a current bridge this means the bridge is not answering on this seat.";
+      settle();
+    });
+  };
+  run();
+}
+function glRetryState() { gitlabLoadError = ""; fetchGitlab(true); }
+function glStopPolling() { if (glPollTimer) { clearInterval(glPollTimer); glPollTimer = null; } }
+// The backend choice (v0.11.6e): one backup configuration,
+// two roads. The stored choice is read from whichever state
+// stands — both payloads echo the same record — and the
+// active road's state object is what the Backup and Import
+// cards bind to.
+function ghActiveBackend() {
+  if (githubState && githubState.backupBackend) return githubState.backupBackend;
+  if (gitlabState && gitlabState.backupBackend) return gitlabState.backupBackend;
+  return "github";
+}
+function ghBackendState() {
+  return ghActiveBackend() === "gitlab" ? gitlabState : githubState;
+}
+function ghBackendCanWrite() {
+  var b = ghActiveBackend(), bs = ghBackendState();
+  if (!bs) return false;
+  if (b === "gitlab") return !!(bs.grant && bs.grant.held);
+  return !!bs.signedIn;
+}
+function ghSetBackend(name) {
+  // The switch gate's flip, on this build's own surface:
+  // the press posts the choice to the TARGET road's
+  // settings door (both doors write the one record), both
+  // states are re-read, and the re-render shows the stored
+  // truth. A refusal paints here and the selector stays
+  // where the record stands — never a silent snap-back,
+  // never a reason stranded elsewhere.
+  if (name !== "github" && name !== "gitlab") return;
+  if (ghActiveBackend() === name) { render(); return; }
+  ghSetMsg("", false);
+  if (CONFIG.backend !== "live") {
+    if (githubState) { githubState.backupBackend = name; mockGithubSave(); }
+    if (gitlabState) { gitlabState.backupBackend = name; mockGitlabSave(); }
+    ghSetMsg("Backup backend: " + (name === "gitlab" ? "the house GitLab" : "GitHub") + " (simulated state — mock mode).", false);
+    render(); return;
+  }
+  var path = name === "gitlab" ? "/api/gitlab/settings" : "/api/github/settings";
+  ghPost(path, { backup_backend: name }, function (j) {
+    if (j && j.ok !== false && j.backupBackend === name) {
+      if (name === "gitlab") gitlabState = j; else githubState = j;
+      ghSetMsg(name === "gitlab" ? "Backup backend: the house GitLab — backups now land in a repo under your Row account there." : "Backup backend: GitHub — backups now land in a repo under your GitHub account.", false);
+      fetchGithub(false); fetchGitlab(false);
+    } else {
+      ghSetMsg((j && j.error) || "The backend choice was refused — the stored choice did not move.", true);
+    }
+    render();
+  });
+}
+function glGrantStart() {
+  ghSetMsg("", false);
+  if (CONFIG.backend !== "live") {
+    if (!gitlabState) gitlabState = mockGitlabLoad();
+    if (!gitlabState.linked) { ghSetMsg("Link your Row Account first (simulated) — the grant binds to the account the link names.", true); render(); return; }
+    gitlabState.grant = { held: true, username: "row.operator", subTail: "sim0", grantedAt: new Date().toISOString(), scope: "api" };
+    gitlabState.repoWebUrl = gitlabState.issuer + "/row.operator/" + gitlabState.backupRepo;
+    mockGitlabSave();
+    ghSetMsg("Simulated: the passport office granted backup access for @row.operator. The live bridge runs the real OAuth round-trip in your browser.", false);
+    render(); return;
+  }
+  fetchJsonBounded("/api/gitlab/grant/start", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then(function (j) {
+    if (!(j && j.ok && j.authorizeUrl)) { ghSetMsg((j && j.error) || "The backup grant could not start.", true); render(); return; }
+    var beginWait = function () {
+      glAwaiting = true;
+      glStopPolling();
+      glPollTimer = setInterval(function () { fetchGitlab(true); }, 2000);
+      setTimeout(function () { if (glAwaiting) { glAwaiting = false; glStopPolling(); } }, 180000);
+      ghSetMsg("Your browser is at the passport office — approve the backup grant there, then come back to this card. The grant binds only to the Row Account this seat is linked to.", false);
+      render();
+    };
+    if (gitlabState && gitlabState.doorSpace) {
+      // At the door the page IS the operator's browser —
+      // the breakout is the page's own new tab, not the
+      // mothership bridge's browser (which is not theirs).
+      var w = null;
+      try { w = window.open(j.authorizeUrl, "_blank"); } catch (e) {}
+      if (w) beginWait();
+      else { ghSetMsg("The grant page could not be opened in a new tab — the browser blocked it. The address is: " + j.authorizeUrl, true); render(); }
+      return;
+    }
+    openExternal(j.authorizeUrl, {
+      onOk: beginWait,
+      onFail: function (why) {
+        ghSetMsg("The grant page could not be opened in your browser — " + why + ". No grant is waiting. The address is: " + j.authorizeUrl, true);
+        render();
+      }
+    });
+  }).catch(function () { ghSetMsg("The bridge did not answer the grant start — is it running?", true); render(); });
+}
+function glGrantRevoke() {
+  glStopPolling(); glAwaiting = false;
+  if (CONFIG.backend !== "live") {
+    if (gitlabState) { gitlabState.grant = { held: false, username: "", subTail: "", grantedAt: "", scope: "api" }; gitlabState.repoWebUrl = ""; mockGitlabSave(); }
+    ghSetMsg("Grant revoked (simulated state — mock mode). The backups already written are untouched.", false); render(); return;
+  }
+  fetchJsonBounded("/api/gitlab/grant/revoke", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then(function (j) {
+    if (j && Array.isArray(j.backupItems)) gitlabState = j;
+    ghSetMsg("Grant revoked — this seat's copy of the backup credential is deleted. The Row Account link and the backups already written are untouched.", false);
+    render();
+  }).catch(function () { ghSetMsg("The bridge did not answer the revoke — is it running?", true); render(); });
+}
 function naviToast(text) {
   // A click that cannot be carried out must say so — never a silent
   // nothing (build .49, issue #10). One small toast, bottom center,
@@ -482,32 +654,68 @@ function ghSaveBackupSettings() {
   GH_ITEMS.forEach(function (it) { var c = document.getElementById("gh-item-" + it.id); if (c && c.checked) items.push(it.id); });
   items = ghWithCore(items);
   var patch = { backup_repo: repoEl ? repoEl.value.trim() : "navi-backup", backup_private: visEl ? visEl.value === "private" : true, backup_items: items, backup_interval_days: intEl ? parseInt(intEl.value, 10) : 1 };
-  if (CONFIG.backend !== "live") { githubState.backupRepo = patch.backup_repo || "navi-backup"; githubState.backupPrivate = patch.backup_private; githubState.backupItems = items; githubState.intervalDays = patch.backup_interval_days; mockGithubSave(); ghSetMsg("Backup settings saved (simulated state — mock mode).", false); render(); return; }
-  ghPost("/api/github/settings", patch, function (j) { if (j && j.ok !== false && j.backupRepo !== undefined) { githubState = j; ghSetMsg("Backup settings saved.", false); } else ghSetMsg((j && j.error) || "The settings were refused.", true); render(); });
+  var backend = ghActiveBackend();
+  if (CONFIG.backend !== "live") {
+    // One configuration, two roads: the shared facts land
+    // on both simulated states, whichever road is active.
+    [githubState, gitlabState].forEach(function (st) {
+      if (!st) return;
+      st.backupRepo = patch.backup_repo || "navi-backup"; st.backupPrivate = patch.backup_private; st.backupItems = items; st.intervalDays = patch.backup_interval_days;
+    });
+    mockGithubSave(); if (gitlabState) mockGitlabSave();
+    ghSetMsg("Backup settings saved (simulated state — mock mode).", false); render(); return;
+  }
+  // The save goes to the ACTIVE road's settings door; both
+  // doors write the one shared record.
+  var path = backend === "gitlab" ? "/api/gitlab/settings" : "/api/github/settings";
+  ghPost(path, patch, function (j) {
+    if (j && j.ok !== false && j.backupRepo !== undefined) {
+      if (backend === "gitlab") gitlabState = j; else githubState = j;
+      if (j.backupBackend) { if (githubState) githubState.backupBackend = j.backupBackend; if (gitlabState) gitlabState.backupBackend = j.backupBackend; }
+      ghSetMsg("Backup settings saved.", false);
+    } else ghSetMsg((j && j.error) || "The settings were refused.", true);
+    render();
+  });
+}
+function ghMockSnapKey() { return ghActiveBackend() === "gitlab" ? "navi.gitlab.snapshot" : "navi.github.snapshot"; }
+function ghRefreshActiveState() {
+  // After a run, the active road's state is re-read — the
+  // card's last-run lines are the bridge's stored record,
+  // never the page's guess.
+  if (ghActiveBackend() === "gitlab") { gitlabState = null; fetchGitlab(true); }
+  else { githubState = null; fetchGithub(true); }
 }
 function ghBackupNow() {
   ghSetMsg("Backing up…", false); githubApplied = null;
+  var backend = ghActiveBackend();
+  var bs = ghBackendState();
   if (CONFIG.backend !== "live") {
-    if (!githubState.signedIn) { ghSetMsg("Backups need a GitHub sign-in first — Navi herself doesn't, but writing to GitHub does.", true); render(); return; }
-    if (!githubState.backupItems.length) { ghSetMsg("Nothing is ticked — a backup with no essentials in it would restore an empty Navi.", true); render(); return; }
-    var snap = { takenAt: new Date().toISOString(), items: githubState.backupItems.slice(), soul: CONFIG.soul || "", memory: CONFIG.memory || "", operatorName: CONFIG.operatorName || "", theme: CONFIG.theme || "", layout: CONFIG.layout || "", motion: CONFIG.motion || "", uiScale: Number(CONFIG.uiScale) || 1 };
-    try { localStorage.setItem("navi.github.snapshot", JSON.stringify(snap)); } catch (e) {}
-    githubState.hasBackup = true; githubState.lastBackupAt = snap.takenAt;
-    githubState.lastBackupFileCount = ghMockBackupFileCount(snap.items);
-    githubState.lastBackupResult = snap.items.length + " essentials written to " + githubState.login + "/" + githubState.backupRepo + (githubState.backupPrivate ? " (private)" : " (PUBLIC)") + " — simulated in mock mode";
-    mockGithubSave(); ghSetMsg(githubState.lastBackupResult + ".", false); render(); return;
+    if (!bs) { ghSetMsg("The backup state has not loaded yet.", true); render(); return; }
+    if (backend === "gitlab") {
+      if (!(bs.grant && bs.grant.held)) { ghSetMsg("Backups on the house GitLab road need the backup grant first — Navi herself doesn't, but writing to your Row account does.", true); render(); return; }
+    } else if (!bs.signedIn) { ghSetMsg("Backups need a GitHub sign-in first — Navi herself doesn't, but writing to GitHub does.", true); render(); return; }
+    if (!bs.backupItems.length) { ghSetMsg("Nothing is ticked — a backup with no essentials in it would restore an empty Navi.", true); render(); return; }
+    var snap = { takenAt: new Date().toISOString(), items: bs.backupItems.slice(), soul: CONFIG.soul || "", memory: CONFIG.memory || "", operatorName: CONFIG.operatorName || "", theme: CONFIG.theme || "", layout: CONFIG.layout || "", motion: CONFIG.motion || "", uiScale: Number(CONFIG.uiScale) || 1 };
+    try { localStorage.setItem(ghMockSnapKey(), JSON.stringify(snap)); } catch (e) {}
+    bs.hasBackup = true; bs.lastBackupAt = snap.takenAt;
+    bs.lastBackupFileCount = ghMockBackupFileCount(snap.items);
+    bs.lastBackupResult = backend === "gitlab"
+      ? snap.items.length + " essentials written to " + bs.issuer + "/" + (bs.grant.username || "row.operator") + "/" + bs.backupRepo + (bs.backupPrivate ? " (private)" : " (PUBLIC)") + " — simulated in mock mode"
+      : snap.items.length + " essentials written to " + bs.login + "/" + bs.backupRepo + (bs.backupPrivate ? " (private)" : " (PUBLIC)") + " — simulated in mock mode";
+    if (backend === "gitlab") mockGitlabSave(); else mockGithubSave();
+    ghSetMsg(bs.lastBackupResult + ".", false); render(); return;
   }
   render();
-  ghPost("/api/github/backup", { dashboard: ghDashboardSlice() }, function (j) {
+  ghPost(backend === "gitlab" ? "/api/gitlab/backup" : "/api/github/backup", { dashboard: ghDashboardSlice() }, function (j) {
     if (j && j.ok) ghSetMsg("Backup done — " + j.result + ".", false); else ghSetMsg((j && j.error) || "The backup failed.", true);
-    githubState = null; fetchGithub(true);
+    ghRefreshActiveState();
   });
 }
 function ghImportPreview() {
   ghSetMsg("Reading the backup…", false); githubApplied = null;
   if (CONFIG.backend !== "live") {
     var snap = null;
-    try { snap = JSON.parse(localStorage.getItem("navi.github.snapshot") || "null"); } catch (e) {}
+    try { snap = JSON.parse(localStorage.getItem(ghMockSnapKey()) || "null"); } catch (e) {}
     if (!snap) { githubPreview = { ok: false, error: "No backup is on record yet — run a backup first, then import has something to restore.", changes: [] }; ghSetMsg("", false); render(); return; }
     var changes = [];
     var labelOf = {}; GH_ITEMS.forEach(function (i) { labelOf[i.id] = i.label; });
@@ -520,26 +728,30 @@ function ghImportPreview() {
     githubPreview = { ok: true, changes: changes, backedUpAt: snap.takenAt }; ghSetMsg("", false); render(); return;
   }
   render();
-  ghPost("/api/github/import/preview", { dashboard: ghDashboardSlice() }, function (j) { githubPreview = j; ghSetMsg("", false); render(); });
+  ghPost(ghActiveBackend() === "gitlab" ? "/api/gitlab/import/preview" : "/api/github/import/preview", { dashboard: ghDashboardSlice() }, function (j) { githubPreview = j; ghSetMsg("", false); render(); });
 }
 function ghImportApply() {
   ghSetMsg("Importing…", false);
   if (CONFIG.backend !== "live") {
     var snap = null;
-    try { snap = JSON.parse(localStorage.getItem("navi.github.snapshot") || "null"); } catch (e) {}
+    try { snap = JSON.parse(localStorage.getItem(ghMockSnapKey()) || "null"); } catch (e) {}
     if (!snap) { ghSetMsg("No backup is on record yet.", true); render(); return; }
     if (snap.items.indexOf("soul") !== -1) CONFIG.soul = snap.soul;
     if (snap.items.indexOf("memory") !== -1) CONFIG.memory = snap.memory;
     if (snap.items.indexOf("settings") !== -1) { CONFIG.operatorName = snap.operatorName; if (["dark", "light", "contrast", "nord", "terminal", "glass", "nocturne", "abyss", "casefile", "bloodmoon", "phosphor", "lcars", "pet"].indexOf(snap.theme) !== -1) CONFIG.theme = snap.theme; if (snap.layout === "lcars" || snap.layout === "standard" || snap.layout === "pet") CONFIG.layout = snap.layout; if (snap.motion === "potato" || snap.motion === "full") CONFIG.motion = snap.motion; if ([1, 1.1, 1.25, 1.5].indexOf(Number(snap.uiScale)) !== -1) CONFIG.uiScale = Number(snap.uiScale); }
     saveCfg(); applyTheme(); applyMotion(); applyLayout(); applyUiScale(); refreshSeedGreeting();
-    githubState.lastImportAt = new Date().toISOString();
-    githubState.lastImportResult = "Imported the (simulated) backup from " + String(snap.takenAt).slice(0, 10) + " — documents and dashboard settings restored.";
-    mockGithubSave();
-    githubApplied = { ok: true, result: githubState.lastImportResult };
-    ghSetMsg(githubState.lastImportResult, false); render(); return;
+    var mbs = ghBackendState();
+    if (mbs) {
+      mbs.lastImportAt = new Date().toISOString();
+      mbs.lastImportResult = "Imported the (simulated) backup from " + String(snap.takenAt).slice(0, 10) + " — documents and dashboard settings restored.";
+      if (ghActiveBackend() === "gitlab") mockGitlabSave(); else mockGithubSave();
+      githubApplied = { ok: true, result: mbs.lastImportResult };
+      ghSetMsg(mbs.lastImportResult, false);
+    }
+    render(); return;
   }
   render();
-  ghPost("/api/github/import/apply", {}, function (j) {
+  ghPost(ghActiveBackend() === "gitlab" ? "/api/gitlab/import/apply" : "/api/github/import/apply", {}, function (j) {
     if (j && j.ok) {
       githubApplied = j;
       if (j.dashboard) {
@@ -556,6 +768,6 @@ function ghImportApply() {
       fetch("/api/persona").then(function (r) { return r.json(); }).then(function (p) { if (p.soul) CONFIG.soul = p.soul; if (p.memory) CONFIG.memory = p.memory; }).catch(function () {});
       ghSetMsg(j.result, false);
     } else ghSetMsg((j && j.error) || "The import failed.", true);
-    githubState = null; fetchGithub(true);
+    ghRefreshActiveState();
   });
 }
