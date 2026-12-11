@@ -15818,17 +15818,23 @@ def gateway_page_html(cfg, session=None, error=""):
                    + _rowaccount_esc(error) + "</p>"
                    "<p>Nothing was signed in. You can try the door "
                    "again below.</p></div>")
-        knock = ""
-        if gs["publicDomain"]:
-            knock = ("<p class='knock'>"
-                     + _rowaccount_esc(gs["publicDomain"]) + "</p>")
+        # The reference screen's own composition (Alex's
+        # screenshot of the DHD door, 2026-12-11 ~03:34 EST):
+        # the APEX wordmark over POWERED BY NAVI, the
+        # doorline, and the domain in teal on the knock line —
+        # for the PeT, its own domain (the deployment's
+        # publicDomain, else the PeT's name of record).
+        knock = ("<p class='knock'>"
+                 + _rowaccount_esc(gs["publicDomain"]
+                                   or "pet.nocturnerow.com")
+                 + "</p>")
         body = ("<div class='ring-wrap'>"
                 + _gate_ring_svg()
                 + "</div>"
-                "<h1 class='word'>PeT</h1>"
+                "<h1 class='word'>APEX</h1>"
                 "<p class='powered'>Powered by Navi</p>"
-                "<p class='doorline'>Nocturne Row's Global Gateway"
-                " · Dial-Home Device, instanced</p>"
+                "<p class='doorline'>Dial-Home Device · this door "
+                "is your own instance</p>"
                 + knock +
                 "<p class='lede'>This PeT is your own instance of "
                 "the Apex DHD — the Row's one gateway door, "
