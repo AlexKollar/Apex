@@ -508,7 +508,7 @@ def main():
         f.write(sentinel)
     seed_gateway(True)
 
-    print("8: the PeT login screen — signed-out, error, and signed-in faces (v0.11.2e)")
+    print("8: the PeT login screen — signed-out, error, and signed-in faces (v0.11.2e; instanced framing v0.11.3e)")
     anon = Client(port)
     code, _h, _p, text = anon.get("/gateway")
     check("8: signed-out GET /gateway serves the login screen (PeT wordmark + gateway line)",
@@ -517,21 +517,35 @@ def main():
           "status=%s" % code)
     check("8: the login screen's sign-in action goes through the existing OAuth door (/gateway/signin)",
           "href='/gateway/signin'" in text and "Sign in with your Row account" in text)
-    check("8: the screen names the PeT's job — the linking bridge between the phone in hand and the OS at home",
-          "linking bridge" in text and "phone in your hand" in text
-          and "not a place that keeps you" in text)
-    check("8: the routed-home mode line is on the screen (the link reaches through, the door steps aside)",
-          "Routed home" in text and "link reaches through" in text
+    check("8: the screen names the PeT's job — your own instance of the Apex DHD, the linking bridge between the phone in hand and the OS at home",
+          "your own instance of the Apex DHD" in text
+          and "instanced for you" in text
+          and "bound to your Row account" in text
+          and "instance-space" in text
+          and "not a shared lobby you enter" in text
+          and "linking bridge" in text and "phone in your hand" in text)
+    check("8: the routed-home mode line is on the screen (your instance reaches through, the door steps aside)",
+          "Routed home" in text and "your instance reaches through" in text
+          and "link reaches through" in text
           and "door steps aside" in text)
-    check("8: the held-here mode line is on the screen (the link parked here until the OS comes back for it)",
-          "Held here" in text and "link is parked here" in text
+    check("8: the held-here mode line is on the screen (your instance holds your work here until the OS comes back for it)",
+          "Held here" in text and "your instance holds your work" in text
+          and "link is parked here" in text
           and "comes back for it" in text)
     check("8: the PeT collects no credential — no password field, no form on the login screen",
           "type='password'" not in text and 'type="password"' not in text
           and "<form" not in text)
-    check("8: the screen is viewport-correct with 44px targets and a visible focus rule (structural)",
-          "width=device-width" in text and "min-height:44px" in text
-          and ":focus-visible" in text and "max-width:560px" in text)
+    check("8: the screen wears the DHD door's design language — the dial ring centerpiece over the gate's starfield",
+          "ring-wrap" in text and "class='ring'" in text
+          and "Apex dial ring" in text and "class='stars'" in text
+          and "door-dhd" in text)
+    check("8: the screen shares the gate page's tokens — Powered by Navi, the gradient action, the gate stylesheet's field",
+          "Powered by Navi" in text
+          and "linear-gradient(120deg,#22d3ee,#f471b5)" in text
+          and "#04060d" in text)
+    check("8: the screen is viewport-correct with 44px+ targets and a visible focus rule (structural)",
+          "width=device-width" in text and "min-height:54px" in text
+          and ":focus-visible" in text and "max-width:440px" in text)
     # The error state, by name: point the issuer at a dead
     # port and ask the door to start a sign-in — the login
     # screen itself must name the failure, not dead-end.
