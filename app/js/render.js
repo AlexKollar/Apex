@@ -793,6 +793,10 @@ function render() {
       // card exists to paint. The card's Retry is the
       // explicit act that asks again.
       if (!githubState && !githubFetching && !githubLoadError) fetchGithub(true);
+      // v0.11.6e: the GitLab road's state rides the same
+      // latch discipline — behind the door it is the state
+      // that stands, and the tab lights up from it.
+      if (!gitlabState && !gitlabFetching && !gitlabLoadError) fetchGitlab(true);
       h += githubSettingsHtml();
     }
     if (settingsTab === "system") h += "<div class='card'><h3>Installed commands · autocomplete</h3>";
