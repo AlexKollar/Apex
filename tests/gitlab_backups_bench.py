@@ -608,8 +608,11 @@ def main():
           and j.get("doorSpace") is True and j.get("grant", {}).get("held") is False,
           str(j)[:140])
     st, j, _t = ca.get("/api/gateway/ui/github")
-    check("the github surface at the door stays the named refusal",
-          st == 200 and j and j.get("ok") is False and "home instance's own surface" in (j.get("error") or ""),
+    check("the github surface at the door runs through Apex in its real shape (v0.11.7e) — this bench's door account is the seat-linked operator, so the seat's own payload serves; no refusal text",
+          st == 200 and j and j.get("ok") is True
+          and isinstance(j.get("backupItems"), list)
+          and "identities" in j
+          and "home instance" not in str(j),
           str(j)[:120])
     st, j, _t = ca.post("/api/gateway/ui/gitlab/backup", {})
     check("a door backup with no grant is refused by name",

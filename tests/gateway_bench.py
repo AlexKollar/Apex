@@ -1055,10 +1055,14 @@ def main():
               eff9, (payload or {}).get("llamafile_reachable"),
               (payload or {}).get("modelState")))
     code, _h, payload, text = client.get("/api/gateway/ui/github")
-    check("9: the github surface stays a NAMED refusal at the door — no fabricated state for the Settings builder to choke on or trust (the backup seam stays open for a door backend, e.g. GitLab)",
+    check("9: the github surface runs through Apex at the door in its real shape (v0.11.7e) — a guest session reads its own space's record: signed out, the GitLab road named, nothing of the seat's served or fabricated",
           code == 200 and isinstance(payload, dict)
-          and payload.get("ok") is False and "backupItems" not in payload
-          and "gateway-ui" in (payload.get("error") or ""),
+          and payload.get("signedIn") is False
+          and payload.get("doorSpace") is True
+          and isinstance(payload.get("backupItems"), list)
+          and "GitLab" in (((payload.get("identities") or {}).get("operator") or {}).get("scopesNote") or "")
+          and ((payload.get("identities") or {}).get("operator") or {}).get("buckets") is None
+          and "home instance" not in text,
           text[:140])
     code, _h, payload, text = client.get("/api/gateway/ui/chats")
     chats_list = (payload or {}).get("chats") or []
@@ -1158,9 +1162,10 @@ def main():
     with open(mod.CONFIG_PATH, "rb") as f:
         cfg_before = f.read()
     code, _h, payload, text = client.get("/api/gateway/ui/shell")
-    check("9: an out-of-surface read is refused BY NAME (200, ok: false, the door's surfaces named)",
+    check("9: a route that is not an Apex surface at any seat answers the plain named not-found (200, ok: false) — the retired refusal class's text is gone from the namespace",
           code == 200 and (payload or {}).get("ok") is False
-          and "gateway-ui" in text and "home instance" in text,
+          and "gateway-ui" in text and "not an Apex surface" in text
+          and "home instance" not in text,
           "status=%s body=%s" % (code, text[:120]))
     code, _h, payload, text = client.post("/api/gateway/ui/update/apply", {"surely": "not at the door"})
     with open(mod.CONFIG_PATH, "rb") as f:
@@ -1292,6 +1297,116 @@ def main():
     check("10: the root face's config.js is stamped with the live version as well",
           code == 200 and rcv is not None and rcv.group(1) == live_ver,
           "status=%s root=%s live=%s" % (code, (rcv.group(1) if rcv else None), live_ver))
+
+    print("11: every surface at the door (v0.11.7e) — house data for every session, account state per session, the operator's acts through the seat branch, isolation the hard line")
+    # The operator link lands in the bench ROOT: A's sub is
+    # the sub the seat's Row Account link names, so A's door
+    # session IS the operator's; B stays a guest.
+    with open(mod.ROWACCOUNT_LINK_PATH, "w") as f:
+        json.dump({"sub": sub_a, "username": "alice.row"}, f)
+    code, _h, payload, text = client.get("/api/gateway/ui/github")
+    check("11: the operator's github surface is the seat's own payload (the identities block only the seat's builder carries)",
+          code == 200 and isinstance(payload, dict)
+          and "identities" in payload and "backupItems" in payload
+          and "home instance" not in text,
+          text[:140])
+    code, _h, payload_b, text_b = client_b.get("/api/gateway/ui/github")
+    check("11: a guest's github surface is the guest's own space record — signed out, no buckets, no seat login, the GitLab road named",
+          code == 200 and isinstance(payload_b, dict)
+          and payload_b.get("doorSpace") is True
+          and payload_b.get("signedIn") is False
+          and payload_b.get("login") == ""
+          and ((payload_b.get("identities") or {}).get("operator") or {}).get("buckets") is None
+          and "GitLab" in (((payload_b.get("identities") or {}).get("operator") or {}).get("scopesNote") or ""),
+          text_b[:140])
+    code, _h, _pa, text_wa = client.get("/api/gateway/ui/wire")
+    code, _h, _pb, text_wb = client_b.get("/api/gateway/ui/wire")
+    check("11: house surfaces serve the same house data to every session (the Wire reads identical for operator and guest)",
+          code == 200 and text_wa == text_wb and "home instance" not in text_wb,
+          "a=%s b=%s" % (text_wa[:80], text_wb[:80]))
+    for route11 in ("intel", "ctf", "bounties"):
+        c2, _h2, _p2, t2 = client_b.get("/api/gateway/ui/" + route11)
+        c3, _h3, _p3, t3 = client.get("/api/gateway/ui/" + route11)
+        check("11: the %s house surface answers a guest with the seat's own answer (parity — in this bench ROOT the module is absent, so the seat's unavailable answer is the truth on both sides)" % route11,
+              c2 == 200 and isinstance(_p2, dict) and t2 == t3
+              and "home instance" not in t2,
+              t2[:100])
+    code, _h, payload, text = client_b.post(
+        "/api/gateway/ui/cases/create",
+        {"name": "Bench Isolation Case", "client": "Bench",
+         "scope": "isolation proof"})
+    check("11: a guest's case act is answered BY NAME — this bridge holds no case store for a guest (the seat's account axis would resolve the key to the operator's own vault), and nothing is written",
+          (payload or {}).get("ok") is False
+          and "no case store for a guest account" in text,
+          text[:160])
+    code, _h, _pa, text_a = client.get("/api/gateway/ui/cases")
+    code, _h, payload_b, text_b = client_b.get("/api/gateway/ui/cases")
+    check("11: isolation — the guest's case list is the honest empty and the operator's list carries no trace of the guest's attempt",
+          payload_b == {"cases": []}
+          and "Bench Isolation Case" not in text_a
+          and "Bench Isolation Case" not in text_b,
+          "a=%s b=%s" % (text_a[:80], text_b[:80]))
+    code, _h, payload, text = client_b.get("/api/gateway/ui/notifications")
+    check("11: a guest's bell is its honest empty (no operator notifications served)",
+          payload == {"unread": 0, "items": []}, text[:100])
+    code, _h, payload, text = client_b.get("/api/gateway/ui/vault/list")
+    check("11: a guest's vault list is its honest empty (the seat's notes never served)",
+          isinstance(payload, dict) and payload.get("notes") == []
+          and payload.get("folders") == [], text[:100])
+    code, _h, payload, text = client_b.get("/api/gateway/ui/warroom")
+    check("11: an account with no War Room chair reads the room's honest empty — named, whole-shaped, no messages",
+          isinstance(payload, dict) and payload.get("ok") is False
+          and "no chair" in (payload.get("error") or "")
+          and payload.get("messages") == [], text[:140])
+    code, _h, payload, text = client.post(
+        "/api/gateway/ui/warroom/post",
+        {"text": "Bench §11: the operator posts from the door."})
+    check("11: the operator's War Room post lands from the door under the alex chair",
+          (payload or {}).get("ok") is True
+          and "operator posts from the door" in text
+          and '"author": "alex"' in text, text[:160])
+    with open(mod.CONFIG_PATH, "rb") as f:
+        cfg_before11 = f.read()
+    code, _h, payload, text = client_b.post("/api/gateway/ui/update/apply",
+                                            {"surely": "not at the door"})
+    with open(mod.CONFIG_PATH, "rb") as f:
+        cfg_after11 = f.read()
+    check("11: a guest's control act is refused BY NAME and the seat's config is byte-untouched",
+          (payload or {}).get("ok") is False and "gateway-ui" in text
+          and cfg_before11 == cfg_after11, text[:120])
+    code, _h, payload, text = client.post(
+        "/api/gateway/ui/github/settings", {"backup_repo": "bench-repo-11"})
+    check("11: the operator's github settings act runs through the seat branch itself (re-dispatch) and the stored choice stands",
+          (payload or {}).get("backupRepo") == "bench-repo-11",
+          text[:140])
+    code, _h, payload, text = client.post("/api/gateway/ui/voice/mic",
+                                          {"state": "on"})
+    check("11: voice acts answer the named Chapter 101 hold for every door session",
+          (payload or {}).get("ok") is False
+          and "Chapter 101" in text, text[:140])
+    code, _h, payload, text = client_b.post("/api/gateway/ui/seat/code",
+                                            {"account": "ciel", "act": "show"})
+    check("11: the seat family stays seat-bound at the door — no seat code is shown to any door session",
+          (payload or {}).get("ok") is False
+          and "home seat" in text and "doorCode" not in text,
+          text[:140])
+    code, _h, payload, text = client.get(
+        "/api/gateway/ui/nope-not-a-surface")
+    check("11: an unknown route answers the plain named not-found",
+          (payload or {}).get("ok") is False
+          and "not an Apex surface" in text, text[:120])
+    scan11 = []
+    for cl11 in (client, client_b):
+        for route11 in ("wire", "intel", "ctf", "bounties", "github",
+                        "rowaccount", "notifications", "cases", "day",
+                        "rowsown", "warroom", "vault/list", "sync",
+                        "push/state", "chat/route", "voice",
+                        "seraph/state", "persona/context-weight"):
+            c2, _h2, _p2, t2 = cl11.get("/api/gateway/ui/" + route11)
+            if "home instance" in t2 or "does not exist at the door" in t2:
+                scan11.append(route11)
+    check("11: the retired refusal text appears in NO namespace answer, for either session",
+          not scan11, "hits=%s" % scan11)
 
     stub.shutdown()
     srv.shutdown()
