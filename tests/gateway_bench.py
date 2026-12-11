@@ -54,7 +54,25 @@ Cases (the bake's acceptance gates):
      /gateway/signin action, both mode lines, no
      credential field); an unreachable issuer renders
      the named error state on the screen; a signed-in
-     visitor sees their room, never the login screen.
+     visitor never sees the login screen (v0.11.4e: the
+     door redirects them into Apex, section 9).
+  9. Apex behind the door (v0.11.4e, slate Item 3):
+     the signed-in redirect into /gateway/app; the real
+     dashboard shell served through the mount (marker,
+     the visitor's own name, the door's sign-out, the
+     mobile cascade); every served script rewritten
+     into the scoped namespace with no unrewritten API
+     literal surviving; the asset jail; the scoped
+     status (the account under its gateway label, no
+     seat facts); a UI-protocol chat turn in each mode
+     (NDJSON final frame; the turn in the door record);
+     the UI chats store (seeded from the door
+     conversation, sync round-trip, tombstoned delete);
+     the persona round-trip (Soul writes the active
+     shard; the switch gate's refusal by name inside
+     the namespace); out-of-surface refusals named, the
+     seat config untouched by them; and cross-account
+     isolation across the whole namespace.
 
 Contract ambiguities the bench does NOT silently settle
 (it accepts any answer inside the contract's words and
@@ -602,11 +620,12 @@ def main():
     check("2: the stub saw exactly one PKCE-verified token exchange for A",
           len([t for t in STUB["token_posts"] if t.get("code") == ACCOUNTS["A"]["code"]]) == 1,
           "posts=%d" % len(STUB["token_posts"]))
-    code, _h, _p, text = client.get("/gateway")
-    check("2: GET /gateway answers the door page", code == 200 and "gateway" in text.lower(),
-          "status=%s" % code)
-    check("8: a signed-in visitor does NOT see the login screen (their own room instead)",
-          "Talk to Navi" in text and "Sign in with your Row account" not in text
+    code, hdrs, _p, text = client.get("/gateway")
+    check("2: signed-in GET /gateway redirects into Apex at the mount (v0.11.4e)",
+          code == 302 and any("/gateway/app" in loc for loc in hdrs.get("location", [])),
+          "status=%s location=%s" % (code, hdrs.get("location")))
+    check("8: a signed-in visitor does NOT see the login screen (the door sends them into Apex instead)",
+          code == 302 and "Sign in with your Row account" not in text
           and "How the link answers" not in text,
           "status=%s" % code)
     code, _h, payload, text = client.get("/api/gateway/status")
@@ -926,6 +945,218 @@ def main():
     check("7: a forged cookie refuses by name",
           refused_named(code, payload, text, "gateway", "session", "sign"),
           "status=%s body=%s" % (code, text[:100]))
+
+    print("9: Apex behind the door — the mount, the namespace, both modes (v0.11.4e)")
+    # The mount serves the REAL app tree: stage the repo's
+    # app/ and assets/ into the isolated ROOT (the bench's
+    # module copy stands alone until now — the seat benches
+    # never ask it for a file).
+    repo_dir = os.path.dirname(src)
+    for tree in ("app", "assets"):
+        dst = os.path.join(tmp, tree)
+        if not os.path.exists(dst):
+            shutil.copytree(os.path.join(repo_dir, tree), dst)
+    UI_CHAT_A = "UI-CHAT-MARKER-A-41d"
+    UI_CHAT_B = "UI-CHAT-MARKER-B-87e"
+    UI_SYNC = "UI-SYNC-MARKER-2b9"
+    DOOR_SOUL = "DOOR-SOUL-MARKER-5c1"
+    DOOR_MEMORY = "DOOR-MEMORY-MARKER-6d2"
+    ev = []
+    ok = door_signin(client, stub_port, "A", ev)
+    check("9: A signs in again for the Apex round", ok, " | ".join(ev))
+    ev = []
+    ok = door_signin(client_b, stub_port, "B", ev)
+    check("9: B signs in again for the Apex round", ok, " | ".join(ev))
+    code, hdrs, _p, text = client.get("/gateway/app")
+    shell = text
+    check("9: GET /gateway/app serves the real dashboard shell (app root, view root, its script cascade)",
+          code == 200 and 'id="app"' in shell and 'id="view-root"' in shell
+          and 'src="js/config.js"' in shell and 'src="js/boot.js"' in shell,
+          "status=%s" % code)
+    check("9: the served shell carries the gateway marker naming A's account and the door's sign-out",
+          "window.NAVI_GATEWAY" in shell and "alice.row" in shell
+          and "gw-signout" in shell and "/gateway/signout" in shell
+          and "through the PeT door" in shell)
+    check("9: the shell greets the visitor by their own name (the baked operatorName is the session's)",
+          '"operatorName":"Alice Row"' in shell)
+    check("9: the shell carries the dashboard's own mobile shape (viewport meta + the small-screens cascade)",
+          "width=device-width" in shell and "css/small-screens.css" in shell)
+    import re as _re
+    js_names = _re.findall(r'src="js/([a-z0-9-]+)\.js"', shell)
+    bad_literals = []
+    rewritten = 0
+    for nm in js_names:
+        c2, _h2, _p2, t2 = client.get("/gateway/app/js/%s.js" % nm)
+        if c2 != 200:
+            bad_literals.append("%s.js status %s" % (nm, c2))
+            continue
+        bad_literals += ["%s.js: %s" % (nm, m) for m in
+                         _re.findall(r'["\'`]/api/(?!gateway/ui/)', t2)]
+        rewritten += t2.count("/api/gateway/ui/")
+    check("9: every served script is rewritten into the scoped namespace — no unrewritten API literal survives",
+          not bad_literals and len(js_names) >= 40,
+          "files=%d bad=%s" % (len(js_names), bad_literals[:3]))
+    check("9: the rewrite actually re-points the dashboard's calls (a real count, not a token one)",
+          rewritten > 100, "rewritten=%d" % rewritten)
+    c2, _h2, _p2, t2 = client.get("/gateway/app/css/frame.css")
+    check("9: the mount serves the dashboard's stylesheets", c2 == 200 and "nav" in t2,
+          "status=%s" % c2)
+    c2, _h2, _p2, t2 = client.get("/gateway/app/js/../../bridge.py")
+    check("9: a climb out of the app tree is refused (404, nothing served)",
+          c2 == 404 and "BRIDGE_BUILD" not in t2, "status=%s" % c2)
+    c2, _h2, _p2, t2 = client.get("/gateway/app/config/gateway/sessions.json")
+    check("9: the mount serves no config or session file by any path",
+          c2 == 404 and "1001" not in t2, "status=%s" % c2)
+    anon9 = Client(port)
+    c2, hdrs2, _p2, _t2 = anon9.get("/gateway/app")
+    locs = hdrs2.get("location", [])
+    check("9: the mount bounces a stranger to the door page (the login screen's own door)",
+          c2 == 302 and any(loc == "/gateway" for loc in locs),
+          "status=%s location=%s" % (c2, locs))
+    forged9 = Client(port)
+    c2, _h2, _p2, t2 = forged9.get("/api/gateway/ui/status",
+                                   raw_cookies="apex_gateway_session=forged-token-xyz")
+    check("9: the namespace's session gate refuses a forged cookie by name",
+          refused_named(c2, _p2, t2, "gateway", "session"),
+          "status=%s body=%s" % (c2, t2[:80]))
+    code, _h, payload, text = client.get("/api/gateway/ui/status")
+    seat = (payload or {}).get("seat") or {}
+    gw = (payload or {}).get("gateway") or {}
+    check("9: the scoped status names A under the gateway seat label, with the real build stamps",
+          seat.get("account") == "gateway:" + sub_a
+          and (payload or {}).get("bridge") == getattr(mod, "BRIDGE_BUILD", None)
+          and gw.get("mode") == "home-online",
+          text[:160])
+    check("9: the scoped status carries none of the mothership operator's seat facts",
+          "sudo" not in (payload or {}) and "updaterChannel" not in (payload or {})
+          and seat.get("account") != "operator",
+          "keys=%s" % sorted((payload or {}).keys()))
+    code, _h, payload, text = client.get("/api/gateway/ui/chats")
+    chats_list = (payload or {}).get("chats") or []
+    door_chat = next((c for c in chats_list if str(c.get("id")) == "door"), None)
+    check("9: the UI chats store is seeded from the door conversation (the §3 turn is its first talk)",
+          door_chat is not None and CHAT_MARKER in json.dumps(door_chat),
+          text[:140])
+    code, hdrs, _p, text = client.post("/api/gateway/ui/chat",
+                                       {"messages": [{"role": "user", "content": UI_CHAT_A + " — through Apex?"}],
+                                        "chatId": "door", "stream": True})
+    frames = []
+    for line in text.splitlines():
+        try:
+            frames.append(json.loads(line))
+        except Exception:
+            pass
+    final = next((f for f in frames if f.get("frame") == "final"), None)
+    reply_a = ((final or {}).get("payload") or {}).get("reply") or ""
+    check("9: the UI chat turn streams the dashboard's protocol (working frames, one final frame)",
+          "x-ndjson" in " ".join(hdrs.get("content-type", []))
+          and any(f.get("frame") == "working" for f in frames) and final is not None,
+          "frames=%s" % [f.get("frame") for f in frames][:5])
+    check("9: routed mode — the home Navi answers the UI turn (borrow stub), the mode named on the answer",
+          HOME_REPLY in reply_a
+          and ((final or {}).get("payload") or {}).get("gateway", {}).get("mode") == "home-online",
+          "reply=%s" % reply_a[:80])
+    chats_disk = read_json(os.path.join(sdir_a, "chats.json")) or {}
+    check("9: the UI turn is appended to A's door conversation on disk",
+          UI_CHAT_A in json.dumps(chats_disk) and (HOME_REPLY in json.dumps(chats_disk)),
+          json.dumps(chats_disk)[:120])
+    sdir_b = space_dir(tmp, sub_b)
+    code, hdrs, _p, text = client_b.post("/api/gateway/ui/chat",
+                                         {"messages": [{"role": "user", "content": UI_CHAT_B + " — held at the door?"}],
+                                          "chatId": "door", "stream": True})
+    frames = []
+    for line in text.splitlines():
+        try:
+            frames.append(json.loads(line))
+        except Exception:
+            pass
+    final = next((f for f in frames if f.get("frame") == "final"), None)
+    reply_b = ((final or {}).get("payload") or {}).get("reply") or ""
+    check("9: held mode — the server Navi answers B's UI turn, the mode named home-offline",
+          SERVER_REPLY in reply_b
+          and ((final or {}).get("payload") or {}).get("gateway", {}).get("mode") == "home-offline",
+          "reply=%s" % reply_b[:80])
+    chats_b = read_json(os.path.join(sdir_b, "chats.json")) or {}
+    check("9: B's UI turn is in B's own door conversation (and only B's)",
+          UI_CHAT_B in json.dumps(chats_b) and UI_CHAT_B not in json.dumps(chats_disk))
+    code, _h, payload, text = client.post("/api/gateway/ui/chats/sync",
+                                          {"chats": [{"id": "bench-ui-1", "title": "Bench UI Chat",
+                                                      "messages": [{"who": "YOU", "text": UI_SYNC, "ts": 1}],
+                                                      "createdAt": 1, "updatedAt": 2}],
+                                           "uploads": []})
+    code, _h, payload, text = client.get("/api/gateway/ui/chats")
+    uichats_disk = read_json(os.path.join(sdir_a, "uichats.json")) or {}
+    check("9: the UI chats write-through lands in the space store and reads back",
+          UI_SYNC in text and UI_SYNC in json.dumps(uichats_disk),
+          "disk=%s" % json.dumps(uichats_disk)[:120])
+    held_hits = tree_text_hits(os.path.join(sdir_a, "held"), UI_SYNC, skip=())
+    check("9: the UI chats are staged for sync-home (sync/gateway-uichats.json in the held set)",
+          any("gateway-uichats" in h for h in held_hits), ",".join(held_hits))
+    client.post("/api/gateway/ui/chats/delete", {"id": "bench-ui-1"})
+    code, _h, payload, text = client.get("/api/gateway/ui/chats")
+    gone_once = UI_SYNC not in text
+    client.post("/api/gateway/ui/chats/sync",
+                {"chats": [{"id": "bench-ui-1", "title": "Bench UI Chat",
+                            "messages": [{"who": "YOU", "text": UI_SYNC, "ts": 1}],
+                            "createdAt": 1, "updatedAt": 2}], "uploads": []})
+    code, _h, payload, text = client.get("/api/gateway/ui/chats")
+    check("9: a deleted chat stays deleted — the tombstone refuses its return at the same stamp",
+          gone_once and UI_SYNC not in text)
+    code, _h, payload, text = client.post("/api/gateway/ui/persona",
+                                          {"soul": DOOR_SOUL, "memory": DOOR_MEMORY})
+    code, _h, payload, text = client.get("/api/gateway/ui/persona")
+    persona_disk = read_json(os.path.join(sdir_a, "persona.json")) or {}
+    check("9: the persona round-trip — Soul + Memory read back as saved",
+          (payload or {}).get("soul") == DOOR_SOUL
+          and (payload or {}).get("memory") == DOOR_MEMORY,
+          text[:120])
+    check("9: the Soul save wrote the ACTIVE shard's text; Memory stands in the persona record",
+          ((persona_disk.get("shards") or {}).get("Bench Shard One") or {}).get("text") == DOOR_SOUL
+          and persona_disk.get("memory") == DOOR_MEMORY,
+          json.dumps(persona_disk)[:160])
+    code, _h, payload, text = client.post("/api/gateway/ui/shards/apply", {"slug": "No Such Shard"})
+    code2, _h, payload2, text2 = client.get("/api/gateway/ui/shards")
+    check("9: the switch gate inside the namespace — an unknown shard refused BY NAME, the active unmoved",
+          (payload or {}).get("ok") is False and "No Such Shard" in text
+          and (payload2 or {}).get("active") == "Bench Shard One",
+          "apply=%s shards=%s" % (text[:100], text2[:100]))
+    code, _h, payload, text = client.post("/api/gateway/ui/shards/apply", {"slug": "Bench Shard Two"})
+    code, _h, payload, text = client.get("/api/gateway/ui/shards")
+    check("9: a real shard switch lands — exactly one active, both shards listed",
+          (payload or {}).get("active") == "Bench Shard Two"
+          and "Bench Shard One" in text and "Bench Shard Two" in text,
+          text[:140])
+    with open(mod.CONFIG_PATH, "rb") as f:
+        cfg_before = f.read()
+    code, _h, payload, text = client.get("/api/gateway/ui/shell")
+    check("9: an out-of-surface read is refused BY NAME (200, ok: false, the door's surfaces named)",
+          code == 200 and (payload or {}).get("ok") is False
+          and "gateway-ui" in text and "home instance" in text,
+          "status=%s body=%s" % (code, text[:120]))
+    code, _h, payload, text = client.post("/api/gateway/ui/update/apply", {"surely": "not at the door"})
+    with open(mod.CONFIG_PATH, "rb") as f:
+        cfg_after = f.read()
+    check("9: an out-of-surface write is refused BY NAME and the seat's config is byte-untouched by it",
+          (payload or {}).get("ok") is False and "gateway-ui" in text
+          and cfg_before == cfg_after,
+          "status=%s body=%s" % (code, text[:100]))
+    a_before9 = tree_bytes(sdir_a)
+    leaks9 = []
+    for path in ("/api/gateway/ui/chats", "/api/gateway/ui/persona",
+                 "/api/gateway/ui/status", "/api/gateway/ui/held",
+                 "/api/gateway/ui/shards", "/api/gateway/ui/profile"):
+        c2, _h2, _p2, t2 = client_b.get(path)
+        for marker in (UI_SYNC, UI_CHAT_A, DOOR_SOUL, DOOR_MEMORY, NOTE_MARKER, "Alice Row"):
+            if marker in t2:
+                leaks9.append("%s leaked %s" % (path, marker))
+    code, _h, payload, text = client_b.get("/api/gateway/ui/status")
+    check("9: B's namespace reads are B's own — no A content by any scoped route",
+          not leaks9 and ((payload or {}).get("seat") or {}).get("account") == "gateway:" + sub_b,
+          "; ".join(leaks9))
+    a_after9 = tree_bytes(sdir_a)
+    check("9: A's space files are byte-identical before/after B's namespace battery",
+          a_before9 == a_after9,
+          "changed=%s" % [k for k in a_before9 if a_before9.get(k) != a_after9.get(k)][:4])
 
     stub.shutdown()
     srv.shutdown()
