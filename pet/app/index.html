@@ -53,13 +53,21 @@
     <div style="display:flex;gap:8px;align-items:center"><h2 id="chat-title" style="flex:1">Chat</h2>
       <button id="chat-list-btn" type="button" aria-label="Open chat list"><img class="glyph" src="icons/chat.svg" alt=""> Chats</button>
       <button id="call-btn" type="button" aria-label="Start a call with Navi">Call</button></div>
-    <!-- Presence strip: Navi's status + music, up top under the header (Alex, 2026-12-11 field ruling) -->
-    <div class="presence-strip" id="presence-strip"><img class="glyph" src="icons/navi.svg" alt=""><span class="grow" id="presence-line"></span><span id="presence-music"></span></div>
+    <!-- Chat peer header: her portrait, her live-state dot, her name,
+         her proper status, her music — a social-media chat header
+         (Alex, 2026-12-11 field rulings; replaces the plain strip). -->
+    <div class="presence-strip" id="presence-strip">
+      <span class="avatar-wrap"><img class="peer-avatar" id="presence-avatar" src="icons/navi-portrait.jpg" alt="Navi"><span class="status-dot" id="presence-dot" role="status" aria-label="Navi's live state"></span></span>
+      <span class="peer-lines">
+        <span class="peer-name">Navi</span>
+        <span class="peer-status" id="presence-line"></span>
+        <span class="peer-music" id="presence-music"></span>
+      </span>
+    </div>
     <p id="chat-err" class="err" role="alert"></p>
     <div id="turns"></div>
     <div class="composer">
       <textarea id="composer-text" aria-label="Message Navi" placeholder="Message Navi…" enterkeyhint="send"></textarea>
-      <button id="ptt-btn" type="button" aria-label="Push to talk — hold to talk">Hold to talk</button>
       <button id="send-btn" class="act" type="button" aria-label="Send message">Send</button>
     </div>
   </section>

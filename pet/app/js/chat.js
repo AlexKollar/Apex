@@ -94,9 +94,6 @@ document.addEventListener('DOMContentLoaded', function(){
   });
   document.getElementById('chat-list-btn').addEventListener('click', function(){ PET.loadChatList(); PET.openSheet('sheet-chats'); });
   document.getElementById('new-chat-btn').addEventListener('click', function(){ PET.post('/api/chats',{}).then(function(r){ PET.closeSheets(); PET.openChat(r.chat.id); }); });
-  var ptt=document.getElementById('ptt-btn');
-  ptt.addEventListener('pointerdown', function(e){ e.preventDefault(); ptt.textContent='Listening…'; PET.pttStart(); });
-  ['pointerup','pointerleave','pointercancel'].forEach(function(ev){ ptt.addEventListener(ev, function(){ ptt.textContent='Hold to talk'; PET.pttStop(); }); });
   document.getElementById('call-btn').addEventListener('click', function(){ document.getElementById('call').classList.add('on'); document.getElementById('call-name').textContent='Navi'; document.getElementById('call-status').textContent='Connected'; });
   document.getElementById('end-call-btn').addEventListener('click', function(){ document.getElementById('call').classList.remove('on'); });
   document.getElementById('call-ptt').addEventListener('pointerdown', function(e){ e.preventDefault(); PET.pttStart(); });

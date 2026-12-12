@@ -28,11 +28,21 @@ PET.refreshPill = function(){
     var route=(PET.state.session && PET.state.session.route)||'';
     if(route==='home' || (p.engine && p.engine.state==='remote')){ pill.className='pill home'; label.textContent='Home'; img.src='icons/conn-routed-home.svg'; }
     else { pill.className='pill'; label.textContent='Here'; img.src='icons/conn-here.svg'; }
-  }).catch(function(){ pill.className='pill off'; label.textContent='Offline'; img.src='icons/conn-offline.svg'; });
+  }).catch(function(){ pill.className='pill off'; label.textContent='Offline'; img.src='icons/conn-offline.svg'; var d=document.getElementById('presence-dot'); if(d){ d.classList.remove('live'); d.title='Navi is not reachable right now.'; } });
 };
 PET.renderPresenceStrip = function(){
   var p=PET.state.presence; if(!p) return;
   var el=document.getElementById('presence-line'); if(el) el.textContent = p.status||'';
+  /* The dot is honest: it lights only when the presence payload —
+     composed from the engine health this bridge just read — says
+     the engine is serving. Anything else leaves it hollow. */
+  var dot=document.getElementById('presence-dot');
+  if(dot){
+    var live = !!(p.engine && p.engine.state==='serving');
+    dot.classList.toggle('live', live);
+    dot.title = live ? 'Navi is live — the house engine is answering.'
+                     : 'Navi is not reachable right now.';
+  }
   var m=document.getElementById('presence-music');
   if(m){ m.textContent = p.music ? ((p.music.playing?'♪ ':'')+p.music.title+' — '+p.music.artist) : ''; }
 };

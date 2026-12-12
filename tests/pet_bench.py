@@ -634,7 +634,35 @@ def main():
     check("Sync now sits inside the sync card",
           'id="sync-body"' in sync_sec and 'id="sync-run"' in sync_sec)
     check("the service worker rolls the shell cache forward",
-          "pet-shell-v2" in sw_js)
+          "pet-shell-v3" in sw_js)
+    # == 10b. chat peer header + composer trim (Alex, 2026-12-11) ====
+    # The Hold-to-talk button leaves the composer (the call surface
+    # keeps its own), and the strip becomes a social-chat header:
+    # her portrait, an honest live dot, her name, her proper status,
+    # her music — same data, social form.
+    print("== chat peer header")
+    shell_js = read_app(os.path.join("js", "shell.js"))
+    check("the composer carries no hold-to-talk button",
+          'id="ptt-btn"' not in html and "ptt-btn" not in chat_js)
+    check("the call surface keeps its own hold-to-talk",
+          'id="call-ptt"' in html and "call-ptt" in chat_js)
+    check("the chat header shows her portrait with a status dot",
+          'id="presence-avatar"' in chat_sec
+          and "icons/navi-portrait.jpg" in chat_sec
+          and 'id="presence-dot"' in chat_sec)
+    check("her portrait ships in the app tree",
+          os.path.exists(os.path.join(app, "icons", "navi-portrait.jpg")))
+    check("the portrait rides the service worker shell cache",
+          "icons/navi-portrait.jpg" in sw_js)
+    check("her name heads the header; her music stays inside it",
+          ">Navi<" in chat_sec and 'id="presence-music"' in chat_sec
+          and chat_sec.index('id="presence-music"')
+          < chat_sec.index('id="turns"'))
+    check("the header status is her live status text",
+          "presence-line" in shell_js and "p.status" in shell_js)
+    check("the dot derives from the engine state she just reported",
+          "presence-dot" in shell_js
+          and "state==='serving'" in shell_js.replace(" ", ""))
 
     urllib.request.urlopen = real_urlopen
     stub.shutdown()
