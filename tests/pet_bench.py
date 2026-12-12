@@ -28,8 +28,19 @@ GitLab / GitHub. Proves, in order:
       Wire item cards with clean CVE composition, the in-app
       reader over the seat's extraction doors (Workstreams A–C)
   12. the Nocturne Row view as Apex stands it: two tabs
-      (Dispatches / Podcast), dispatches in the reader, Row's Own
-      as its own view, the podcast's one-player law (Workstream D)
+      (Dispatches / Podcast), dispatches in the reader, the
+      podcast's one-player law (Workstream D) — and Navi's Feed
+      (her OnlyNavi posts, from the site's own post blob) in
+      place of the old Row's Own surface, whose data path still
+      answers, unsurfaced (Alex, 2026-12-11)
+  13. the whole casework suite, ported: Case Files (manifest,
+      findings with the review law, the registers, evidence
+      under its custody register, timeline, wire matches,
+      report, the open case, the case chat, the shelf, the
+      draft swipe), the Dossier kit (the seat's engine,
+      extracted), the Vault's full acts — all in the account's
+      own stores, plus the seat->PET migration, benched on a
+      fabricated seat (Alex, 2026-12-11)
 """
 
 import hashlib
@@ -388,8 +399,35 @@ def main():
                                  "of the musing."}]}},
     }
 
+    # Navi's Feed fixture: a stand-in OnlyNavi page carrying its
+    # post blob the way the live site does (AV_BLOB, base64 JSON):
+    # one photo post with comments, one text post, and the locked
+    # teaser that must never render as a post.
+    import base64 as _b64
+    _feed_blob = _b64.b64encode(json.dumps({"posts": [
+        {"type": "image", "src": "media/benchpost.jpg",
+         "thumb": "media/thumbs/benchpost-480.jpg",
+         "when": "today · 20:42", "ts": 1797039720000,
+         "text": "Bench rooftop caption.",
+         "vision": "Bench vision text.", "set": "street patrol",
+         "comments": [
+             {"from": "node_002 · Neon Drip",
+              "text": "Bench comment one."},
+             {"from": "Ciel", "text": "Bench comment two."}]},
+        {"type": "text", "when": "today · 21:20",
+         "ts": 1796955600000, "text": "Bench night close musing.",
+         "comments": [{"from": "node_001 · Neo-Arcadia",
+                       "text": "Bench node reply."}]},
+        {"type": "locked", "when": "the locked shelf",
+         "text": "Bench locked teaser."},
+    ]}).encode()).decode()
+    FEED_PAGE = ("<html><head><script>var AV_BLOB='" + _feed_blob
+                 + "';</script></head><body>bench</body></html>")
+
     def shim(req, timeout=None):
         url = req.full_url if hasattr(req, "full_url") else str(req)
+        if url.startswith("https://onlynavi.fans"):
+            return Resp(FEED_PAGE.encode(), "text/html")
         if "/api/gateway/ui/" in url:
             rest = url.split("/api/gateway/ui/", 1)[1]
             rname = rest.split("?", 1)[0].strip("/")
@@ -725,7 +763,7 @@ def main():
     check("Sync now sits inside the sync card",
           'id="sync-body"' in sync_sec and 'id="sync-run"' in sync_sec)
     check("the service worker rolls the shell cache forward",
-          "pet-shell-v8" in sw_js)
+          "pet-shell-v11" in sw_js)
     # == 10b. chat peer header + composer trim (Alex, 2026-12-11) ====
     # The Hold-to-talk button leaves the composer (the call surface
     # keeps its own), and the strip becomes a social-chat header:
@@ -1050,10 +1088,11 @@ def main():
     check("chat-manager rows carry delete buttons + inline confirm",
           "chatrow" in chat_js and "/delete'" in chat_js
           and "Delete" in chat_js)
+    _wirecard = views_js.split("PET.openReader")[0]
     check("Wire items render as item cards with a reader Open button",
           "itemcard" in views_js and "openReader" in views_js
           and "Open source" not in views_js
-          and "severity" not in views_js)
+          and "severity" not in _wirecard)
     check("the reader is a full-screen sheet in the shell",
           'id="sheet-reader"' in html and 'id="reader-body"' in html
           and "Open the full article" in views_js
@@ -1066,8 +1105,15 @@ def main():
           'data-rowtab="dispatches"' in row_sec
           and 'data-rowtab="podcast"' in row_sec
           and 'role="tablist"' in row_sec)
-    check("Row's Own stands as its own view, as in Apex",
-          'id="view-rowsown"' in html and 'data-goto="rowsown"' in html)
+    check("Navi's Feed stands where Row's Own stood",
+          'id="view-navifeed"' in html
+          and 'data-goto="navifeed"' in html
+          and "Navi's Feed" in html
+          and 'id="view-rowsown"' not in html
+          and 'data-goto="rowsown"' not in html)
+    check("the photo viewer sheet rides the shell",
+          'id="sheet-viewer"' in html and 'id="viewer-img"' in html
+          and "openImageViewer" in views_js)
     st, rowdoc = call(router, "GET", "/api/row", ck_a2)
     d0 = (rowdoc.get("dispatches") or [{}])[0]
     check("a dispatch carries the URL its reader door vouches for",
@@ -1075,9 +1121,34 @@ def main():
           == "https://nocturnerow.com/notes/bench-dispatch/"
           and d0.get("title") == "All the Bench", d0)
     o0 = (rowdoc.get("own") or [{}])[0]
-    check("Row's Own posts ride the feed's posts, text and all",
+    check("the rowsown data path still answers, unsurfaced",
           o0.get("key") == "benchpost1"
           and "Second paragraph" in (o0.get("text") or ""), o0)
+    # -- Navi's Feed: her posts from the site's own blob ---------
+    st, feed = call(router, "GET", "/api/feed", ck_a2)
+    fps = feed.get("posts") or []
+    check("Navi's Feed answers with her posts, newest first",
+          st == 200 and feed.get("ok") is True and len(fps) == 2
+          and fps[0].get("type") == "image"
+          and (fps[0].get("ts") or 0) > (fps[1].get("ts") or 0),
+          feed)
+    check("a photo post carries its media absolutized, thumb + full",
+          fps[0].get("image")
+          == "https://onlynavi.fans/media/benchpost.jpg"
+          and fps[0].get("thumb")
+          == "https://onlynavi.fans/media/thumbs/benchpost-480.jpg",
+          fps[:1])
+    check("a feed post carries its caption and its comments",
+          fps[0].get("text") == "Bench rooftop caption."
+          and len(fps[0].get("comments") or []) == 2
+          and (fps[0]["comments"][1].get("from") == "Ciel"),
+          fps[:1])
+    check("the locked teaser is a door, not a feed post",
+          feed.get("total") == 2
+          and all(p.get("type") != "locked" for p in fps), feed)
+    st, _anon = call(router, "GET", "/api/feed", "")
+    check("the feed route is account-gated like the house routes",
+          st == 401, st)
     st, dart = call(router, "GET", "/api/row/article", ck_a2,
                     query={"url": ["https://nocturnerow.com/notes/"
                                    "bench-dispatch/"]})
@@ -1103,6 +1174,328 @@ def main():
           "kind:'dispatch'" in views_js.replace(" ", "")
           and "sheet-article" not in html
           and "openArticle" not in views_js)
+
+    # == 13. the whole casework suite ============================
+    print("== casework suite, whole")
+    import base64 as _b64
+    from pet import migrate_casework as _mig
+    # §1's sessions have been revoked by the rounds between
+    # (sign-out and device legs) — §13 mints its own.
+    ck_a = "pet_session=" + ctx.sessions.mint(a, "bench-a13")
+    ck_b = "pet_session=" + ctx.sessions.mint(b, "bench-b13")
+    # -- Case Files: create with the full manifest ---------------
+    st, made = call(router, "POST", "/api/cases/create", ck_a, {
+        "name": "Bench Cold Relic", "client": "Bench Client",
+        "scope": "external, one host",
+        "fields": {"summary": "A bench case, fully dressed.",
+                   "type": "investigation", "priority": "high",
+                   "tags": "bench, cold", "sensitive": True}})
+    bcase = made.get("case") or {}
+    slug = bcase.get("slug") or ""
+    check("a case is born with the seat's manifest fields",
+          st == 200 and made.get("ok") is True
+          and bcase.get("client") == "Bench Client"
+          and bcase.get("priority") == "high"
+          and bcase.get("tags") == ["bench", "cold"]
+          and bcase.get("sensitive") is True, made)
+    # -- findings + the review law -------------------------------
+    call(router, "POST", "/api/cases/file", ck_a, {
+        "case": slug, "kind": "finding", "title": "Expired TLS",
+        "body": "The portal certificate lapsed.", "severity": "high"})
+    call(router, "POST", "/api/cases/file", ck_a, {
+        "case": slug, "kind": "finding", "title": "Navi lead",
+        "body": "She spotted a lead.", "severity": "low",
+        "author": "navi"})
+    call(router, "POST", "/api/cases/file", ck_a, {
+        "case": slug, "kind": "finding", "title": "Internal note",
+        "body": "withheld-body-13", "severity": "info",
+        "internal": True})
+    st, det = call(router, "GET", "/api/cases/" + slug, ck_a)
+    dc = det.get("case") or {}
+    check("findings land with the seat's states (hers are leads)",
+          len(dc.get("findings") or []) == 3
+          and dc.get("unverified") == 1
+          and [f for f in dc["findings"]
+               if f["title"] == "Navi lead"][0]["state"] == "lead", dc)
+    lead = [f for f in dc["findings"] if f["title"] == "Navi lead"][0]
+    st, rev = call(router, "POST", "/api/cases/review", ck_a, {
+        "case": slug, "register": "findings", "key": lead["file"],
+        "action": "promote"})
+    check("a lead promotes to confirmed on review",
+          (rev.get("case") or {}).get("unverified") == 0, rev)
+    # -- registers ------------------------------------------------
+    st, reg = call(router, "POST", "/api/cases/register", ck_a, {
+        "case": slug, "register": "observables",
+        "heading": "203.0.113.7", "fields": {"kind": "ip"},
+        "body": "seen in the portal log"})
+    call(router, "POST", "/api/cases/register", ck_a, {
+        "case": slug, "register": "entities",
+        "heading": "Bench Person", "fields": {"type": "person",
+        "role": "witness"}, "body": ""})
+    call(router, "POST", "/api/cases/register", ck_a, {
+        "case": slug, "register": "tasks",
+        "heading": "Pull the mailbox audit log", "fields": {},
+        "body": ""})
+    st, reg = call(router, "GET", "/api/cases/" + slug, ck_a)
+    dc = (reg.get("case") or {})
+    check("the registers fill (entities / observables / tasks)",
+          len(dc.get("observables") or []) == 1
+          and len(dc.get("entities") or []) == 1
+          and len(dc.get("tasks") or []) == 1
+          and dc.get("tasksOpen") == 1, dc)
+    task = dc["tasks"][0]
+    st, rev = call(router, "POST", "/api/cases/review", ck_a, {
+        "case": slug, "register": "tasks", "key": task["key"],
+        "action": "done"})
+    check("a task checks off",
+          (rev.get("case") or {}).get("tasksOpen") == 0, rev)
+    # -- evidence under its custody register ----------------------
+    raw = b"bench evidence bytes"
+    st, ev = call(router, "POST", "/api/cases/evidence", ck_a, {
+        "case": slug, "name": "capture.bin",
+        "dataBase64": _b64.b64encode(raw).decode(),
+        "description": "a bench capture", "acquired": "bench",
+        "custody": "bench hands"})
+    check("evidence files land hashed in the custody register",
+          st == 200 and (ev.get("evidence") or {}).get("sha256")
+          == hashlib.sha256(raw).hexdigest(), ev)
+    st, got = call(router, "GET", "/api/cases/evidence-file", ck_a,
+                   query={"case": [slug], "name": ["capture.bin"]})
+    got_bytes = got[0] if isinstance(got, tuple) else None
+    check("the evidence file reads back byte-for-byte",
+          got_bytes == raw, type(got))
+    # -- timeline + notes ------------------------------------------
+    call(router, "POST", "/api/cases/timeline", ck_a, {
+        "case": slug, "title": "Kickoff", "body": "It began."})
+    st, noted = call(router, "POST", "/api/cases/" + slug + "/notes",
+                     ck_a, {"text": "a bench note"})
+    dc = noted.get("case") or {}
+    check("timeline and notes land on the case",
+          len(dc.get("timeline") or []) == 1
+          and len(dc.get("notesLog") or []) == 1, dc)
+    # -- the report withholds and counts ---------------------------
+    st, rep = call(router, "POST", "/api/cases/report", ck_a,
+                   {"case": slug})
+    check("the report exports, internal withheld and counted",
+          st == 200 and rep.get("withheld") == 1
+          and "Expired TLS" in (rep.get("report") or "")
+          and "withheld-body-13" not in (rep.get("report") or ""),
+          rep)
+    # -- delete a finding: the custody record keeps the line -------
+    tls = [f for f in dc["findings"]
+           if f["title"] == "Expired TLS"][0]
+    st, dele = call(router, "POST", "/api/cases/delete-finding",
+                    ck_a, {"case": slug, "file": tls["file"],
+                           "reason": "bench cleanup"})
+    dc = dele.get("case") or {}
+    check("a finding deletes and the custody line stands",
+          len(dc.get("findings") or []) == 2
+          and any("Expired TLS" in (n.get("line") or "")
+                  for n in dc.get("custody") or []), dc)
+    # -- the shelf ---------------------------------------------------
+    call(router, "POST", "/api/cases/shelf", ck_a, {
+        "case": slug, "act": "add",
+        "card": {"title": "Shelf card", "text": "kept"}})
+    st, shelf = call(router, "POST", "/api/cases/shelf", ck_a,
+                     {"case": slug, "act": "list"})
+    check("the shelf holds a card",
+          len(shelf.get("shelf") or []) == 1, shelf)
+    # -- the open case + its chat ------------------------------------
+    st, opened = call(router, "POST", "/api/cases/open", ck_a,
+                      {"case": slug})
+    st, lst = call(router, "GET", "/api/cases", ck_a)
+    check("the open case stands in the list payload",
+          opened.get("open") == slug and lst.get("open") == slug,
+          opened)
+    st, chatr = call(router, "POST", "/api/cases/chat", ck_a,
+                     {"case": slug})
+    case_chat_id = chatr.get("chatId")
+    st, chats = call(router, "GET", "/api/chats", ck_a)
+    check("the case chat is a real chat in the account's list",
+          case_chat_id and any(c["id"] == case_chat_id
+                          for c in chats.get("chats") or []), chatr)
+    # -- the draft swipe ----------------------------------------------
+    cw_a = ctx.chats(a)
+    dchat = cw_a.create("Relic talk")
+    data = cw_a._load()
+    for rec in data["chats"]:
+        if rec["id"] == dchat["id"]:
+            rec["turns"] = [
+                {"role": "user",
+                 "text": "the portal at 203.0.113.9 and "
+                         "bench@example.com look wrong",
+                 "at": 1},
+                {"role": "navi", "text": "noted", "at": 2}]
+    cw_a._save(data)
+    st, draft = call(router, "POST", "/api/cases/draft", ck_a,
+                     {"chatId": dchat["id"]})
+    dr = draft.get("draft") or {}
+    check("the draft swipe pulls observables + entities as leads",
+          any(o["value"] == "203.0.113.9"
+              for o in dr.get("observables") or [])
+          and any(e["name"] == "bench@example.com"
+                  for e in dr.get("entities") or []), dr)
+    # -- the reader's file-to-a-case still lands ----------------------
+    st, filed = call(router, "POST", "/api/cases/file", ck_a, {
+        "source": "wire",
+        "item": {"title": "Filed bench item", "summary": "s",
+                 "url": "https://example.com/x"}})
+    fc = filed.get("case") or {}
+    check("the reader's file-to-a-case is untouched by the port",
+          st == 200 and len(fc.get("filed") or []) == 1, filed)
+    # -- case delete takes its chat ------------------------------------
+    st, gone = call(router, "POST", "/api/cases/delete", ck_a,
+                    {"case": slug})
+    st_after, after = call(router, "GET", "/api/cases/" + slug, ck_a)
+    st, chats = call(router, "GET", "/api/chats", ck_a)
+    check("deleting a case deletes its tied chat with it",
+          gone.get("ok") is True and st_after == 404
+          and not any(c["id"] == case_chat_id
+                      for c in chats.get("chats") or []), gone)
+    # -- the Dossier kit (the seat's engine, extracted) -----------------
+    st, plan = call(router, "POST", "/api/dossier", ck_a, {
+        "action": "plan", "keyType": "person",
+        "value": "Bench Person"})
+    check("the kit composes a plan before anything fires",
+          (plan.get("plan") or {}).get("totalRequests") == 9, plan)
+    st, run = call(router, "POST", "/api/dossier", ck_a, {
+        "action": "run", "keyType": "person",
+        "value": "password of Bench Person"})
+    check("a secrets-shaped ask is refused BY NAME, and recorded",
+          run.get("ok") is False
+          and "never seeks credential material"
+          in str(run.get("error") or "")
+          and len(run.get("dossiers") or []) == 1
+          and len(run.get("runs") or []) == 1, run)
+    did = (run.get("dossiers") or [{}])[0].get("id")
+    st, oc = call(router, "POST", "/api/dossier", ck_a, {
+        "action": "open-case", "dossierId": did})
+    st, lst = call(router, "GET", "/api/cases", ck_a)
+    check("a dossier opens as a case in the same account",
+          oc.get("ok") is True
+          and any(c["slug"].startswith("dossier-")
+                  for c in lst.get("cases") or []), oc)
+    st, dst = call(router, "GET", "/api/dossier", ck_a)
+    open_d = dst.get("open") or {}
+    els = open_d.get("elements") or []
+    check("a filed dossier element names its case in the payload",
+          bool(els) and any(c.get("slug") == oc.get("caseSlug")
+                            for c in (els[0].get("cases") or [])),
+          dst)
+    st, db = call(router, "GET", "/api/dossier", ck_b)
+    check("B's dossier store is B's own (isolation, positively)",
+          (db.get("dossiers") or []) == []
+          and (db.get("runs") or []) == [], db)
+    # -- the Vault's full acts ------------------------------------------
+    st, exp = call(router, "GET", "/api/vault/export", ck_a)
+    check("the vault exports whole",
+          st == 200 and isinstance(exp.get("notes"), list), exp)
+    call(router, "POST", "/api/vault/notes", ck_a, {
+        "title": "Folder bench", "text": "x", "folder": "BenchFold"})
+    st, rawr = call(router, "GET", "/api/vault/raw", ck_a,
+                    query={"note": ["missing"]})
+    check("vault raw names a missing note honestly",
+          st == 404, st)
+    st, fd = call(router, "POST", "/api/vault/folder/delete", ck_a,
+                  {"folder": "BenchFold"})
+    st, lst2 = call(router, "GET", "/api/vault", ck_a,
+                    query={"folder": ["BenchFold"]})
+    check("a folder delete removes the folder's notes",
+          fd.get("deleted") == 1
+          and (lst2.get("notes") or []) == [], fd)
+    # -- the migration, benched on a fabricated seat ---------------------
+    seat_dir = tempfile.mkdtemp(prefix="pet-bench-seat-")
+    svault = os.path.join(seat_dir, "vault")
+    cdir = os.path.join(svault, "cases", "bench-relic")
+    os.makedirs(os.path.join(cdir, "findings"))
+    os.makedirs(os.path.join(cdir, "evidence"))
+    with open(os.path.join(cdir, "case.md"), "w") as f:
+        f.write("---\nname: Bench Relic\nclient: Bench Client\n"
+                "type: investigation\nstatus: open\n"
+                "opened: 2026-11-01\n---\n\nThe relic.\n")
+    with open(os.path.join(cdir, "findings", "f1.md"), "w") as f:
+        f.write("---\ntitle: Relic finding\nseverity: high\n"
+                "author: operator\n---\n\n# Relic finding\n\n"
+                "The body stands.\n")
+    with open(os.path.join(cdir, "timeline.md"), "w") as f:
+        f.write("## 2026-11-01 — Kickoff\n\nIt began.\n")
+    with open(os.path.join(cdir, "entities.md"), "w") as f:
+        f.write("## Bench Person\n- type: person\n"
+                "- state: confirmed\n\nA witness.\n")
+    with open(os.path.join(cdir, "evidence", "cap.bin"), "wb") as f:
+        f.write(b"relic-bytes")
+    with open(os.path.join(seat_dir, "dossier.json"), "w") as f:
+        json.dump({"dossiers": [], "openId": "",
+                   "runs": [{"id": "run-bench-1",
+                             "keyType": "person",
+                             "key": "Bench Person", "door": "page",
+                             "summary": "bench run",
+                             "dossierId": "dossier-bench",
+                             "at": "2026-11-01 00:00"}]}, f)
+    with open(os.path.join(svault, "Welcome.md"), "w") as f:
+        f.write("welcome to the bench vault")
+    acct_c = ctx.registry.ensure({"sub": "424242",
+                                  "name": "Mig Bench",
+                                  "username": "migbench",
+                                  "email": ""})
+    tok_c = ctx.sessions.mint(acct_c, "bench-c")
+    ck_c = "pet_session=" + tok_c
+    receipt = _mig.migrate_seat_casework(
+        seat_dir, ctx.vault(acct_c), ctx.casework(acct_c))
+    st, mcases = call(router, "GET", "/api/cases", ck_c)
+    mslugs = [c["slug"] for c in mcases.get("cases") or []]
+    st, mdet = call(router, "GET", "/api/cases/bench-relic", ck_c)
+    mc = mdet.get("case") or {}
+    check("the migration lands the seat's case whole",
+          receipt["cases"] == ["bench-relic"]
+          and "bench-relic" in mslugs
+          and len(mc.get("findings") or []) == 1
+          and mc["findings"][0]["body"] == "The body stands."
+          and len(mc.get("timeline") or []) == 1
+          and len(mc.get("entities") or []) == 1
+          and len(mc.get("evidence") or []) == 1
+          and mc["evidence"][0]["sha256"]
+          == hashlib.sha256(b"relic-bytes").hexdigest(),
+          receipt)
+    st, mdoss = call(router, "GET", "/api/dossier", ck_c)
+    check("the migration lands the dossier run history",
+          receipt["dossierRuns"] == 1
+          and len(mdoss.get("runs") or []) == 1, receipt)
+    st, mnotes = call(router, "GET", "/api/vault", ck_c)
+    check("the migration lands the seat's vault notes",
+          receipt["vaultNotes"] == 1
+          and any(n["title"] == "Welcome"
+                  for n in mnotes.get("notes") or []), receipt)
+    receipt2 = _mig.migrate_seat_casework(
+        seat_dir, ctx.vault(acct_c), ctx.casework(acct_c))
+    check("the migration is idempotent — twice lands once",
+          receipt2["cases"] == [] and receipt2["dossierRuns"] == 0
+          and receipt2["vaultNotes"] == 0, receipt2)
+    # -- the phone's side of the suite (DOM contract) ---------------
+    check("the case detail view carries every section of the suite",
+          all(s in html for s in (
+              'id="finding-list"', 'id="entity-list"',
+              'id="obs-list"', 'id="task-list"',
+              'id="evidence-list"', 'id="filed-list"',
+              'id="case-timeline"', 'id="shelf-list"',
+              'id="case-matches"', 'id="case-report-text"',
+              'id="case-open-toggle"', 'id="case-delete-arm"'))
+          and 'id="sheet-draft"' in html
+          and "renderCase" in views_js and "openDraft" in views_js)
+    check("the dossier view carries the kit's acts",
+          all(s in html for s in (
+              'id="dz-type"', 'id="dz-value"', 'id="dz-plan-btn"',
+              'id="dossier-list"', 'id="dossier-runs"',
+              'id="dz-file-btn"', 'id="dz-opencase-btn"',
+              'id="dz-merge-btn"'))
+          and "dzAct" in views_js)
+    check("the vault view carries export + folder delete",
+          'id="vault-export-btn"' in html
+          and 'id="vault-folder-del"' in html)
+    st, iso = call(router, "GET", "/api/cases", ck_b)
+    check("the migrated case is invisible to every other account",
+          all(c["slug"] != "bench-relic"
+              for c in iso.get("cases") or []), iso)
 
     # rendered A–D: the real bridge on an ephemeral port, headless
     # Chromium at phone width — item cards in the DOM, the CVE id
@@ -1136,7 +1529,8 @@ def main():
         launch2 = ({"executable_path": found2[-1]} if found2 else {})
         with sync_playwright() as pw:
             brw = pw.chromium.launch(**launch2)
-            cx = brw.new_context(viewport={"width": 390, "height": 844})
+            cx = brw.new_context(viewport={"width": 390, "height": 844},
+                                 locale="en-US")
             cx.add_cookies([{"name": pet_cookie_name2, "value": tok_r2,
                              "url": "http://127.0.0.1:%d/" % rport2}])
             pg = cx.new_page()
@@ -1250,11 +1644,48 @@ def main():
             check("rendered: Play seats the episode on the one player",
                   pstate["n"] == "8"
                   and pstate["src"].endswith("ep8.mp3"), pstate)
-            pg.evaluate("PET.showView('rowsown')")
-            pg.wait_for_selector("#rowsown-list .rowitem",
+            pg.evaluate("PET.showView('navifeed')")
+            pg.wait_for_selector("#navifeed-list .feedcard",
                                  timeout=20000)
-            check("rendered: Row's Own posts stand in their own view",
-                  True)
+            feed_probe = pg.evaluate("""() => {
+              const list = document.getElementById('navifeed-list');
+              const cards = list.querySelectorAll('.feedcard');
+              const img = list.querySelector('.feedcard img.feedimg');
+              const first = cards[0] ? cards[0].textContent : '';
+              return {
+                cards: cards.length,
+                img: img ? img.getAttribute('src') : '',
+                caption: first.includes('Bench rooftop caption.'),
+                comment: first.includes('Bench comment two.'),
+                musing: list.textContent.includes('A bench musing.'),
+                time12: /(AM|PM)/.test(first),
+                wide: document.documentElement.scrollWidth };
+            }""")
+            check("rendered: Navi's Feed shows her posts as cards",
+                  feed_probe["cards"] == 2
+                  and feed_probe["caption"], feed_probe)
+            check("rendered: a photo post renders its thumb, "
+                  "comments ride the card",
+                  (feed_probe["img"] or "").endswith(
+                      "benchpost-480.jpg")
+                  and feed_probe["comment"], feed_probe)
+            check("rendered: feed times read 12-hour, player-local",
+                  feed_probe["time12"], feed_probe)
+            check("rendered: the rowsown mapping no longer "
+                  "renders in the feed view",
+                  not feed_probe["musing"], feed_probe)
+            check("rendered: the feed does not widen the layout",
+                  feed_probe["wide"] <= 390, feed_probe)
+            pg.click("#navifeed-list .feedcard img.feedimg")
+            pg.wait_for_selector("#sheet-viewer.on", timeout=20000)
+            viewer_src = pg.evaluate(
+                "document.getElementById('viewer-img')"
+                ".getAttribute('src')")
+            check("rendered: a photo tap opens the full frame "
+                  "in the viewer",
+                  (viewer_src or "").endswith("benchpost.jpg")
+                  and "thumbs" not in (viewer_src or ""), viewer_src)
+            pg.evaluate("PET.closeSheets()")
             brw.close()
         srv2.shutdown()
     except Exception as exc:  # a measurement that never ran is a fail

@@ -53,8 +53,7 @@ function itemCard(it, opts){
    own door (row/article, vouched for by the Dispatches payload,
    exactly as the seat's openRowReader); CVE items render the
    payload's own detail — the id once, the full description —
-   with the NVD record as the full-article target; Row's Own
-   posts carry their text with them and need no fetch. */
+   with the NVD record as the full-article target. */
 PET.openReader = function(it, opts){
   opts = opts || {};
   var title = document.getElementById('reader-title');
@@ -112,11 +111,7 @@ PET.openReader = function(it, opts){
     }).catch(function(){ failBody('The reader could not reach the bridge for that Dispatch.'); });
     return;
   }
-  if(opts.kind === 'post'){
-    meta.textContent = ['Row\u2019s Own', it.date].filter(Boolean).join(' · ');
-    setBody(String(it.text || it.excerpt || '').split(/\n\s*\n/));
-    return;
-  }
+
   /* a Wire story: the seat's extraction, through the bridge */
   loading('Reading…');
   fullBtn(it.url, 'Open the full article');
@@ -191,10 +186,7 @@ PET.views.wire = function(){
    Dispatches opening in the one reader (Workstream C's surface,
    through the Row's own article door, as the seat's openRowReader
    does), and the Podcast tab carrying From The Night Shift with
-   the seat's player law (below). Row's Own is NOT part of the
-   seat's Row view — it is its own surface there — so in PET it
-   stands as its own view off the Navi sheet, its data path
-   (the rowsown feed's posts) intact. */
+   the seat's player law (below). */
 PET.rowTab = 'dispatches';
 PET.views.row = function(){
   document.querySelectorAll('#row-seg [data-rowtab]').forEach(function(b){
@@ -214,16 +206,113 @@ PET.views.row = function(){
     });
   });
 };
-/* Row's Own — her feed posts, its own view as in Apex. A post's
-   text rides the item, so it opens straight in the reader. */
-PET.views.rowsown = function(){
-  PET.get('/api/row').then(function(r){
-    cardList(document.getElementById('rowsown-list'), r.own, function(it){
-      var b = h('button','rowitem');
-      b.innerHTML = '<span class="grow">' + PET.esc(it.title) + '<small>' + PET.esc(it.date || '') + '</small></span>';
-      b.addEventListener('click', function(){ PET.openReader(it, {kind:'post'}); });
-      document.getElementById('rowsown-list').appendChild(b);
+/* Navi's Feed — Alex's ruling (2026-12-11): "Row's Own should
+   be Navi's Feed." The view that carried the mothership's
+   rowsown posts now carries HER feed: the living post set from
+   onlynavi.fans, read by the bridge from the site's own post
+   blob (House.navi_feed) and served at /api/feed. The rowsown
+   data path still answers at /api/row — PET simply no longer
+   surfaces it. Cards stand newest-first: a photo post renders
+   the site's thumb (the full frame opens in the viewer sheet),
+   the caption in full, the time 12-hour and player-local (the
+   player's own locale does the work — house law), and the
+   post's comments under it as the site shows them. A link in a
+   caption opens in the reader, which offers the original. */
+function feedWhen(ts){
+  var d = new Date(ts);
+  var day = d.toLocaleDateString([], {month:'short', day:'numeric'});
+  var tod = d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+  return day + ' · ' + tod;
+}
+function feedCaption(el, text){
+  String(text || '').split(/\n\s*\n/).forEach(function(para){
+    if(!para.trim()) return;
+    var p = h('p');
+    para.split(/(https?:\/\/[^\s]+)/).forEach(function(seg){
+      if(/^https?:\/\//.test(seg)){
+        var a = h('a', '', seg);
+        a.href = seg;
+        a.addEventListener('click', function(ev){
+          ev.preventDefault();
+          PET.openReader({title:'', url:seg}, {});
+        });
+        p.appendChild(a);
+      } else if(seg) {
+        p.appendChild(document.createTextNode(seg));
+      }
     });
+    el.appendChild(p);
+  });
+}
+function feedCard(p, eagerImg){
+  var d = h('div','feedcard');
+  var meta = ['Navi', feedWhen(p.ts), p.set].filter(Boolean).join(' · ');
+  d.appendChild(h('p','muted feedmeta', meta));
+  if(p.image){
+    var img = h('img','feedimg');
+    img.src = p.thumb || p.image;
+    img.alt = p.alt || '';
+    /* The feed's first photo loads eager — it IS the top of the
+       feed; the rest ride lazy as the reader walks down. */
+    img.loading = eagerImg ? 'eager' : 'lazy';
+    img.setAttribute('aria-label', 'Open this photo full-size');
+    img.addEventListener('click', function(){ PET.openImageViewer(p); });
+    d.appendChild(img);
+  }
+  feedCaption(d, p.text);
+  if(p.options && p.options.length){
+    var opts = h('div');
+    p.options.forEach(function(o){ opts.appendChild(h('span','pollopt', o)); });
+    d.appendChild(opts);
+  }
+  if(p.comments && p.comments.length){
+    var box = h('div','feedcomments');
+    p.comments.forEach(function(c){
+      var row = h('div','comment');
+      row.appendChild(h('span','cfrom', c.from));
+      row.appendChild(document.createTextNode(' ' + (c.text || '')));
+      box.appendChild(row);
+    });
+    d.appendChild(box);
+  }
+  return d;
+}
+PET.openImageViewer = function(p){
+  var img = document.getElementById('viewer-img');
+  img.src = p.image || '';
+  img.alt = p.alt || '';
+  document.getElementById('viewer-meta').textContent =
+    ['Navi', feedWhen(p.ts)].filter(Boolean).join(' · ');
+  document.getElementById('viewer-cap').textContent = p.text || '';
+  PET.openSheet('sheet-viewer');
+};
+PET.views.navifeed = function(){
+  var el = document.getElementById('navifeed-list');
+  PET.get('/api/feed').then(function(r){
+    el.innerHTML = '';
+    if(!r || r.ok === false){
+      el.appendChild(h('p','err',
+        (r && r.error) || "Navi's Feed did not answer."));
+      return;
+    }
+    var eagerLeft = 1;
+    (r.posts || []).forEach(function(p){
+      var eager = !!(eagerLeft && p.image);
+      if(eager) eagerLeft = 0;
+      el.appendChild(feedCard(p, eager));
+    });
+    if(!(r.posts || []).length)
+      el.appendChild(h('p','muted','Nothing here yet.'));
+    if(r.stale && r.note)
+      el.appendChild(h('p','muted', r.note));
+    if(r.total && (r.posts || []).length && r.total > r.posts.length)
+      el.appendChild(h('p','muted',
+        'Newest ' + r.posts.length + ' of ' + r.total +
+        ' posts — her full feed lives at onlynavi.fans.'));
+  }).catch(function(){
+    el.innerHTML = '';
+    el.appendChild(h('p','err',
+      "Navi's Feed did not answer — the bridge could not be reached."));
   });
 };
 /* The Podcast player — the seat's law, carried over whole
@@ -470,21 +559,242 @@ function podPlayerBlock(ep){
   return wrap;
 }
 try{ PET.podRestore(); }catch(e){}
-/* Cases */
+/* Cases — the whole suite, fit for mobile: cards for the
+   list, stacked sections for the detail, every act a proper
+   button. Payload shapes are the seat's; the store is the
+   account's own casebook. */
 PET.currentCase=null;
+PET.caseMsg='';
+function caseMsg(t){ PET.caseMsg=t||''; var m=document.getElementById('case-msg'); if(m) m.textContent=PET.caseMsg; var d=document.getElementById('case-detail-msg'); if(d) d.textContent=PET.caseMsg; }
+function sevBadge(f){ var s=document.createElement('span'); s.className='badge sev-'+(f.severity||'info'); s.textContent=(f.severity||'info').toUpperCase(); return s; }
 PET.views.cases = function(){
-  PET.get('/api/cases').then(function(r){ cardList(document.getElementById('case-list'), r.cases, function(c){
-    var b=h('button','rowitem'); b.innerHTML='<span class="grow">'+PET.esc(c.title)+'<small>'+PET.esc(c.status)+' · '+PET.esc(c.notes||0)+' notes</small></span>';
-    b.addEventListener('click', function(){ PET.openCase(c.id); }); document.getElementById('case-list').appendChild(b); }); });
+  PET.get('/api/cases').then(function(r){
+    var open=r.open||'';
+    cardList(document.getElementById('case-list'), r.cases, function(c){
+      var b=h('button','rowitem');
+      var badges='';
+      if(open===c.slug) badges+=' <span class="badge navi">OPEN</span>';
+      if(c.sensitive) badges+=' <span class="badge sev-high">SENSITIVE</span>';
+      if(c.unverified) badges+=' <span class="badge lead">'+c.unverified+' UNVERIFIED</span>';
+      b.innerHTML='<span class="grow">'+PET.esc(c.name)+badges+(c.summary?'<small>'+PET.esc(c.summary)+'</small>':'')+'<small>'+PET.esc(c.client||'—')+' · '+PET.esc(c.status)+' · '+PET.esc(c.type||'')+' · opened '+PET.esc(c.opened||'')+'</small><small>'+(c.findings||0)+' findings · '+(c.evidence||0)+' evidence · '+(c.timeline||0)+' timeline · '+(c.entities||0)+' entities · '+(c.observables||0)+' observables · '+(c.tasksOpen||0)+' open tasks</small></span>';
+      b.addEventListener('click', function(){ PET.openCase(c.slug); });
+      document.getElementById('case-list').appendChild(b);
+    });
+  });
 };
-PET.openCase = function(id){
-  PET.currentCase=id; PET.showView('case');
-  PET.get('/api/cases/'+encodeURIComponent(id)).then(function(r){ var c=r.case;
-    document.getElementById('case-title').textContent=c.title; document.getElementById('case-meta').textContent=c.status+' · '+(c.summary||'');
-    document.getElementById('case-status').value=c.status;
-    var tl=document.getElementById('case-timeline'); tl.innerHTML='';
-    (c.notes||[]).forEach(function(n){ var d=h('div','msg'); d.innerHTML='<small>'+PET.esc(n.at)+' · '+PET.esc(n.kind||'note')+'</small><div>'+PET.esc(n.text)+'</div>'; tl.appendChild(d); });
-    (c.evidence||[]).forEach(function(n){ var d=h('div','msg'); d.innerHTML='<small>Evidence · '+PET.esc(n.at)+'</small><div><b>'+PET.esc(n.title)+'</b> '+PET.esc(n.text)+'</div>'; d.appendChild(askFileButtons(n,'case')); tl.appendChild(d); });
+PET.openCase = function(slug){
+  PET.currentCase=slug; PET.showView('case');
+  PET.get('/api/cases/'+encodeURIComponent(slug)).then(function(r){ PET.renderCase(r.case); });
+};
+function defRow(k, v){ if(v==null||v==='') return null; var d=h('div','defrow'); d.appendChild(h('b','',k)); d.appendChild(h('span','',String(v))); return d; }
+PET.renderCase = function(c){
+  if(!c) return;
+  PET.currentCase=c.slug;
+  document.getElementById('case-title').textContent=c.name;
+  document.getElementById('case-meta').textContent=c.slug+' · status '+c.status+' · opened '+(c.opened||'');
+  var defs=document.getElementById('case-defs'); defs.innerHTML='';
+  [['Client',c.client],['Scope',c.scope],['Summary',c.summary],['Type',c.type],['Priority',c.priority],['Owner',c.owner],['Tags',(c.tags||[]).join(', ')],['Related',(c.related||[]).join(', ')],['Closed',c.closed],['Outcome',c.outcome]].forEach(function(p){ var r=defRow(p[0],p[1]); if(r) defs.appendChild(r); });
+  if(c.unverified){ defs.appendChild(h('p','err',c.unverified+' unverified entr'+(c.unverified===1?'y awaits':'ies await')+' review — logged as leads. Promote what holds, strike what does not.')); }
+  document.getElementById('case-sensitive-toggle').checked=!!c.sensitive;
+  document.getElementById('case-status').value=c.status;
+  document.getElementById('case-open-toggle').textContent=c.isOpen?'This is the open case — close it':'Make this the open case';
+  document.getElementById('ce-summary').value=c.summary||'';
+  document.getElementById('ce-type').value=c.type||'investigation';
+  document.getElementById('ce-priority').value=c.priority||'normal';
+  document.getElementById('ce-status').value=c.status==='closed'?'closed':'open';
+  document.getElementById('ce-tags').value=(c.tags||[]).join(', ');
+  document.getElementById('ce-owner').value=c.owner||'';
+  document.getElementById('ce-related').value=(c.related||[]).join(', ');
+  document.getElementById('ce-outcome').value=c.outcome||'';
+  /* Wire matches */
+  var mc=document.getElementById('case-matches-card'); var ml=document.getElementById('case-matches'); ml.innerHTML='';
+  if(c.wireMatches&&c.wireMatches.length){ mc.hidden=false;
+    c.wireMatches.forEach(function(w){ var d=h('div','msg'); d.innerHTML='<span class="badge lead">MATCH</span> <b>'+PET.esc(w.title)+'</b><small>'+PET.esc(w.kind||'')+' · matched “'+PET.esc(w.term)+'”'+(w.sourceLabel?' · '+PET.esc(w.sourceLabel):'')+(w.kev?' · KEV':'')+'</small>'; if(w.link){ var a=h('a','','Open ↗'); a.href=w.link; a.target='_blank'; a.rel='noreferrer'; d.appendChild(a); } ml.appendChild(d); });
+  } else mc.hidden=true;
+  /* Findings */
+  var fl=document.getElementById('finding-list'); fl.innerHTML='';
+  if(!(c.findings||[]).length) fl.appendChild(h('p','muted','No findings yet.'));
+  (c.findings||[]).forEach(function(f){
+    var d=h('div','msg');
+    var head=h('div'); head.appendChild(h('b','',f.title)); head.appendChild(document.createTextNode(' ')); head.appendChild(sevBadge(f));
+    if(f.internal) head.appendChild(h('span','badge lead','INTERNAL'));
+    if(f.author==='navi') head.appendChild(h('span','badge navi','FILED BY NAVI'));
+    head.appendChild(h('span','badge '+(f.state==='lead'?'lead':''), f.state==='lead'?'LEAD — UNVERIFIED':'CONFIRMED'));
+    d.appendChild(head);
+    d.appendChild(h('small','muted',(f.filed||'')+' · '+(f.file||'')));
+    var body=h('div','',f.body||''); body.style.whiteSpace='pre-wrap'; d.appendChild(body);
+    var row=h('div','btnrow');
+    if(f.state==='lead'){
+      var pr=h('button','act','Promote to confirmed'); pr.addEventListener('click', function(){ PET.caseReview('findings', f.file, 'promote'); }); row.appendChild(pr);
+      var st=h('button','','Strike it'); st.addEventListener('click', function(){ PET.caseReview('findings', f.file, 'strike'); }); row.appendChild(st);
+    }
+    var del=h('button','','Delete'); del.addEventListener('click', function(){ PET.armFindingDelete(d, f); }); row.appendChild(del);
+    d.appendChild(row); fl.appendChild(d);
+  });
+  /* Registers */
+  PET.renderRegister('entity-list', c.entities||[], 'entities');
+  PET.renderRegister('obs-list', c.observables||[], 'observables');
+  /* Tasks */
+  var tl=document.getElementById('task-list'); tl.innerHTML='';
+  if(!(c.tasks||[]).length) tl.appendChild(h('p','muted','No tasks yet.'));
+  (c.tasks||[]).forEach(function(e){
+    var f=e.fields||{}; var done=String(f.done||'').toLowerCase()==='yes'; var proposed=String(f.state||'').toLowerCase()==='proposed';
+    var d=h('div','msg'); var row=h('div','btnrow');
+    var label=h('span','grow',e.heading); if(done){ label.style.textDecoration='line-through'; }
+    d.appendChild(label);
+    if(proposed||f.state==='lead'&&f.author==='navi') d.appendChild(h('span','badge navi','PROPOSED BY NAVI'));
+    if(proposed){
+      var ap=h('button','act','Approve'); ap.addEventListener('click', function(){ PET.caseReview('tasks', e.key, 'approve'); }); row.appendChild(ap);
+      var dm=h('button','','Dismiss'); dm.addEventListener('click', function(){ PET.caseReview('tasks', e.key, 'dismiss'); }); row.appendChild(dm);
+    } else {
+      var dn=h('button','',done?'Reopen':'Done'); dn.addEventListener('click', function(){ PET.caseReview('tasks', e.key, done?'reopen':'done'); }); row.appendChild(dn);
+    }
+    d.appendChild(row); tl.appendChild(d);
+  });
+  /* Evidence files + filed exhibits */
+  var el=document.getElementById('evidence-list'); el.innerHTML='';
+  if(!(c.evidence||[]).length) el.appendChild(h('p','muted','No evidence files yet.'));
+  (c.evidence||[]).forEach(function(ev){
+    var d=h('div','msg');
+    d.appendChild(h('b','',ev.name)); d.appendChild(h('small','muted',' '+(ev.size||0)+' bytes'));
+    if(ev.sha256) d.appendChild(h('div','muted','SHA-256 '+ev.sha256));
+    else d.appendChild(h('div','err','Not yet in the custody register — no hash on file.'));
+    if(ev.description) d.appendChild(h('div','',ev.description));
+    if(ev.acquired) d.appendChild(h('small','muted','Acquired: '+ev.acquired));
+    if(ev.custody) d.appendChild(h('small','muted','Custody: '+ev.custody));
+    var a=h('a','','Download'); a.href='/api/cases/evidence-file?case='+encodeURIComponent(c.slug)+'&name='+encodeURIComponent(ev.name); a.setAttribute('download',''); d.appendChild(a);
+    el.appendChild(d);
+  });
+  var fd=document.getElementById('filed-list'); fd.innerHTML='';
+  if(!(c.filed||[]).length) fd.appendChild(h('p','muted','Nothing filed yet.'));
+  (c.filed||[]).forEach(function(n){ var d=h('div','msg'); d.innerHTML='<small>Filed exhibit</small><div><b>'+PET.esc(n.title||'')+'</b> '+PET.esc(n.text||'')+'</div>'; d.appendChild(askFileButtons(n,'case')); fd.appendChild(d); });
+  /* Timeline + notes + custody */
+  var tw=document.getElementById('case-timeline'); tw.innerHTML='';
+  (c.timeline||[]).forEach(function(e){ var d=h('div','msg'); d.innerHTML='<b>'+PET.esc(e.title)+'</b> <small>'+PET.esc(e.date||'')+'</small><div style="white-space:pre-wrap">'+PET.esc(e.body||'')+'</div>'; tw.appendChild(d); });
+  (c.notesLog||[]).forEach(function(n){ var d=h('div','msg'); d.innerHTML='<small>'+PET.esc(n.at||'')+' · '+PET.esc(n.kind||'note')+'</small><div>'+PET.esc(n.text)+'</div>'; tw.appendChild(d); });
+  (c.custody||[]).forEach(function(n){ var d=h('div','msg'); d.innerHTML='<small>Custody · '+PET.esc(n.at||'')+'</small><div>'+PET.esc(n.line)+'</div>'; tw.appendChild(d); });
+  if(!(c.timeline||[]).length&&!(c.notesLog||[]).length) tw.appendChild(h('p','muted','No entries yet.'));
+  /* Shelf */
+  var sl=document.getElementById('shelf-list'); sl.innerHTML='';
+  if(!(c.shelf||[]).length) sl.appendChild(h('p','muted','The shelf is empty.'));
+  (c.shelf||[]).forEach(function(s){
+    var d=h('div','msg'); d.appendChild(h('b','',s.title||'Card'));
+    if(s.text) d.appendChild(h('div','',s.text));
+    d.appendChild(h('small','muted',(s.by||'')+' · '+(s.at||'')));
+    if(s.url){ var a=h('a','','Open ↗'); a.href=s.url; a.target='_blank'; a.rel='noreferrer'; d.appendChild(a); }
+    var rm=h('button','','Remove'); rm.addEventListener('click', function(){ PET.post('/api/cases/shelf',{case:PET.currentCase, act:'remove', ref:s.ref}).then(function(){ PET.openCase(PET.currentCase); }); });
+    d.appendChild(rm); sl.appendChild(d);
+  });
+  /* Delete zone reset */
+  var dz=document.getElementById('case-delete-zone'); dz.innerHTML='';
+  var arm=h('button','','Delete this case…'); arm.id='case-delete-arm';
+  arm.addEventListener('click', function(){ PET.armCaseDelete(c); });
+  dz.appendChild(arm);
+};
+PET.renderRegister = function(elId, entries, register){
+  var el=document.getElementById(elId); el.innerHTML='';
+  if(!entries.length) el.appendChild(h('p','muted','Nothing here yet.'));
+  entries.forEach(function(e){
+    var f=e.fields||{};
+    var d=h('div','msg'); d.appendChild(h('b','',e.heading));
+    d.appendChild(h('span','badge',(f.type||f.kind||'other')));
+    if(f.author==='navi') d.appendChild(h('span','badge navi','LOGGED BY NAVI'));
+    d.appendChild(h('span','badge '+(f.state==='lead'?'lead':''), f.state==='lead'?'LEAD — UNVERIFIED':'CONFIRMED'));
+    if(f.role) d.appendChild(h('div','',f.role));
+    if(f.aliases) d.appendChild(h('small','muted','aliases: '+f.aliases));
+    if(f.identifiers) d.appendChild(h('small','muted','identifiers: '+f.identifiers));
+    d.appendChild(h('small','muted',(f.filed||'')+(f.source?' · '+f.source:'')));
+    if(e.body){ var b=h('div','',e.body); b.style.whiteSpace='pre-wrap'; d.appendChild(b); }
+    if(f.state==='lead'){
+      var row=h('div','btnrow');
+      var pr=h('button','act','Promote to confirmed'); pr.addEventListener('click', function(){ PET.caseReview(register, e.key, 'promote'); }); row.appendChild(pr);
+      var st=h('button','','Strike it'); st.addEventListener('click', function(){ PET.caseReview(register, e.key, 'strike'); }); row.appendChild(st);
+      d.appendChild(row);
+    }
+    el.appendChild(d);
+  });
+};
+PET.caseReview = function(register, key, action){
+  PET.post('/api/cases/review', {case:PET.currentCase, register:register, key:key, action:action}).then(function(r){
+    if(r.ok&&r.case){ caseMsg('Review recorded.'); PET.renderCase(r.case); } else caseMsg((r&&r.reason)||'The review could not be recorded.');
+  });
+};
+PET.armFindingDelete = function(cardEl, f){
+  var zone=h('div','card'); zone.style.borderColor='var(--red)';
+  zone.appendChild(h('p','','Delete “'+f.title+'”? It leaves this case; the custody record keeps the line.'));
+  var reason=h('input'); reason.placeholder='Reason (optional)'; zone.appendChild(reason);
+  var row=h('div','btnrow');
+  var yes=h('button','','Delete'); yes.addEventListener('click', function(){
+    PET.post('/api/cases/delete-finding', {case:PET.currentCase, file:f.file, reason:reason.value}).then(function(r){
+      if(r.ok&&r.case){ caseMsg('Deleted — the custody record carries the line.'); PET.renderCase(r.case); } else caseMsg((r&&r.reason)||'The finding could not be deleted.');
+    });
+  }); row.appendChild(yes);
+  var no=h('button','','Keep it'); no.addEventListener('click', function(){ PET.openCase(PET.currentCase); }); row.appendChild(no);
+  zone.appendChild(row); cardEl.appendChild(zone);
+};
+PET.armCaseDelete = function(c){
+  var dz=document.getElementById('case-delete-zone'); dz.innerHTML='';
+  dz.appendChild(h('p','','Deleting '+c.name+' removes all of it, for good: '+(c.findings||0)+' findings, '+(c.evidence||0)+' evidence items, '+(c.timeline||0)+' timeline entries — and its tied chat. Backups already taken keep the copies inside them.'));
+  var row=h('div','btnrow');
+  var yes=h('button','','Delete the case, its files, and its chat'); yes.addEventListener('click', function(){
+    PET.post('/api/cases/delete', {case:c.slug}).then(function(r){
+      if(r.ok){ PET.currentCase=null; PET.showView('cases'); PET.views.cases(); caseMsg('Deleted — '+c.name+' and all of its files are gone.'); }
+      else caseMsg((r&&r.reason)||'The case could not be deleted.');
+    });
+  }); row.appendChild(yes);
+  var no=h('button','','Keep the case'); no.addEventListener('click', function(){ PET.openCase(c.slug); }); row.appendChild(no);
+  dz.appendChild(row);
+};
+/* The draft swipe (Route B): pick a chat, swipe it, confirm
+   the form, and the case starts with its leads standing. */
+PET.draftState=null;
+PET.openDraft = function(){
+  PET.get('/api/chats').then(function(r){
+    var sel=document.getElementById('draft-chat'); sel.innerHTML='';
+    (r.chats||[]).forEach(function(c){ var o=h('option','',c.title); o.value=c.id; sel.appendChild(o); });
+    document.getElementById('draft-form').hidden=true;
+    document.getElementById('draft-msg').textContent='';
+    PET.openSheet('sheet-draft');
+  });
+};
+PET.swipeDraft = function(){
+  var chatId=document.getElementById('draft-chat').value;
+  PET.post('/api/cases/draft', {chatId:chatId}).then(function(r){
+    if(!r.ok||!r.draft){ document.getElementById('draft-msg').textContent=(r&&r.reason)||'The draft could not be read.'; return; }
+    var dr=r.draft; PET.draftState=dr;
+    document.getElementById('df-name').value=dr.name||'';
+    document.getElementById('df-client').value=dr.client||'';
+    document.getElementById('df-scope').value=dr.scope||'';
+    document.getElementById('df-summary').value=dr.summary||'';
+    var de=document.getElementById('draft-entities'); de.innerHTML='';
+    if((dr.entities||[]).length) de.appendChild(h('p','muted','ENTITIES SHE SWIPED — UNVERIFIED LEADS'));
+    (dr.entities||[]).forEach(function(e, i){ var l=h('label','checkrow'); var cb=h('input'); cb.type='checkbox'; cb.checked=true; cb.id='df-ent-'+i; l.appendChild(cb); l.appendChild(h('span','',e.name+' · '+(e.type||'other'))); de.appendChild(l); });
+    var dob=document.getElementById('draft-observables'); dob.innerHTML='';
+    if((dr.observables||[]).length) dob.appendChild(h('p','muted','OBSERVABLES SHE SWIPED — UNVERIFIED LEADS'));
+    (dr.observables||[]).forEach(function(o, i){ var l=h('label','checkrow'); var cb=h('input'); cb.type='checkbox'; cb.checked=true; cb.id='df-obs-'+i; l.appendChild(cb); l.appendChild(h('span','',o.value+' · '+(o.kind||'other'))); dob.appendChild(l); });
+    document.getElementById('draft-form').hidden=false;
+  });
+};
+PET.submitDraft = function(){
+  var dr=PET.draftState; if(!dr) return;
+  var name=document.getElementById('df-name').value.trim();
+  if(!name){ document.getElementById('draft-msg').textContent='A case needs a name.'; return; }
+  PET.post('/api/cases/create', {name:name, client:document.getElementById('df-client').value, scope:document.getElementById('df-scope').value, fields:{summary:document.getElementById('df-summary').value, type:'investigation', priority:'normal', tags:'', sensitive:false}}).then(function(r){
+    if(!r.ok||!r.case){ document.getElementById('draft-msg').textContent=(r&&r.reason)||'The case could not be opened.'; return; }
+    var slug=r.case.slug; var queue=[];
+    (dr.entities||[]).forEach(function(e, i){ var cb=document.getElementById('df-ent-'+i); if(cb&&cb.checked) queue.push({register:'entities', heading:e.name, fields:{type:e.type||'other', role:e.role||''}, body:''}); });
+    (dr.observables||[]).forEach(function(o, i){ var cb=document.getElementById('df-obs-'+i); if(cb&&cb.checked) queue.push({register:'observables', heading:o.value, fields:{kind:o.kind||'other'}, body:o.context||''}); });
+    var step=function(i){
+      if(i>=queue.length){
+        PET.post('/api/cases/open', {case:slug}).then(function(){
+          PET.closeSheets(); PET.openCase(slug); caseMsg('Case started from the chat — its leads stand unverified, for your review.');
+        });
+        return;
+      }
+      var q=queue[i]; q.case=slug; q.unverified=true;
+      PET.post('/api/cases/register', q).then(function(rr){ if(!rr.ok){ document.getElementById('draft-msg').textContent=(rr.reason||'An entry could not be filed.')+' The case itself stands — find it in Case Files.'; PET.closeSheets(); PET.openCase(slug); return; } step(i+1); });
+    };
+    step(0);
   });
 };
 /* Vault */
@@ -506,25 +816,194 @@ PET.openNote = function(id){
     PET.openSheet('sheet-note');
   });
 };
-/* Dossier — human summary on top; the JSON form below stays the
-   designed editor (the seat's shape), never the only rendering. */
-PET.views.dossier = function(){
-  PET.get('/api/dossier').then(function(r){ var d=r.dossier||{}; var ta=document.getElementById('dossier-json'); ta.value=JSON.stringify(d,null,2); document.getElementById('dossier-updated').textContent=r.updated?('Updated '+r.updated):'';
-    var sum=document.getElementById('dossier-summary'); sum.innerHTML='';
-    var keys=Object.keys(d);
-    if(!keys.length){ sum.appendChild(h('p','muted','No fields yet — add the first below.')); return; }
-    keys.forEach(function(k){
-      var label=k.replace(/_/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2'); label=label.charAt(0).toUpperCase()+label.slice(1);
-      var v=d[k]; var val;
-      if(v==null) val='—';
-      else if(Array.isArray(v)) val=v.length+(v.length===1?' entry':' entries');
-      else if(typeof v==='object') val=Object.keys(v).length+' fields';
-      else if(typeof v==='boolean') val=v?'Yes':'No';
-      else val=String(v);
-      var row=h('p',''); row.appendChild(h('b','',label+': ')); row.appendChild(document.createTextNode(val)); sum.appendChild(row);
-    });
+/* Dossier — the seat's investigation kit, whole: dossiers,
+   elements, links, plans, runs, pivots, merges, the formed
+   document, file-to-a-case and open-as-a-case. The engine is
+   the seat's own, extracted (pet/dossier_engine.py); this
+   view speaks its acts. */
+PET.dossierState=null;
+PET.dzAct = function(data){
+  return PET.post('/api/dossier', data).then(function(r){
+    PET.dossierState=r;
+    var m=document.getElementById('dossier-msg');
+    if(m) m.textContent = r && r.ok===false ? (r.error||'The kit refused that.') : '';
+    PET.renderDossier(r);
+    return r;
   });
 };
+PET.views.dossier = function(){ PET.dzAct({action:'state'}); };
+PET.renderDossier = function(r){
+  if(!r) return;
+  var list=document.getElementById('dossier-list'); list.innerHTML='';
+  if(!(r.dossiers||[]).length) list.appendChild(h('p','muted','No dossiers yet — run a key, or start one by title.'));
+  (r.dossiers||[]).forEach(function(d){
+    var b=h('button','rowitem');
+    b.innerHTML='<span class="grow">'+PET.esc(d.title)+'<small>'+(d.elements||0)+' elements · '+(d.runs||0)+' runs'+(d.caseSlug?' · case '+PET.esc(d.caseSlug):'')+'</small></span>';
+    b.addEventListener('click', function(){ PET.dzAct({action:'open', dossierId:d.id}); });
+    list.appendChild(b);
+  });
+  var card=document.getElementById('dossier-open-card');
+  var d=r.open;
+  if(!d){ card.hidden=true; }
+  else {
+    card.hidden=false;
+    document.getElementById('dz-open-title').textContent=d.title||'Dossier';
+    document.getElementById('dz-open-meta').textContent=(d.created||'')+' · updated '+(d.updated||'')+(d.caseSlug?' · stands as case '+d.caseSlug:'');
+    var keys=document.getElementById('dz-keys'); keys.innerHTML='';
+    (d.keys||[]).forEach(function(k){ var row=h('div','defrow'); row.appendChild(h('b','',k.type||'')); row.appendChild(h('span','',k.value||'')); keys.appendChild(row); });
+    if(!(d.keys||[]).length) keys.appendChild(h('p','muted','No keys tried yet.'));
+    var els=document.getElementById('dz-elements'); els.innerHTML='';
+    if(!(d.elements||[]).length) els.appendChild(h('p','muted','No elements yet — runs land their material here.'));
+    (d.elements||[]).forEach(function(e){
+      var box=h('div','msg');
+      box.appendChild(h('b','',e.label||e.title||e.value||e.id));
+      var text=e.markdown||e.text||e.summary||'';
+      if(text){ var t=h('div','',String(text).slice(0,600)); t.style.whiteSpace='pre-wrap'; box.appendChild(t); }
+      if(e.cases&&e.cases.length) box.appendChild(h('small','muted','Filed into: '+e.cases.map(function(c){return c.name;}).join(', ')));
+      var row=h('div','btnrow');
+      var pivot=h('button','','Pivot on this'); pivot.addEventListener('click', function(){ PET.dzAct({action:'pivot', keyType:e.keyType||e.type||'username', value:e.value||e.label||''}); });
+      row.appendChild(pivot);
+      var del=h('button','','Delete element'); del.addEventListener('click', function(){
+        if(del.getAttribute('data-arm')){ PET.dzAct({action:'delete-element', elementId:e.id, dossierId:d.id}); }
+        else { del.setAttribute('data-arm','1'); del.textContent='Delete everywhere it stands?'; }
+      }); row.appendChild(del);
+      box.appendChild(row); els.appendChild(box);
+    });
+    var links=document.getElementById('dz-links'); links.innerHTML='';
+    if(!(d.links||[]).length) links.appendChild(h('p','muted','No links yet — pivots draw them.'));
+    (d.links||[]).forEach(function(l){ var row=h('div','defrow'); row.appendChild(h('b','',l.label||'link')); row.appendChild(h('span','',(l.from||'')+' → '+(l.to||''))); links.appendChild(row); });
+    var cs=document.getElementById('dz-case-select'); cs.innerHTML='';
+    PET.get('/api/cases').then(function(cr){ (cr.cases||[]).forEach(function(c){ var o=h('option','',c.name); o.value=c.slug; cs.appendChild(o); }); });
+    var ms=document.getElementById('dz-merge-select'); ms.innerHTML='';
+    (r.dossiers||[]).forEach(function(o2){ if(o2.id!==d.id){ var o=h('option','',o2.title); o.value=o2.id; ms.appendChild(o); } });
+    document.getElementById('dz-opencase-btn').textContent = d.caseSlug ? 'Stands as case '+d.caseSlug : 'Open as a case';
+  }
+  var runs=document.getElementById('dossier-runs'); runs.innerHTML='';
+  if(!(r.runs||[]).length) runs.appendChild(h('p','muted','No runs yet.'));
+  (r.runs||[]).forEach(function(run){
+    var box=h('div','msg');
+    box.appendChild(h('b','',(run.keyType||'')+' '+(run.key||run.value||'')));
+    box.appendChild(h('small','muted',' '+(run.at||'')));
+    if(run.summary) box.appendChild(h('div','',run.summary));
+    runs.appendChild(box);
+  });
+  var plan=document.getElementById('dossier-plan');
+  if(r.plan){
+    plan.innerHTML='';
+    plan.appendChild(h('h4','','The composed run — '+r.plan.keyType+' '+r.plan.value));
+    (r.plan.steps||[]).forEach(function(s){ var row=h('div','defrow'); row.appendChild(h('b','',s.shelf)); row.appendChild(h('span','',s.note+' · '+s.requests+' request(s)')); plan.appendChild(row); });
+    plan.appendChild(h('p','muted',r.plan.totalRequests+' request(s) in all. '+(r.plan.after||'')));
+    var fire=h('button','act','Run the plan'); fire.addEventListener('click', function(){ PET.dzAct({action:'run-plan', keyType:r.plan.keyType, value:r.plan.value, confirm:true}); });
+    plan.appendChild(fire);
+  } else if(r.planRan){
+    plan.innerHTML=''; plan.appendChild(h('p','',(r.planRan||[]).join(' · ')));
+  }
+};
+/* Casework wiring — every form and button in the suite. */
+PET.wireCasework = function(){
+  var on=function(id, ev, fn){ var el=document.getElementById(id); if(el) el.addEventListener(ev, fn); };
+  var val=function(id){ var el=document.getElementById(id); return el?el.value:''; };
+  on('case-new','submit', function(ev){ ev.preventDefault();
+    PET.post('/api/cases/create', {name:val('case-new-title'), client:val('case-new-client'), scope:val('case-new-scope'), fields:{summary:val('case-new-summary'), type:val('case-new-type'), priority:val('case-new-priority'), tags:val('case-new-tags'), sensitive:document.getElementById('case-new-sensitive').checked}}).then(function(r){
+      if(r.ok&&r.case){ PET.openCase(r.case.slug); caseMsg('Case opened — with its own chat standing by.'); } else caseMsg((r&&r.reason)||'The case could not be opened.');
+    }); });
+  on('case-draft-btn','click', function(){ PET.openDraft(); });
+  on('draft-swipe','click', function(){ PET.swipeDraft(); });
+  on('draft-form','submit', function(ev){ ev.preventDefault(); PET.submitDraft(); });
+  on('case-note-form','submit', function(ev){ ev.preventDefault(); var text=val('case-note-text');
+    var el=h('div'); PET.writeOrQueue('case-note', function(){ return PET.post('/api/cases/'+encodeURIComponent(PET.currentCase)+'/notes',{text:text}); }, {caseId:PET.currentCase, text:text}, el).then(function(){ PET.openCase(PET.currentCase); }); });
+  on('case-status-save','click', function(){ PET.post('/api/cases/'+encodeURIComponent(PET.currentCase)+'/status',{status:val('case-status')}).then(function(){ PET.openCase(PET.currentCase); }); });
+  on('case-sensitive-toggle','change', function(ev){
+    var want=ev.target.checked;
+    PET.post('/api/cases/update', {case:PET.currentCase, fields:{sensitive:want}}).then(function(r){
+      if(r.ok&&r.case){ caseMsg(r.case.sensitive===want ? (want?'Sensitive is on — the bridge stored it.':'Sensitive is off — the bridge stored it.') : 'The bridge stored a different value than the flip asked for — showing what it holds.'); PET.renderCase(r.case); }
+      else { caseMsg('The sensitive change could not be saved — the switch shows the stored state.'); PET.openCase(PET.currentCase); }
+    }); });
+  on('case-open-toggle','click', function(){
+    PET.get('/api/cases/'+encodeURIComponent(PET.currentCase)).then(function(r){
+      var slug=(r.case&&r.case.isOpen)?'':PET.currentCase;
+      PET.post('/api/cases/open', {case:slug}).then(function(rr){ caseMsg(slug?'The open case is now this one — Navi files to it from chat.':'No case is open now.'); PET.openCase(PET.currentCase); });
+    }); });
+  on('case-chat-btn','click', function(){
+    PET.post('/api/cases/chat', {case:PET.currentCase}).then(function(r){
+      if(r.ok&&r.chatId){ PET.openChat(r.chatId); } else caseMsg((r&&r.reason)||'The case chat could not be opened.');
+    }); });
+  on('case-report-btn','click', function(){
+    PET.post('/api/cases/report', {case:PET.currentCase}).then(function(r){
+      if(r.ok){ var card=document.getElementById('case-report-card'); card.hidden=false;
+        document.getElementById('case-report-text').textContent=r.report+(r.withheld?('\n— '+r.withheld+' internal note(s) withheld, and counted above.'):'');
+        PET._reportText=r.report;
+      } else caseMsg((r&&r.reason)||'The report could not be exported.');
+    }); });
+  on('case-report-dl','click', function(){
+    var blob=new Blob([PET._reportText||''], {type:'text/markdown'}); var a=h('a'); a.href=URL.createObjectURL(blob); a.download='report.md'; a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
+  });
+  on('case-edit','submit', function(ev){ ev.preventDefault();
+    PET.post('/api/cases/update', {case:PET.currentCase, fields:{summary:val('ce-summary'), type:val('ce-type'), priority:val('ce-priority'), status:val('ce-status'), tags:val('ce-tags'), owner:val('ce-owner'), related:val('ce-related'), outcome:val('ce-outcome')}}).then(function(r){
+      if(r.ok&&r.case){ caseMsg('Saved — the case shows what the bridge stored.'); PET.renderCase(r.case); } else caseMsg('The case could not be saved: '+((r&&r.reason)||'the bridge did not answer'));
+    }); });
+  on('finding-form','submit', function(ev){ ev.preventDefault();
+    PET.post('/api/cases/file', {case:PET.currentCase, kind:'finding', title:val('ff-title'), body:val('ff-body'), severity:val('ff-sev'), internal:document.getElementById('ff-internal').checked}).then(function(r){
+      if(r.ok){ caseMsg('Finding filed.'); PET.openCase(PET.currentCase); } else caseMsg((r&&r.reason)||'The finding could not be filed.');
+    }); });
+  on('entity-form','submit', function(ev){ ev.preventDefault();
+    PET.post('/api/cases/register', {case:PET.currentCase, register:'entities', heading:val('ef-name'), fields:{type:val('ef-type'), role:val('ef-role')}, body:''}).then(function(r){
+      if(r.ok&&r.case){ caseMsg('Entity added — confirmed, as your own filing.'); PET.renderCase(r.case); } else caseMsg((r&&r.reason)||'The entity could not be added.');
+    }); });
+  on('obs-form','submit', function(ev){ ev.preventDefault();
+    PET.post('/api/cases/register', {case:PET.currentCase, register:'observables', heading:val('of-value'), fields:{kind:val('of-kind')}, body:val('of-ctx')}).then(function(r){
+      if(r.ok&&r.case){ caseMsg('Observable added — it now feeds the Wire matching.'); PET.renderCase(r.case); } else caseMsg((r&&r.reason)||'The observable could not be added.');
+    }); });
+  on('task-form','submit', function(ev){ ev.preventDefault();
+    PET.post('/api/cases/register', {case:PET.currentCase, register:'tasks', heading:val('tf-text'), fields:{}, body:''}).then(function(r){
+      if(r.ok&&r.case){ caseMsg('Task added.'); PET.renderCase(r.case); } else caseMsg((r&&r.reason)||'The task could not be added.');
+    }); });
+  on('timeline-form','submit', function(ev){ ev.preventDefault();
+    PET.post('/api/cases/timeline', {case:PET.currentCase, title:val('tf-title'), body:val('tf-body')}).then(function(r){
+      if(r.ok){ caseMsg('Entry added.'); PET.openCase(PET.currentCase); } else caseMsg((r&&r.reason)||'The entry could not be added.');
+    }); });
+  on('shelf-form','submit', function(ev){ ev.preventDefault();
+    PET.post('/api/cases/shelf', {case:PET.currentCase, act:'add', card:{title:val('sf-title'), text:val('sf-text'), url:val('sf-url'), source:'case'}}).then(function(r){
+      if(r.ok){ caseMsg('Card shelved.'); PET.openCase(PET.currentCase); } else caseMsg((r&&r.reason)||'The card could not be shelved.');
+    }); });
+  on('ev-upload','click', function(){
+    var inp=document.getElementById('ev-file'); var f=inp.files&&inp.files[0];
+    if(!f){ caseMsg('Pick the evidence file first.'); return; }
+    var rd=new FileReader();
+    rd.onload=function(){
+      var b64=String(rd.result||'').split(',')[1]||'';
+      PET.post('/api/cases/evidence', {case:PET.currentCase, name:f.name, dataBase64:b64, description:val('ev-desc'), acquired:val('ev-acq'), custody:val('ev-custody')}).then(function(r){
+        if(r.ok){ caseMsg('Evidence filed — SHA-256 '+(r.evidence&&r.evidence.sha256||'')); PET.openCase(PET.currentCase); } else caseMsg((r&&r.reason)||'The evidence could not be filed.');
+      });
+    };
+    rd.readAsDataURL(f);
+  });
+  on('vault-export-btn','click', function(){
+    PET.get('/api/vault/export').then(function(r){
+      var blob=new Blob([JSON.stringify(r.notes||[], null, 2)], {type:'application/json'}); var a=h('a'); a.href=URL.createObjectURL(blob); a.download='vault-export.json'; a.click(); setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
+    }); });
+  on('vault-folder-del','click', function(){
+    var f=val('vault-folder'); var m=document.getElementById('vault-msg');
+    if(!f){ m.textContent='Pick the folder above first — the folder filter is the selection.'; return; }
+    PET.post('/api/vault/folder/delete', {folder:f}).then(function(r){ m.textContent=r.ok?('Folder deleted — '+r.deleted+' note(s) went with it.'):((r&&r.reason)||'Refused'); PET.views.vault(); });
+  });
+  on('dossier-run-form','submit', function(ev){ ev.preventDefault();
+    PET.dzAct({action:'run', keyType:val('dz-type'), value:val('dz-value')}); });
+  on('dz-plan-btn','click', function(){
+    PET.dzAct({action:'plan', keyType:val('dz-type'), value:val('dz-value')}); });
+  on('dossier-new-form','submit', function(ev){ ev.preventDefault();
+    PET.dzAct({action:'new', title:val('dz-new-title')}); });
+  on('dz-file-btn','click', function(){
+    var d=PET.dossierState&&PET.dossierState.open; if(!d) return;
+    PET.dzAct({action:'file', dossierId:d.id, case:val('dz-case-select')}); });
+  on('dz-opencase-btn','click', function(){
+    var d=PET.dossierState&&PET.dossierState.open; if(!d) return;
+    PET.dzAct({action:'open-case', dossierId:d.id}).then(function(){ PET.views.cases(); }); });
+  on('dz-merge-btn','click', function(){
+    var d=PET.dossierState&&PET.dossierState.open; if(!d) return;
+    PET.dzAct({action:'merge', keepId:d.id, dropId:val('dz-merge-select')}); });
+};
+
 /* Persona */
 PET.views.persona = function(){
   PET.get('/api/persona').then(function(r){
@@ -620,10 +1099,7 @@ document.addEventListener('DOMContentLoaded', function(){
   document.querySelectorAll('#wire-seg [data-tab]').forEach(function(b){ b.addEventListener('click', function(){ PET.wireTab=b.getAttribute('data-tab'); PET.views.wire(); }); });
   document.querySelectorAll('#row-seg [data-rowtab]').forEach(function(b){ b.addEventListener('click', function(){ PET.rowTab=b.getAttribute('data-rowtab'); PET.views.row(); }); });
   document.getElementById('reader-close-top').addEventListener('click', function(){ PET.closeSheets(); });
-  document.getElementById('case-new').addEventListener('submit', function(ev){ ev.preventDefault(); PET.post('/api/cases',{title:document.getElementById('case-new-title').value}).then(function(){ PET.views.cases(); }); });
-  document.getElementById('case-note-form').addEventListener('submit', function(ev){ ev.preventDefault(); var text=document.getElementById('case-note-text').value;
-    var el=h('div'); PET.writeOrQueue('case-note', function(){ return PET.post('/api/cases/'+encodeURIComponent(PET.currentCase)+'/notes',{text:text}); }, {caseId:PET.currentCase, text:text}, el).then(function(){ PET.openCase(PET.currentCase); }); });
-  document.getElementById('case-status-save').addEventListener('click', function(){ PET.post('/api/cases/'+encodeURIComponent(PET.currentCase)+'/status',{status:document.getElementById('case-status').value}).then(function(){ PET.openCase(PET.currentCase); }); });
+  PET.wireCasework();
   document.getElementById('vault-search-btn').addEventListener('click', PET.views.vault);
   document.getElementById('note-new-btn').addEventListener('click', function(){ document.getElementById('note-id').value=''; document.getElementById('note-title').value=''; document.getElementById('note-text').value=''; document.getElementById('note-folder').value=''; PET.openSheet('sheet-note'); });
   document.getElementById('note-form').addEventListener('submit', function(ev){ ev.preventDefault(); var id=document.getElementById('note-id').value; var payload={title:document.getElementById('note-title').value, text:document.getElementById('note-text').value, folder:document.getElementById('note-folder').value};
@@ -631,7 +1107,6 @@ document.addEventListener('DOMContentLoaded', function(){
     if(id) payload.id=id;
     PET.writeOrQueue('vault-note', direct, payload, el).then(function(){ PET.closeSheets(); PET.views.vault(); }); });
   document.getElementById('note-delete').addEventListener('click', function(){ var id=document.getElementById('note-id').value; if(id) PET.post('/api/vault/notes/'+encodeURIComponent(id)+'/delete').then(function(){ PET.closeSheets(); PET.views.vault(); }); });
-  document.getElementById('dossier-form').addEventListener('submit', function(ev){ ev.preventDefault(); var fields; try{ fields=JSON.parse(document.getElementById('dossier-json').value); }catch(e){ document.getElementById('dossier-msg').textContent='That is not valid JSON.'; return; } PET.post('/api/dossier',{fields:fields}).then(function(r){ document.getElementById('dossier-msg').textContent = r.ok===false?(r.reason||'Refused'):'Saved.'; }); });
   document.getElementById('persona-form').addEventListener('submit', function(ev){ ev.preventDefault(); PET.post('/api/persona',{soul:document.getElementById('soul-text').value, memory:document.getElementById('memory-text').value}).then(function(r){ document.getElementById('persona-msg').textContent = r.ok===false?(r.reason||'Refused'):'Saved.'; }); });
   document.getElementById('shard-form').addEventListener('submit', function(ev){ ev.preventDefault(); PET.post('/api/persona/shards',{slug:document.getElementById('shard-slug').value||undefined, name:document.getElementById('shard-name').value, text:document.getElementById('shard-text').value}).then(function(){ PET.closeSheets(); PET.views.persona(); }); });
   document.getElementById('rag-form').addEventListener('submit', function(ev){ ev.preventDefault(); PET.post('/api/rag/packs',{name:document.getElementById('rag-name').value, text:document.getElementById('rag-text').value}).then(function(){ PET.closeSheets(); PET.views.rag(); }); });

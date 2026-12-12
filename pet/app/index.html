@@ -105,7 +105,7 @@
 
   <!-- ROW — Apex's setup (Workstream D): one view, two tabs,
        Dispatches and Podcast, exactly as the seat's Nocturne Row
-       view stands. Row's Own is its own surface, as in Apex. -->
+       view stands. -->
   <section class="view" id="view-row"><h2>Nocturne Row</h2>
     <div class="seg" id="row-seg" role="tablist" aria-label="Nocturne Row sections">
       <button data-rowtab="dispatches" type="button" role="tab" aria-selected="true">Dispatches</button><button data-rowtab="podcast" type="button" role="tab" aria-selected="false">Podcast</button>
@@ -114,30 +114,152 @@
     <div id="row-pane-podcast" style="display:none"><div id="row-podcast"></div></div>
   </section>
 
-  <!-- ROW'S OWN — her feed, its own view as in Apex -->
-  <section class="view" id="view-rowsown"><h2>Row's Own</h2><div id="rowsown-list"></div></section>
+  <!-- NAVI'S FEED — her OnlyNavi posts (Alex, 2026-12-11:
+       "Row's Own should be Navi's Feed"). The view that carried
+       the rowsown posts now carries her living feed; the rowsown
+       data path still answers at /api/row, unsurfaced. -->
+  <section class="view" id="view-navifeed"><h2>Navi's Feed</h2><div id="navifeed-list"></div></section>
 
   <!-- CASES -->
-  <section class="view" id="view-cases"><h2>Case Files</h2><div id="case-list"></div>
-    <form id="case-new"><label for="case-new-title">New case title</label><input id="case-new-title" required><button class="act" type="submit">Create case</button></form></section>
-  <section class="view" id="view-case"><h2 id="case-title">Case</h2><p class="muted" id="case-meta"></p>
-    <label for="case-status">Status</label><select id="case-status"><option>open</option><option>active</option><option>closed</option></select>
-    <button id="case-status-save" type="button">Save status</button>
-    <h3>Notes &amp; evidence</h3><div id="case-timeline"></div>
-    <form id="case-note-form"><label for="case-note-text">Add a note</label><textarea id="case-note-text" required></textarea><button class="act" type="submit">Add note</button></form>
-    <button data-goto="cases" type="button">Back to Case Files</button></section>
+  <section class="view" id="view-cases"><h2>Case Files</h2>
+    <p class="muted">The engagement workspace — your cases, in your account's own vault. One case at a time is <b>open</b>: the open case is where Navi files findings from chat.</p>
+    <p id="case-msg" class="err"></p>
+    <div class="card"><h3>Open a case</h3>
+    <form id="case-new">
+      <label for="case-new-title">Case name</label><input id="case-new-title" required>
+      <label for="case-new-client">Client</label><input id="case-new-client">
+      <label for="case-new-scope">Scope</label><input id="case-new-scope">
+      <label for="case-new-summary">Summary — one line</label><input id="case-new-summary">
+      <label for="case-new-type">Type</label><select id="case-new-type"><option value="incident">Incident</option><option value="investigation" selected>Investigation</option><option value="research">Research</option><option value="hunt">Hunt</option><option value="locate">Locate</option></select>
+      <label for="case-new-priority">Priority</label><select id="case-new-priority"><option value="low">Low</option><option value="normal" selected>Normal</option><option value="high">High</option><option value="critical">Critical</option></select>
+      <label for="case-new-tags">Tags — comma separated</label><input id="case-new-tags">
+      <label class="checkrow"><input type="checkbox" id="case-new-sensitive"> Sensitive — its name and summary stay off shared lists</label>
+      <button class="act" type="submit">Create the case</button>
+    </form>
+    <button id="case-draft-btn" type="button">New case from a chat…</button>
+    </div>
+    <div id="case-list"></div></section>
+
+  <section class="view" id="view-case">
+    <button data-goto="cases" type="button">← All cases</button>
+    <h2 id="case-title">Case</h2><p class="muted" id="case-meta"></p>
+    <div class="card" id="case-defs"></div>
+    <p id="case-detail-msg" class="err"></p>
+    <div class="card"><h3>Standing</h3>
+      <div class="btnrow"><button id="case-open-toggle" type="button">Make this the open case</button>
+      <button id="case-chat-btn" type="button">Open the case chat</button>
+      <button id="case-report-btn" class="act" type="button">Export the report</button></div>
+      <label class="checkrow"><input type="checkbox" id="case-sensitive-toggle"> Sensitive case</label>
+      <label for="case-status">Status</label><select id="case-status"><option>open</option><option>active</option><option>closed</option></select>
+      <button id="case-status-save" type="button">Save status</button>
+      <div id="case-report-card" hidden><h4>Report</h4><pre id="case-report-text" class="report"></pre><button id="case-report-dl" type="button">Download report.md</button></div>
+    </div>
+    <div class="card"><h3>Edit the case</h3>
+    <form id="case-edit">
+      <label for="ce-summary">Summary</label><input id="ce-summary">
+      <label for="ce-type">Type</label><select id="ce-type"><option value="incident">incident</option><option value="investigation">investigation</option><option value="research">research</option><option value="hunt">hunt</option><option value="locate">locate</option></select>
+      <label for="ce-priority">Priority</label><select id="ce-priority"><option value="low">low</option><option value="normal">normal</option><option value="high">high</option><option value="critical">critical</option></select>
+      <label for="ce-status">Status</label><select id="ce-status"><option value="open">open</option><option value="closed">closed</option></select>
+      <label for="ce-tags">Tags</label><input id="ce-tags">
+      <label for="ce-owner">Owner</label><input id="ce-owner">
+      <label for="ce-related">Related cases — slugs</label><input id="ce-related">
+      <label for="ce-outcome">Outcome — when closing</label><input id="ce-outcome">
+      <button class="act" type="submit">Save the case</button>
+    </form></div>
+    <div class="card" id="case-matches-card" hidden><h3>Wire matches</h3><p class="muted">Stories and CVEs matching this case's observables or entities. A match is a lead — not a finding.</p><div id="case-matches"></div></div>
+    <div class="card"><h3>Findings</h3>
+      <form id="finding-form">
+        <label for="ff-title">Finding title</label><input id="ff-title" required>
+        <label for="ff-sev">Severity</label><select id="ff-sev"><option value="critical">Critical</option><option value="high">High</option><option value="medium" selected>Medium</option><option value="low">Low</option><option value="info">Info</option></select>
+        <label class="checkrow"><input type="checkbox" id="ff-internal"> Internal — withheld from report exports (and counted there)</label>
+        <label for="ff-body">Detail</label><textarea id="ff-body"></textarea>
+        <button class="act" type="submit">File the finding</button>
+      </form>
+      <div id="finding-list"></div></div>
+    <div class="card"><h3>Entities</h3>
+      <form id="entity-form">
+        <label for="ef-name">Name — a person, org, account, system, or place</label><input id="ef-name" required>
+        <label for="ef-type">Type</label><select id="ef-type"><option>person</option><option>org</option><option>account</option><option>system</option><option>place</option><option>other</option></select>
+        <label for="ef-role">Role in the case</label><input id="ef-role">
+        <button class="act" type="submit">Add the entity</button>
+      </form>
+      <div id="entity-list"></div></div>
+    <div class="card"><h3>Observables</h3>
+      <form id="obs-form">
+        <label for="of-value">Value — an IP, domain, URL, hash, file, wallet…</label><input id="of-value" required>
+        <label for="of-kind">Kind</label><select id="of-kind"><option>ip</option><option>domain</option><option>url</option><option>hash</option><option>file</option><option>wallet</option><option>other</option></select>
+        <label for="of-ctx">Context — where it was seen</label><input id="of-ctx">
+        <button class="act" type="submit">Add the observable</button>
+      </form>
+      <div id="obs-list"></div></div>
+    <div class="card"><h3>Tasks</h3>
+      <form id="task-form"><label for="tf-text">A next step</label><input id="tf-text" required>
+      <button class="act" type="submit">Add the task</button></form>
+      <div id="task-list"></div></div>
+    <div class="card"><h3>Evidence</h3>
+      <label for="ev-file">Evidence file</label><input id="ev-file" type="file">
+      <label for="ev-desc">Description</label><input id="ev-desc">
+      <label for="ev-acq">Acquired</label><input id="ev-acq">
+      <label for="ev-custody">Custody note</label><input id="ev-custody">
+      <button id="ev-upload" class="act" type="button">File the evidence</button>
+      <div id="evidence-list"></div>
+      <h4>Filed exhibits</h4><div id="filed-list"></div></div>
+    <div class="card"><h3>Timeline</h3>
+      <form id="timeline-form">
+        <label for="tf-title">Entry title</label><input id="tf-title" required>
+        <label for="tf-body">What happened</label><textarea id="tf-body"></textarea>
+        <button class="act" type="submit">Add the entry</button>
+      </form>
+      <form id="case-note-form"><label for="case-note-text">Add a note</label><textarea id="case-note-text" required></textarea><button class="act" type="submit">Add note</button></form>
+      <div id="case-timeline"></div></div>
+    <div class="card"><h3>Shelf</h3><p class="muted">Cards kept on this case — filed from chat, the Wire, or by hand.</p>
+      <form id="shelf-form">
+        <label for="sf-title">Card title</label><input id="sf-title" required>
+        <label for="sf-text">Text</label><textarea id="sf-text"></textarea>
+        <label for="sf-url">Link</label><input id="sf-url">
+        <button class="act" type="submit">Shelve the card</button>
+      </form>
+      <div id="shelf-list"></div></div>
+    <div class="card danger"><h3>Delete this case</h3>
+      <p class="muted">Removing a case removes all of its evidence files and its tied chat. There is no undo; copies inside backups already taken stay in those backups.</p>
+      <div id="case-delete-zone"><button id="case-delete-arm" type="button">Delete this case…</button></div>
+    </div>
+  </section>
 
   <!-- VAULT -->
   <section class="view" id="view-vault"><h2>Vault</h2>
     <label for="vault-q">Search</label><input id="vault-q"><label for="vault-folder">Folder</label><select id="vault-folder"><option value="">All folders</option></select>
-    <button id="vault-search-btn" type="button">Search</button> <button id="note-new-btn" class="act" type="button">New note</button>
+    <div class="btnrow"><button id="vault-search-btn" type="button">Search</button> <button id="note-new-btn" class="act" type="button">New note</button> <button id="vault-export-btn" type="button">Export the vault</button> <button id="vault-folder-del" type="button">Delete this folder</button></div>
+    <p id="vault-msg" class="err"></p>
     <div id="vault-list" style="margin-top:12px"></div></section>
 
   <!-- DOSSIER -->
-  <section class="view" id="view-dossier"><h2>The Dossier</h2><p class="muted" id="dossier-updated"></p>
-    <div class="card" id="dossier-summary"></div>
-    <form id="dossier-form"><label for="dossier-json">Dossier fields (JSON)</label><textarea id="dossier-json" style="min-height:200px"></textarea>
-    <p id="dossier-msg" class="err"></p><button class="act" type="submit">Save dossier</button></form></section>
+  <section class="view" id="view-dossier"><h2>The Dossier</h2>
+    <p class="muted">The investigation kit: keys in, dossiers out — elements, links, runs and the formed document on the Dossiers shelf of your Vault. It never seeks credential material; a secrets-shaped ask is refused by name, and the refusal is what the history shows.</p>
+    <p id="dossier-msg" class="err"></p>
+    <div class="card"><h3>Run a key</h3>
+    <form id="dossier-run-form">
+      <label for="dz-type">Key type</label><select id="dz-type"><option>person</option><option>username</option><option>email</option><option>phone</option><option>photo</option><option>courts</option><option>business</option><option>license</option><option>archive</option><option>address</option></select>
+      <label for="dz-value">Value</label><input id="dz-value" required>
+      <div class="btnrow"><button id="dz-plan-btn" type="button">Compose the plan</button><button class="act" type="submit">Run it</button></div>
+    </form>
+    <div id="dossier-plan"></div></div>
+    <div class="card"><h3>Dossiers</h3>
+    <form id="dossier-new-form"><label for="dz-new-title">New dossier title</label><input id="dz-new-title"><button class="act" type="submit">Start a dossier</button></form>
+    <div id="dossier-list"></div></div>
+    <div class="card" id="dossier-open-card" hidden><h3 id="dz-open-title">Dossier</h3>
+      <p class="muted" id="dz-open-meta"></p>
+      <h4>Keys</h4><div id="dz-keys"></div>
+      <h4>Elements</h4><div id="dz-elements"></div>
+      <h4>Links</h4><div id="dz-links"></div>
+      <div class="btnrow"><button id="dz-file-btn" type="button">File to a case</button>
+      <button id="dz-opencase-btn" type="button">Open as a case</button>
+      <button id="dz-merge-btn" type="button">Merge another dossier into this one</button></div>
+      <label for="dz-case-select">Case</label><select id="dz-case-select"></select>
+      <label for="dz-merge-select">Merge from</label><select id="dz-merge-select"></select>
+    </div>
+    <div class="card"><h3>Run history</h3><div id="dossier-runs"></div></div>
+  </section>
 
   <!-- PERSONA -->
   <section class="view" id="view-persona"><h2>Persona Studio</h2>
@@ -196,12 +318,29 @@
 </div>
 
 <!-- Sheets -->
+<div class="sheet" id="sheet-draft"><div class="scrim"></div><div class="panel" role="dialog" aria-label="New case from a chat">
+  <h3>New case — from this chat</h3>
+  <p class="muted">PET swipes the conversation for the shape of the case — observables and entities land as unverified leads for your review. Nothing is created until you start it.</p>
+  <p id="draft-msg" class="err"></p>
+  <label for="draft-chat">Chat</label><select id="draft-chat"></select>
+  <button id="draft-swipe" class="act" type="button">Swipe the chat</button>
+  <form id="draft-form" hidden>
+    <label for="df-name">Case name</label><input id="df-name" required>
+    <label for="df-client">Client</label><input id="df-client">
+    <label for="df-scope">Scope</label><input id="df-scope">
+    <label for="df-summary">Summary</label><input id="df-summary">
+    <div id="draft-entities"></div><div id="draft-observables"></div>
+    <div class="btnrow"><button class="act" type="submit">Start the case</button></div>
+  </form>
+  <button type="button" onclick="PET.closeSheets()">Close</button>
+</div></div>
+
 <div class="sheet" id="sheet-navi"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Navi">
   <h3>Navi</h3>
   <button class="rowitem" data-goto="persona" type="button"><img class="glyph" src="icons/persona-studio.svg" alt=""><span class="grow">Persona Studio</span></button>
   <button class="rowitem" data-goto="rag" type="button"><img class="glyph" src="icons/rag.svg" alt=""><span class="grow">RAG</span></button>
   <button class="rowitem" data-goto="row" type="button"><img class="glyph" src="icons/nocturne-row.svg" alt=""><span class="grow">Nocturne Row</span></button>
-  <button class="rowitem" data-goto="rowsown" type="button"><img class="glyph" src="icons/navi.svg" alt=""><span class="grow">Row's Own</span></button>
+  <button class="rowitem" data-goto="navifeed" type="button"><img class="glyph" src="icons/navi.svg" alt=""><span class="grow">Navi's Feed</span></button>
 </div></div>
 
 <div class="sheet" id="sheet-casework"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Case Work">
@@ -230,9 +369,9 @@
 </div></div>
 
 <!-- The reader (Workstreams C + D): one reading surface for Wire
-     stories, CVE records, Dispatches and Row's Own posts — modeled
-     on the Apex seat's reader: a head bar naming the source, the
-     body scrolling under it, and the original one tap away. It is
+     stories, CVE records and Dispatches — modeled on the Apex
+     seat's reader: a head bar naming the source, the body
+     scrolling under it, and the original one tap away. It is
      a sheet, so closing it returns to the view exactly as it
      stood, scroll included. -->
 <div class="sheet fullsheet" id="sheet-reader"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Reader">
@@ -240,6 +379,14 @@
   <h3 id="reader-title"></h3>
   <div id="reader-body" class="reader-body"></div>
   <div id="reader-actions" class="reader-actions"></div>
+</div></div>
+
+<!-- The photo viewer: a feed post's full frame, one tap from
+     its card in Navi's Feed. -->
+<div class="sheet fullsheet" id="sheet-viewer"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Photo viewer">
+  <div class="reader-head"><p class="muted" id="viewer-meta"></p><button type="button" onclick="PET.closeSheets()">Close</button></div>
+  <img id="viewer-img" alt="">
+  <p id="viewer-cap"></p>
 </div></div>
 
 <div class="sheet" id="sheet-note"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Vault note">

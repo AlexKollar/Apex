@@ -40,6 +40,9 @@ DEFAULTS = {
     "github_client_id": "",
     # Her public feed — the presence strip's music source.
     "feed_url": "https://raw.githubusercontent.com/AlexKollar/onlynavi/main/rotation.json",
+    # Navi's Feed (the OnlyNavi page itself): the bridge reads the
+    # post blob the site renders from, at the site's own address.
+    "navifeed_url": "https://onlynavi.fans/",
 }
 
 
@@ -60,6 +63,7 @@ class PetConfig:
             "PET_ISSUER": "issuer",
             "PET_REDIRECT_URI": "redirect_uri",
             "PET_FEED_URL": "feed_url",
+            "PET_NAVIFEED_URL": "navifeed_url",
         }
         for env, key in env_map.items():
             if os.environ.get(env):

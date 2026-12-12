@@ -78,6 +78,21 @@ nav.tabs button.on{color:var(--cy)}nav.tabs img{width:24px;height:24px}
 .reader-actions{flex:0 0 auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:10px}
 .reader-actions a{display:inline-flex;align-items:center;min-height:44px;padding:10px 14px;border:1px solid var(--line);border-radius:var(--radius);text-decoration:none}
 .reader-actions a.act{background:var(--cy);color:#03222e;border-color:transparent;font-weight:700}
+/* Navi's Feed — her OnlyNavi posts as cards (Alex, 2026-12-11):
+   the site's thumb on the card, the full frame one tap away in
+   the viewer; the caption in full; the post's comments under it
+   as the site shows them. Images are fluid — max-width is the
+   global rule and the card clips nothing sideways. */
+.feedcard{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius-lg);padding:12px 14px;margin:0 0 12px;overflow-wrap:anywhere}
+.feedmeta{margin:0 0 8px}
+.feedimg{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:var(--radius);margin:0 0 10px;cursor:pointer}
+.feedcard p{margin:0 0 8px;line-height:1.55}
+.feedcomments{border-top:1px solid var(--line);margin-top:10px;padding-top:8px}
+.comment{margin:0 0 6px;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.comment .cfrom{font-weight:700;color:var(--cy)}
+.pollopt{display:inline-block;border:1px solid var(--line);border-radius:999px;padding:6px 12px;margin:0 6px 6px 0;font-size:13px;color:var(--dim)}
+#viewer-img{display:block;width:100%;height:auto;border-radius:var(--radius);border:1px solid var(--line)}
+#viewer-cap{font-size:15px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
 /* Workstream D: the podcast — episode cards and the one player. */
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
 .chip{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:2px 8px}
@@ -100,3 +115,20 @@ nav.tabs button.on{color:var(--cy)}nav.tabs img{width:24px;height:24px}
  .sheet .panel{left:auto;right:24px;bottom:24px;width:420px;border-radius:20px;border:2px solid var(--line)}
  .split{display:grid;grid-template-columns:380px 1fr;gap:14px;align-items:start}
 }
+
+/* Casework suite (the whole port): definition rows, button
+   rows, the report block, the danger card. */
+.btnrow{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
+.btnrow button{flex:1 1 auto;min-height:44px}
+.checkrow{display:flex;gap:10px;align-items:center;min-height:44px;font-size:14px}
+.checkrow input{width:20px;height:20px;flex:0 0 auto}
+.defrow{display:flex;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.defrow b{flex:0 0 92px;color:var(--dim);font-weight:600}
+.defrow span{flex:1;min-width:0;overflow-wrap:anywhere}
+.card.danger{border-color:var(--red)}
+pre.report{white-space:pre-wrap;word-break:break-word;font-size:12px;max-height:50vh;overflow:auto;background:var(--panel2,var(--panel));border:1px solid var(--line);border-radius:var(--radius);padding:10px}
+.badge{font-size:11px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;color:var(--dim);white-space:nowrap}
+.badge.sev-critical,.badge.sev-high{color:var(--red);border-color:var(--red)}
+.badge.sev-medium{color:var(--am)}
+.badge.lead{color:var(--am);border-color:var(--am)}
+.badge.navi{color:var(--green);border-color:var(--green)}

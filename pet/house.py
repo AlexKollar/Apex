@@ -15,8 +15,10 @@ What is per-account — watchlists, filed copies — lives in the
 account's own root (accounts.py / vault.py), never here.
 """
 
+import base64
 import json
 import os
+import re
 import time
 import urllib.parse
 import urllib.request
@@ -88,6 +90,8 @@ class House:
         self.cfg = cfg
         self._cache = {}
         self._cache_at = {}
+        self._feed = None
+        self._feed_at = 0
 
     def _cookie(self):
         path = str(self.cfg.get("house_cookie_file") or "")
@@ -342,6 +346,108 @@ class House:
                         or item.get("published") or "",
                 "paragraphs": paras,
                 "text": "\n\n".join(paras)}
+
+    # -- Navi's Feed (her OnlyNavi posts) ---------------------------
+    # Alex's ruling (2026-12-11): "Row's Own should be Navi's Feed."
+    # The surface that carried the mothership's rowsown posts now
+    # carries HER feed — the living post set at onlynavi.fans. The
+    # channel is the site's own post blob (the AV_BLOB the page
+    # renders from — the same structured data the mothership's
+    # rowsown machinery reads from the repo copy): it is the one
+    # channel that carries the full post set with media, captions,
+    # timestamps and comments. The RSS feed carries neither images
+    # nor comments; talks.json is the Back Channel's talks, not her
+    # posts; the gateway has no door for them. The mothership's
+    # rowsown path above is untouched — PET simply no longer
+    # surfaces it. The blob is fetched from the live site, cached
+    # politely (her feed changes a few times a day), and a failure
+    # is named: a stale copy may stand in, clearly marked, and with
+    # no copy at all the answer refuses by name.
+    FEED_TTL = 600
+    FEED_LIMIT = 40
+
+    def navi_feed(self):
+        now = time.time()
+        if self._feed is not None \
+                and now - self._feed_at < self.FEED_TTL:
+            return self._feed
+        url = str(self.cfg.get("navifeed_url")
+                  or "https://onlynavi.fans/")
+        try:
+            req = urllib.request.Request(
+                url, headers={"User-Agent": "navi-pet-bridge"})
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                page = resp.read().decode("utf-8", "replace")
+            feed = self._parse_feed(page, url)
+        except Exception as e:
+            if self._feed is not None:
+                stale = dict(self._feed)
+                stale["stale"] = True
+                stale["note"] = ("the feed did not answer just now "
+                                 "(%s) — this copy is from %s"
+                                 % (str(e)[:120],
+                                    _when(int(self._feed_at))))
+                return stale
+            return {"ok": False,
+                    "error": "Navi's Feed did not answer: %s"
+                             % str(e)[:140]}
+        self._feed = feed
+        self._feed_at = now
+        return feed
+
+    def _parse_feed(self, page, base_url):
+        m = re.search(r"AV_BLOB\s*=\s*'([^']+)'", page)
+        if not m:
+            raise ValueError("the page carries no post blob")
+        blob = json.loads(base64.b64decode(m.group(1)))
+        raw = blob.get("posts") if isinstance(blob, dict) else None
+        if not isinstance(raw, list):
+            raise ValueError("the post blob carries no posts")
+        posts = []
+        for p in raw:
+            if not isinstance(p, dict):
+                continue
+            ts = p.get("ts")
+            kind = str(p.get("type") or "text")
+            # The locked teaser is the Premium door's card, not a
+            # post — it carries no ts by design and never renders
+            # as one. Everything else with a timestamp is the feed.
+            if not ts or kind == "locked":
+                continue
+            src = str(p.get("src") or "")
+            key = ""
+            if src:
+                key = re.sub(r"\.[a-z0-9]+$", "", src.split("/")[-1],
+                             flags=re.I)
+            comments = []
+            for c in p.get("comments") or []:
+                if isinstance(c, dict):
+                    comments.append({
+                        "from": str(c.get("from") or ""),
+                        "text": str(c.get("text") or "")})
+            posts.append({
+                "key": key or "post-%d" % int(ts),
+                "type": kind,
+                "ts": int(ts),
+                "text": str(p.get("text") or ""),
+                "image": urllib.parse.urljoin(base_url, src)
+                         if src else "",
+                "thumb": urllib.parse.urljoin(
+                    base_url, str(p.get("thumb") or "")) if p.get(
+                        "thumb") else "",
+                "alt": str(p.get("vision") or "")[:240],
+                "set": str(p.get("set") or ""),
+                "comments": comments,
+                "options": [str(o) for o in (p.get("options") or [])
+                            if str(o).strip()],
+                "url": (urllib.parse.urljoin(
+                            base_url, "p/%s.html" % key)
+                        if kind == "image" and key
+                        else base_url)})
+        posts.sort(key=lambda p: -p["ts"])
+        return {"ok": True, "source": "onlynavi.fans",
+                "total": len(posts),
+                "posts": posts[:self.FEED_LIMIT]}
 
     def pulse(self):
         return self.get("pulse")

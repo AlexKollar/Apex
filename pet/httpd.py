@@ -11,6 +11,7 @@ The retired refusal text of the door era appears in no answer:
 what a route cannot do, it refuses by name with the reason.
 """
 
+import base64
 import json
 import os
 import threading
@@ -18,9 +19,11 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from . import VERSION, accounts as accounts_mod, backups as backups_mod, store
+from . import dossier_engine
 from .accounts import Registry
 from .auth import Oidc
 from .backups import BackupService
+from .casework import CaseWork
 from .chats import ChatStore
 from .engine import Composer, Engine
 from .house import House
@@ -63,12 +66,31 @@ class Context:
         self.presence = Presence(cfg, self.engine, self.voice)
         self.backups = BackupService(cfg, self.oidc)
         self.sync = SyncService(self.backups)
+        self._dossier_lock = threading.Lock()
 
     def chats(self, account):
         return ChatStore(account, self.composer)
 
     def vault(self, account):
         return Vault(account)
+
+    def casework(self, account):
+        return CaseWork(self.vault(account),
+                        chats=lambda: self.chats(account))
+
+    def dossier_act(self, account, data):
+        """One dossier act on the account's own store. The
+        extracted engine keeps its context in module globals
+        (the seat's shape), so the context switch and the act
+        run under one PET lock — the engine's own DOSSIER_LOCK
+        then serializes the act itself, as at the seat."""
+        with self._dossier_lock:
+            dossier_engine.use_account(
+                account.dir("vault", "dossiers.json"),
+                account.dir("vault", "files"),
+                self.vault(account), self.casework(account))
+            return dossier_engine.dossier_act(
+                data or {}, False, account=account.key)
 
     def rag(self, account):
         return Rag(account)
@@ -441,72 +463,291 @@ class HouseRoutes(Route):
         slug = (query.get("url") or query.get("slug") or [""])[0]
         return 200, self.ctx.house.row_article(slug)
 
+    def feed(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        return 200, self.ctx.house.navi_feed()
+
 
 class CaseRoutes(Route):
+    """Case Files, whole: the seat's casework acts on the
+    account's own casebook (pet/casework.py). Two generations
+    of route shape stand side by side — the REST shapes PET
+    1.0 shipped (/api/cases, /api/cases/<slug>/notes|status)
+    and the seat's act shapes (/api/cases/create, /register,
+    /review, ...) the borrowed view logic speaks. Both land
+    on the same store."""
+
+    def _cw(self, account):
+        return self.ctx.casework(account)
+
+    @staticmethod
+    def _slug(body, query=None):
+        if body and (body.get("case") or body.get("caseId")):
+            return body.get("case") or body.get("caseId")
+        if query:
+            return (query.get("case") or [""])[0]
+        return ""
+
     def list(self, handler, body, query):
         account, err = self.need_account(handler)
         if err:
             return err
-        return 200, {"ok": True,
-                     "cases": self.ctx.vault(account).list_cases()}
+        return 200, self._cw(account).list_payload()
 
     def create(self, handler, body, query):
         account, err = self.need_account(handler)
         if err:
             return err
-        case = self.ctx.vault(account).create_case(
-            body.get("title"), body.get("summary") or "")
-        return 200, {"ok": True, "case": case}
+        fields = body.get("fields")
+        if not isinstance(fields, dict):
+            fields = {}
+            if body.get("summary"):
+                fields["summary"] = body.get("summary")
+        detail, why = self._cw(account).create(
+            body.get("name") or body.get("title"),
+            body.get("client") or "", body.get("scope") or "", fields)
+        if why:
+            return 400, {"ok": False, "reason": why}
+        return 200, {"ok": True, "case": detail}
 
     def get(self, handler, body, query, case_id):
         account, err = self.need_account(handler)
         if err:
             return err
-        case = self.ctx.vault(account).get_case(case_id)
+        case = self._cw(account).detail_payload(
+            case_id, house=self.ctx.house)
         if case is None:
-            return 404, {"ok": False, "reason": "no such case in this account"}
+            return 404, {"ok": False,
+                         "reason": "no such case in this account"}
         return 200, {"ok": True, "case": case}
+
+    def detail_q(self, handler, body, query):
+        return self.get(handler, body, query, self._slug(body, query))
 
     def note(self, handler, body, query, case_id):
         account, err = self.need_account(handler)
         if err:
             return err
-        case = self.ctx.vault(account).case_note(
+        case = self._cw(account).add_note(
             case_id, body.get("text"), body.get("kind") or "note")
         if case is None:
-            return 404, {"ok": False, "reason": "no such case in this account"}
+            return 404, {"ok": False,
+                         "reason": "no such case in this account"}
         return 200, {"ok": True, "case": case}
 
     def status(self, handler, body, query, case_id):
         account, err = self.need_account(handler)
         if err:
             return err
-        case = self.ctx.vault(account).case_status(
+        case = self._cw(account).set_status_any(
             case_id, body.get("status"))
         if case is None:
-            return 404, {"ok": False, "reason": "no such case in this account"}
+            return 404, {"ok": False,
+                         "reason": "no such case in this account"}
         return 200, {"ok": True, "case": case}
 
     def file(self, handler, body, query):
         account, err = self.need_account(handler)
         if err:
             return err
-        vault = self.ctx.vault(account)
-        item = body.get("item") or {}
-        if not isinstance(item, dict) or not item.get("title"):
-            return 400, {"ok": False,
-                         "reason": "nothing to file — the item names no title"}
-        item = dict(item)
-        item["source"] = str(body.get("source") or item.get("source") or "")
-        case_id = body.get("caseId")
-        if not case_id:
-            case = vault.create_case("Filed: " + str(item["title"])[:120],
-                                     "Filed from %s." % (item["source"] or "PET"))
-            case_id = case["id"]
-        case = vault.case_file_evidence(case_id, item)
-        if case is None:
-            return 404, {"ok": False, "reason": "no such case in this account"}
-        return 200, {"ok": True, "case": case}
+        cw = self._cw(account)
+        if isinstance(body.get("item"), dict):
+            # The reader's door (PET 1.0 shape, unchanged): a
+            # Wire/Row item filed to a case, or to a case born
+            # from it when none is named.
+            item = dict(body.get("item") or {})
+            if not item.get("title"):
+                return 400, {"ok": False, "reason":
+                             "nothing to file — the item names no title"}
+            item["source"] = str(body.get("source")
+                                 or item.get("source") or "")
+            case, why = cw.file_item(
+                body.get("caseId") or body.get("case") or "", item)
+            if why:
+                return 404, {"ok": False, "reason": why}
+            return 200, {"ok": True, "case": case}
+        # The seat's shape: a finding / timeline entry / text
+        # exhibit filed by kind.
+        filed, why = cw.file_entry(
+            self._slug(body), body.get("kind") or "finding",
+            body.get("title"), body.get("body"),
+            body.get("severity") or "info",
+            body.get("internal") is True,
+            body.get("author") or "operator",
+            body.get("state"))
+        if why:
+            return 400, {"ok": False, "reason": why}
+        return 200, {"ok": True, "filed": filed.get("filed"),
+                     "kind": filed.get("kind")}
+
+    def update(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        detail, why = self._cw(account).update(
+            self._slug(body), body.get("fields") or {})
+        if why:
+            return 400, {"ok": False, "reason": why}
+        return 200, {"ok": True, "case": detail}
+
+    def delete_finding(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        cw = self._cw(account)
+        res, why = cw.delete_finding(
+            self._slug(body), body.get("file") or "",
+            body.get("reason") or "")
+        if why:
+            return 400, {"ok": False, "reason": why}
+        return 200, {"ok": True, "deleted": res,
+                     "case": cw.detail_payload(self._slug(body))}
+
+    def register(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        detail, why = self._cw(account).register_add(
+            self._slug(body), body.get("register"),
+            body.get("heading"), body.get("fields") or {},
+            body.get("body") or "",
+            unverified=body.get("unverified") is True,
+            author=body.get("author") or "operator")
+        if why:
+            return 400, {"ok": False, "reason": why}
+        return 200, {"ok": True, "case": detail}
+
+    def review(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        detail, why = self._cw(account).review(
+            self._slug(body), body.get("register"),
+            body.get("key") or "", body.get("action") or "")
+        if why:
+            return 400, {"ok": False, "reason": why}
+        return 200, {"ok": True, "case": detail}
+
+    def evidence(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        try:
+            raw = base64.b64decode(str(body.get("dataBase64") or ""),
+                                   validate=True)
+        except Exception:
+            return 400, {"ok": False, "reason":
+                         "the evidence body did not decode — "
+                         "nothing was filed"}
+        ev, why = self._cw(account).add_evidence_file(
+            self._slug(body), body.get("name"), raw,
+            body.get("description") or "", body.get("acquired") or "",
+            body.get("custody") or "")
+        if why:
+            return 400, {"ok": False, "reason": why}
+        return 200, {"ok": True, "evidence": ev}
+
+    def evidence_file(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        slug = (query.get("case") or [""])[0]
+        name = (query.get("name") or [""])[0]
+        data = self._cw(account).evidence_bytes(slug, name)
+        if data is None:
+            return 404, {"ok": False, "reason":
+                         "no such evidence file in this account"}
+        return 200, (data, "application/octet-stream")
+
+    def report(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        text, withheld, why = self._cw(account).report(self._slug(body))
+        if why:
+            return 400, {"ok": False, "reason": why}
+        return 200, {"ok": True, "report": text, "withheld": withheld}
+
+    def open_case(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        res, why = self._cw(account).set_open(self._slug(body))
+        if why:
+            return 400, {"ok": False, "reason": why}
+        return 200, {"ok": True, "open": res["open"],
+                     "chatId": res["chatId"]}
+
+    def chat(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        rec = self._cw(account).chat_ensure(self._slug(body))
+        if rec is None:
+            return 404, {"ok": False,
+                         "reason": "no such case in this account"}
+        return 200, {"ok": True, "chatId": rec["id"], "chat": rec}
+
+    def draft(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        chats = self.ctx.chats(account)
+        chat = chats.get(body.get("chatId") or "")
+        draft, why = self._cw(account).draft_from_chat(chat)
+        if why:
+            return 400, {"ok": False, "reason": why}
+        return 200, {"ok": True, "draft": draft}
+
+    def delete_case(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        res, why = self._cw(account).delete(self._slug(body))
+        if why:
+            return 400, {"ok": False, "reason": why}
+        return 200, {"ok": True, "deleted": res}
+
+    def shelf(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        cw = self._cw(account)
+        slug = self._slug(body)
+        act = str(body.get("act") or "list")
+        if act == "add":
+            ref, note, why = cw.shelf_add(
+                slug, body.get("card") or {},
+                by=body.get("by") or "operator")
+            if why:
+                return 400, {"ok": False, "reason": why}
+            return 200, {"ok": True, "ref": ref, "note": note,
+                         "shelf": cw.shelf(slug)}
+        if act == "remove":
+            gone, why = cw.shelf_remove(slug, body.get("ref") or "")
+            if why:
+                return 400, {"ok": False, "reason": why}
+            return 200, {"ok": True, "removed": gone,
+                         "shelf": cw.shelf(slug)}
+        shelf = cw.shelf(slug)
+        if shelf is None:
+            return 404, {"ok": False,
+                         "reason": "no such case in this account"}
+        chat = cw.chat_for(slug)
+        return 200, {"ok": True, "shelf": shelf,
+                     "chatId": chat["id"] if chat else None}
+
+    def timeline(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        filed, why = self._cw(account).add_timeline(
+            self._slug(body), body.get("title"), body.get("body"))
+        if why:
+            return 400, {"ok": False, "reason": why}
+        return 200, {"ok": True, "filed": filed.get("filed")}
 
 
 class VaultRoutes(Route):
@@ -557,17 +798,93 @@ class VaultRoutes(Route):
         account, err = self.need_account(handler)
         if err:
             return err
-        doc = self.ctx.vault(account).dossier()
-        return 200, {"ok": True, "dossier": doc.get("fields") or {},
-                     "updated": doc.get("updated")}
+        self._carry_legacy_dossier(account)
+        out = self.ctx.dossier_act(account, {"action": "state"})
+        return 200, out
 
     def dossier_save(self, handler, body, query):
         account, err = self.need_account(handler)
         if err:
             return err
-        doc = self.ctx.vault(account).save_dossier(body.get("fields") or {})
-        return 200, {"ok": True, "dossier": doc["fields"],
-                     "updated": doc["updated"]}
+        if isinstance(body, dict) and "fields" in body \
+                and "action" not in body:
+            # The PET 1.0 fields door, kept honest: the fields
+            # are preserved as a vault note, and the answer
+            # says the Dossier is the kit now.
+            vault = self.ctx.vault(account)
+            doc = vault.save_dossier(body.get("fields") or {})
+            self._carry_legacy_dossier(account, force=True)
+            return 200, {"ok": True, "dossier": doc["fields"],
+                         "updated": doc["updated"],
+                         "note": "kept as a vault note — the "
+                                 "Dossier is the investigation "
+                                 "kit now"}
+        out = self.ctx.dossier_act(account, body or {})
+        return (200 if out.get("ok") else 200), out
+
+    def _carry_legacy_dossier(self, account, force=False):
+        """PET 1.0's dossier was a single fields document. Its
+        contents are the account's data: on first sight of the
+        kit they are carried into a vault note (folder
+        'Dossiers'), never dropped."""
+        vault = self.ctx.vault(account)
+        doc = vault.dossier()
+        fields = doc.get("fields") or {}
+        if not fields:
+            return
+        notes, _f = vault.list_notes("PET 1.0 dossier fields",
+                                     "Dossiers")
+        if notes and not force:
+            return
+        import json as _json
+        text = _json.dumps(fields, indent=2, ensure_ascii=False)
+        if notes:
+            vault.update_note(notes[0]["id"], {"text": text})
+        else:
+            vault.create_note("PET 1.0 dossier fields", text,
+                              "Dossiers")
+
+    def export(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        vault = self.ctx.vault(account)
+        notes, folders = vault.list_notes()
+        full = []
+        for n in notes:
+            doc = vault.get_note(n["id"])
+            if doc is not None:
+                full.append(doc)
+        return 200, {"ok": True, "notes": full, "folders": folders}
+
+    def raw(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        note_id = (query.get("note") or [""])[0]
+        note = self.ctx.vault(account).get_note(note_id)
+        if note is None:
+            return 404, {"ok": False,
+                         "reason": "no such note in this vault"}
+        text = "# %s\n\n%s" % (note.get("title") or "",
+                                note.get("text") or "")
+        return 200, (text.encode("utf-8"),
+                     "text/plain; charset=utf-8")
+
+    def folder_delete(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        folder = str(body.get("folder") or "")
+        if not folder:
+            return 400, {"ok": False, "reason": "name the folder"}
+        vault = self.ctx.vault(account)
+        notes, _f = vault.list_notes("", folder)
+        gone = 0
+        for n in notes:
+            if vault.delete_note(n["id"]):
+                gone += 1
+        return 200, {"ok": True, "deleted": gone, "folder": folder}
 
 
 class SettingsRoutes(Route):
@@ -839,7 +1156,7 @@ def _outbox_appliers(ctx):
         return {"noteId": note["id"]}
 
     def case_note(account, payload):
-        case = ctx.vault(account).case_note(
+        case = ctx.casework(account).add_note(
             payload.get("caseId"), payload.get("text"),
             payload.get("kind") or "note")
         if case is None:
@@ -966,11 +1283,33 @@ class Router:
             ("GET", "/api/row", self.house.row),
             ("GET", "/api/row/podcast", self.house.row_podcast),
             ("GET", "/api/row/article", self.house.row_article),
+            ("GET", "/api/feed", self.house.feed),
             ("GET", "/api/cases", self.cases.list),
             ("POST", "/api/cases", self.cases.create),
             ("POST", "/api/cases/file", self.cases.file),
+            ("POST", "/api/cases/create", self.cases.create),
+            ("GET", "/api/cases/detail", self.cases.detail_q),
+            ("POST", "/api/cases/update", self.cases.update),
+            ("POST", "/api/cases/delete-finding",
+             self.cases.delete_finding),
+            ("POST", "/api/cases/register", self.cases.register),
+            ("POST", "/api/cases/review", self.cases.review),
+            ("POST", "/api/cases/evidence", self.cases.evidence),
+            ("GET", "/api/cases/evidence-file",
+             self.cases.evidence_file),
+            ("POST", "/api/cases/report", self.cases.report),
+            ("POST", "/api/cases/open", self.cases.open_case),
+            ("POST", "/api/cases/chat", self.cases.chat),
+            ("POST", "/api/cases/draft", self.cases.draft),
+            ("POST", "/api/cases/delete", self.cases.delete_case),
+            ("POST", "/api/cases/shelf", self.cases.shelf),
+            ("POST", "/api/cases/timeline", self.cases.timeline),
             ("GET", "/api/vault", self.vault.list),
+            ("GET", "/api/vault/export", self.vault.export),
+            ("GET", "/api/vault/raw", self.vault.raw),
             ("POST", "/api/vault/notes", self.vault.create),
+            ("POST", "/api/vault/folder/delete",
+             self.vault.folder_delete),
             ("GET", "/api/dossier", self.vault.dossier_get),
             ("POST", "/api/dossier", self.vault.dossier_save),
             ("GET", "/api/settings", self.settings.get),
