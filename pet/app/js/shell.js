@@ -5,7 +5,7 @@ PET.showView = function(name){
   PET.current = name;
   document.querySelectorAll('.view').forEach(function(v){ v.classList.toggle('on', v.id==='view-'+name); });
   document.querySelectorAll('nav.tabs [data-nav]').forEach(function(b){
-    var map={home:'home',chat:'chat',persona:'navi',rag:'navi',row:'navi',wire:'casework',cases:'casework',case:'casework',dossier:'casework',vault:'casework'};
+    var map={home:'home',chat:'chat',persona:'navi',rag:'navi',row:'navi',rowsown:'navi',wire:'casework',cases:'casework',case:'casework',dossier:'casework',vault:'casework'};
     b.classList.toggle('on', b.getAttribute('data-nav')===(map[name]||name));
   });
   document.getElementById('presence-strip').classList.toggle('on', name==='chat');

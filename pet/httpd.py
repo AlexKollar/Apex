@@ -411,17 +411,34 @@ class HouseRoutes(Route):
         store.write_json(account.dir("config", "watches.json"), watches)
         return 200, {"ok": True, "watches": watches}
 
+    def wire_article(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        url = (query.get("url") or [""])[0].strip()
+        if not url:
+            return 400, {"ok": False, "reason": "missing-url",
+                         "sentence": "The reader needs the article's "
+                                     "address — none was given."}
+        return 200, self.ctx.house.wire_article(url)
+
     def row(self, handler, body, query):
         account, err = self.need_account(handler)
         if err:
             return err
         return 200, self.ctx.house.row()
 
+    def row_podcast(self, handler, body, query):
+        account, err = self.need_account(handler)
+        if err:
+            return err
+        return 200, self.ctx.house.row_podcast()
+
     def row_article(self, handler, body, query):
         account, err = self.need_account(handler)
         if err:
             return err
-        slug = (query.get("slug") or [""])[0]
+        slug = (query.get("url") or query.get("slug") or [""])[0]
         return 200, self.ctx.house.row_article(slug)
 
 
@@ -944,8 +961,10 @@ class Router:
             ("POST", "/api/rag/packs", self.rag.add),
             ("POST", "/api/rag/packs/delete", self.rag.delete),
             ("GET", "/api/wire", self.house.wire),
+            ("GET", "/api/wire/article", self.house.wire_article),
             ("POST", "/api/wire/watches", self.house.watch_set),
             ("GET", "/api/row", self.house.row),
+            ("GET", "/api/row/podcast", self.house.row_podcast),
             ("GET", "/api/row/article", self.house.row_article),
             ("GET", "/api/cases", self.cases.list),
             ("POST", "/api/cases", self.cases.create),

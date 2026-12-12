@@ -80,6 +80,12 @@
     </div>
     <p id="chat-err" class="err" role="alert"></p>
     <div id="turns"></div>
+    <!-- /clear's inline confirmation (Workstream A): turns only —
+         her Memory is managed in Persona Studio and never wiped here. -->
+    <div id="clear-confirm" class="confirmbar" style="display:none">
+      <p>Clear this chat's turns? The chat stays, empty and usable. Her memory of you is not touched — memory is managed in Persona Studio.</p>
+      <div class="confirm-actions"><button id="clear-yes" class="danger" type="button">Clear turns</button><button id="clear-no" type="button">Keep them</button></div>
+    </div>
     <div class="composer">
       <textarea id="composer-text" rows="1" aria-label="Message Navi" placeholder="Message Navi…" enterkeyhint="send"></textarea>
       <button id="send-btn" class="act" type="button" aria-label="Send message">Send</button>
@@ -97,8 +103,19 @@
     <div id="wire-list"></div>
   </section>
 
-  <!-- ROW -->
-  <section class="view" id="view-row"><h2>Nocturne Row</h2><h3>Dispatches</h3><div id="row-dispatches"></div><h3>Row's Own</h3><div id="row-own"></div></section>
+  <!-- ROW — Apex's setup (Workstream D): one view, two tabs,
+       Dispatches and Podcast, exactly as the seat's Nocturne Row
+       view stands. Row's Own is its own surface, as in Apex. -->
+  <section class="view" id="view-row"><h2>Nocturne Row</h2>
+    <div class="seg" id="row-seg" role="tablist" aria-label="Nocturne Row sections">
+      <button data-rowtab="dispatches" type="button" role="tab" aria-selected="true">Dispatches</button><button data-rowtab="podcast" type="button" role="tab" aria-selected="false">Podcast</button>
+    </div>
+    <div id="row-pane-dispatches"><div id="row-dispatches"></div></div>
+    <div id="row-pane-podcast" style="display:none"><div id="row-podcast"></div></div>
+  </section>
+
+  <!-- ROW'S OWN — her feed, its own view as in Apex -->
+  <section class="view" id="view-rowsown"><h2>Row's Own</h2><div id="rowsown-list"></div></section>
 
   <!-- CASES -->
   <section class="view" id="view-cases"><h2>Case Files</h2><div id="case-list"></div>
@@ -184,6 +201,7 @@
   <button class="rowitem" data-goto="persona" type="button"><img class="glyph" src="icons/persona-studio.svg" alt=""><span class="grow">Persona Studio</span></button>
   <button class="rowitem" data-goto="rag" type="button"><img class="glyph" src="icons/rag.svg" alt=""><span class="grow">RAG</span></button>
   <button class="rowitem" data-goto="row" type="button"><img class="glyph" src="icons/nocturne-row.svg" alt=""><span class="grow">Nocturne Row</span></button>
+  <button class="rowitem" data-goto="rowsown" type="button"><img class="glyph" src="icons/navi.svg" alt=""><span class="grow">Row's Own</span></button>
 </div></div>
 
 <div class="sheet" id="sheet-casework"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Case Work">
@@ -211,9 +229,17 @@
   <h3>Chats</h3><div id="chat-list"></div><button id="new-chat-btn" class="act" type="button">New chat</button>
 </div></div>
 
-<div class="sheet fullsheet" id="sheet-article"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Article">
-  <h3 id="article-title"></h3><p class="muted" id="article-meta"></p><div id="article-body" style="white-space:pre-wrap"></div><div id="article-actions"></div>
-  <button type="button" onclick="PET.closeSheets()">Close</button>
+<!-- The reader (Workstreams C + D): one reading surface for Wire
+     stories, CVE records, Dispatches and Row's Own posts — modeled
+     on the Apex seat's reader: a head bar naming the source, the
+     body scrolling under it, and the original one tap away. It is
+     a sheet, so closing it returns to the view exactly as it
+     stood, scroll included. -->
+<div class="sheet fullsheet" id="sheet-reader"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Reader">
+  <div class="reader-head"><p class="muted" id="reader-meta"></p><button id="reader-close-top" type="button">Close</button></div>
+  <h3 id="reader-title"></h3>
+  <div id="reader-body" class="reader-body"></div>
+  <div id="reader-actions" class="reader-actions"></div>
 </div></div>
 
 <div class="sheet" id="sheet-note"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Vault note">

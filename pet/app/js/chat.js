@@ -5,15 +5,49 @@ PET.loadChatList = function(){
   PET.get('/api/chats').then(function(r){
     var el=document.getElementById('chat-list'); el.innerHTML='';
     (r.chats||[]).forEach(function(c){
+      var row=document.createElement('div'); row.className='chatrow';
       var b=document.createElement('button'); b.className='rowitem';
       b.innerHTML='<span class="grow">'+PET.esc(c.title)+'<small>'+PET.esc(c.turns||0)+' turns</small></span>';
       b.addEventListener('click', function(){ PET.closeSheets(); PET.openChat(c.id); });
-      el.appendChild(b);
+      /* Workstream A: every chat row carries a proper delete
+         button. Deleting asks first — the row itself becomes the
+         confirmation — and the deletion is real: the store drops
+         the chat and its turns, so backups and exports no longer
+         carry it. Deleting the open chat lands on the most recent
+         remaining chat, or a fresh one when none remain. */
+      var del=document.createElement('button'); del.className='danger'; del.textContent='Delete';
+      del.setAttribute('aria-label','Delete chat '+(c.title||''));
+      del.addEventListener('click', function(){
+        row.innerHTML='';
+        var note=document.createElement('p'); note.className='grow';
+        note.textContent='Delete \u201C'+(c.title||'this chat')+'\u201D and its turns?';
+        var yes=document.createElement('button'); yes.className='danger'; yes.textContent='Delete';
+        var no=document.createElement('button'); no.textContent='Keep';
+        no.addEventListener('click', function(){ PET.loadChatList(); });
+        yes.addEventListener('click', function(){
+          PET.post('/api/chats/'+encodeURIComponent(c.id)+'/delete', {}).then(function(res){
+            if(res && res.ok===false){ note.textContent=res.reason||'The chat could not be deleted.'; return; }
+            if(PET.chatId===c.id){
+              PET.closeSheets();
+              PET.get('/api/chats').then(function(rr){
+                var rest=rr.chats||[];
+                if(rest.length){ PET.openChat(rest[0].id); }
+                else { PET.post('/api/chats',{}).then(function(nr){ PET.openChat(nr.chat.id); }); }
+              });
+            } else {
+              PET.loadChatList();
+            }
+          });
+        });
+        row.appendChild(note); row.appendChild(yes); row.appendChild(no);
+      });
+      row.appendChild(b); row.appendChild(del);
+      el.appendChild(row);
     });
   }).catch(function(){ document.getElementById('chat-list').innerHTML='<p class="muted">'+PET.esc(PET.cache.age('chats'))+'</p>'; });
 };
 PET.openChat = function(id){
-  PET.chatId=id; PET.showView('chat');
+  PET.chatId=id; PET.cancelClear(); PET.showView('chat');
 };
 /* Turn loading lives here, NOT in openChat: views.chat refreshes
    through loadTurns, so showView('chat') can never re-enter
@@ -49,8 +83,33 @@ PET.fitComposer = function(){
   ta.style.height='auto';
   ta.style.height=Math.min(ta.scrollHeight, 120)+'px';
 };
+/* /clear (Workstream A): a composer command, intercepted in
+   sendChat before anything is posted — it never reaches the
+   engine as a message. It clears the CURRENT chat's turns only,
+   behind the inline confirmation in the chat view; her
+   per-account Memory is NOT wiped (memory management lives in
+   Persona Studio). /clear is the only slash-command. */
+PET.askClearChat = function(){
+  if(!PET.chatId) return;
+  var bar=document.getElementById('clear-confirm'); if(bar) bar.style.display='';
+};
+PET.cancelClear = function(){
+  var bar=document.getElementById('clear-confirm'); if(bar) bar.style.display='none';
+};
+PET.confirmClear = function(){
+  var id=PET.chatId; PET.cancelClear(); if(!id) return;
+  PET.post('/api/chats/'+encodeURIComponent(id)+'/clear', {}).then(function(res){
+    if(res && res.ok===false){
+      var el=document.getElementById('chat-err');
+      if(el) el.textContent=res.reason||'The chat could not be cleared.';
+      return;
+    }
+    PET.renderTurns([]);
+  });
+};
 PET.sendChat = function(){
   var ta=document.getElementById('composer-text'); var text=ta.value.trim(); if(!text) return;
+  if(text==='/clear'){ ta.value=''; PET.fitComposer(); PET.askClearChat(); return; }
   var send=function(id){
     var d=document.createElement('div'); d.className='msg me pending';
     d.innerHTML='<small>you</small><div>'+PET.esc(text)+'</div><small class="pending-note">Sending…</small>';
@@ -98,6 +157,8 @@ PET.pttStart = function(){
 PET.pttStop = function(){ if(PET.ptt.rec){ try{ PET.ptt.rec.stop(); }catch(e){} PET.ptt.rec=null; } };
 document.addEventListener('DOMContentLoaded', function(){
   document.getElementById('send-btn').addEventListener('click', PET.sendChat);
+  document.getElementById('clear-yes').addEventListener('click', PET.confirmClear);
+  document.getElementById('clear-no').addEventListener('click', PET.cancelClear);
   /* Enter sends; Shift+Enter is a newline (Alex, 2026-12-11 field ruling). */
   document.getElementById('composer-text').addEventListener('keydown', function(e){
     if(e.key==='Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); PET.sendChat(); }

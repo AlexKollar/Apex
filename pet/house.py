@@ -63,6 +63,26 @@ def _item(raw, fields):
     return out
 
 
+def _clean_pair(title, summary):
+    """Composition-point hygiene for feed items (the field defect:
+    'CVE-2026-150514 CVE-2026-150514 — newly published or revised
+    in NVD ()'). Fixed HERE, where items are composed — never by
+    string surgery in the view: a summary that merely repeats the
+    title is dropped, and a summary that opens with the title has
+    the repeated head stripped, so no rendered line ever carries
+    the same segment twice."""
+    t = str(title or "").strip()
+    s = str(summary or "").strip()
+    if t and s:
+        if s == t:
+            s = ""
+        elif s.startswith(t):
+            s = s[len(t):].lstrip(" —-·:").strip()
+            if s == t:
+                s = ""
+    return t, s
+
+
 class House:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -129,10 +149,20 @@ class House:
                 it = _item(r, {"title": ("title", "headline"),
                                "summary": ("summary", "excerpt", "text"),
                                "url": ("url", "link"),
-                               "source": ("source", "feed"),
+                               "source": ("sourceLabel", "source", "feed"),
                                "at": ("at", "published", "time")})
                 if want == "cve" and r.get("cveId"):
+                    # The CVE's headline IS its id, once. The seat
+                    # payload's title is boilerplate ('<id> — newly
+                    # published or revised in NVD') and its excerpt
+                    # is the real description — so the composed
+                    # item carries the id as the title and the
+                    # description as the summary, and the view
+                    # never has to un-duplicate anything.
                     it["id"] = r["cveId"]
+                    it["title"] = r["cveId"]
+                it["title"], it["summary"] = _clean_pair(
+                    it.get("title"), it.get("summary"))
                 it["at"] = _when(it.get("at"))
                 items.append(it)
         elif tab == "ctfs":
@@ -143,55 +173,175 @@ class House:
             items = []
             for r in raw:
                 it = _item(r, {"title": ("title", "name"),
+                               "summary": ("description", "summary",
+                                           "excerpt"),
                                "url": ("url", "link"),
                                "at": ("at", "start", "time")})
+                it["title"], it["summary"] = _clean_pair(
+                    it.get("title"), it.get("summary"))
                 it["at"] = _when(it.get("at"))
                 items.append(it)
         else:  # bounties
             raw = _first_list(payload, ("programs", "bounties", "items",
                                         "entries", "board"))
             items = [_item(r, {"title": ("title", "name"),
+                               "summary": ("summary", "description",
+                                           "excerpt"),
                                "source": ("source", "platform"),
                                "reward": ("reward", "amount", "prize"),
                                "url": ("url", "link"),
                                "at": ("at", "time")})
                      for r in raw]
             for it in items:
+                it["title"], it["summary"] = _clean_pair(
+                    it.get("title"), it.get("summary"))
                 it["at"] = _when(it.get("at"))
         return {"ok": True, "tab": tab, "items": items[:60]}
+
+    def wire_article(self, url):
+        """The in-app reader's road (Workstream C): the seat's own
+        extraction, borrowed whole — the gateway's wire/article
+        route IS Apex's reader backend (wire.py's read_article:
+        the same readability pass, the same named failures). PET
+        normalizes its answer for the phone: paragraphs on
+        success; the extractor's own sentence on failure, so the
+        reader can name why and still offer the original."""
+        payload = self.get("wire/article", {"url": url}, ttl=300)
+        if not isinstance(payload, dict):
+            return {"ok": False, "reason": "no-answer",
+                    "sentence": "The house did not answer for that "
+                                "article.",
+                    "url": url}
+        item = payload.get("item") or {}
+        if payload.get("ok"):
+            return {"ok": True,
+                    "title": payload.get("title")
+                             or item.get("title") or "",
+                    "source": item.get("source") or "",
+                    "at": _when(item.get("published")) or "",
+                    "url": item.get("link") or url,
+                    "paragraphs": [str(p) for p in
+                                   (payload.get("paragraphs") or [])
+                                   if str(p).strip()]}
+        return {"ok": False,
+                "reason": payload.get("reason") or "extract-failed",
+                "sentence": payload.get("sentence")
+                            or "That article could not be read here.",
+                "title": item.get("title") or "",
+                "source": item.get("source") or "",
+                "url": item.get("link") or url}
 
     def row(self):
         disp = self.get("row/dispatches")
         own = self.get("rowsown")
         dispatches = []
-        for r in _first_list(disp, ("dispatches", "items", "posts")):
-            dispatches.append(_item(r, {"slug": ("slug", "id"),
+        for r in _first_list(disp, ("items", "dispatches", "posts")):
+            # The dispatch's URL rides the item: it is the key the
+            # Row's reader door vouches for (row/article), and the
+            # reader's 'open on the site' target. The shipped
+            # mapping carried only a slug the payload never had —
+            # taps fetched nothing and the sheet stood bare.
+            dispatches.append(_item(r, {"url": ("url", "link"),
                                          "title": ("title",),
                                          "date": ("date", "at"),
-                                         "excerpt": ("excerpt", "summary")}))
+                                         "excerpt": ("dek", "excerpt",
+                                                     "summary")}))
         own_items = []
         if isinstance(own, dict):
-            for r in _first_list(own, ("posts", "items", "musings", "feed")):
-                own_items.append(_item(r, {"slug": ("slug", "id"),
-                                            "title": ("title",),
-                                            "date": ("date", "at"),
-                                            "excerpt": ("excerpt", "summary",
-                                                        "text")}))
+            # Row's Own posts ride rowsown_state_payload's feed
+            # object ({posts: [...]}) — not a top-level list, which
+            # is why the shipped mapping always read empty.
+            feed = own.get("feed") if isinstance(own.get("feed"), dict) \
+                else {}
+            for r in _first_list(feed, ("posts", "items")):
+                if not isinstance(r, dict):
+                    continue
+                text = str(r.get("text") or "")
+                first = next((ln.strip() for ln in text.splitlines()
+                              if ln.strip()), "")
+                own_items.append({
+                    "key": r.get("key") or "",
+                    "title": (first[:90] or str(r.get("type") or "Post")),
+                    "date": r.get("when") or "",
+                    "excerpt": text[:240],
+                    "text": text})
+            if not own_items:
+                for r in _first_list(own, ("posts", "items", "musings")):
+                    own_items.append(_item(r, {"slug": ("slug", "id"),
+                                                "title": ("title",),
+                                                "date": ("date", "at"),
+                                                "excerpt": ("excerpt",
+                                                            "summary",
+                                                            "text")}))
         out = {"ok": True, "dispatches": dispatches[:40], "own": own_items[:40]}
         if isinstance(disp, dict) and disp.get("ok") is False:
             out["ok"] = False
             out["error"] = disp.get("error") or "the Row did not answer"
+        if isinstance(disp, dict) and disp.get("source"):
+            out["source"] = disp["source"]
         return out
+
+    def row_podcast(self):
+        """From The Night Shift, from the seat's own feed road
+        (Workstream D): the gateway's row/podcast payload IS the
+        Apex seat's podcast screen data — show name/tagline and
+        the episodes newest-first, audio already absolutized
+        against nocturnerow.com by the bridge. PET normalizes the
+        episode shape for the phone and carries the transcript
+        (the seat folds it under the card, and so does PET)."""
+        payload = self.get("row/podcast", ttl=30)
+        if not isinstance(payload, dict):
+            return {"ok": False, "error": "the Row did not answer"}
+        if payload.get("ok") is False:
+            return {"ok": False,
+                    "error": payload.get("error")
+                             or "the podcast feed did not answer"}
+        show = payload.get("show") or {}
+        episodes = []
+        for ep in payload.get("episodes") or []:
+            if not isinstance(ep, dict):
+                continue
+            episodes.append({
+                "key": str(ep.get("slug") or ep.get("n") or ""),
+                "n": ep.get("n"),
+                "title": str(ep.get("title") or ""),
+                "date": str(ep.get("date") or ""),
+                "duration": str(ep.get("duration") or ""),
+                "summary": str(ep.get("summary") or ""),
+                "topics": [str(t) for t in (ep.get("topics") or [])
+                           if str(t).strip()],
+                "audio": str(ep.get("audio") or ""),
+                "log": str(ep.get("log") or "")})
+        return {"ok": True,
+                "source": payload.get("source") or "live",
+                "show": {"name": str(show.get("name") or ""),
+                         "tagline": str(show.get("tagline") or "")},
+                "episodes": episodes}
 
     def row_article(self, slug):
         payload = self.get("row/article", {"url": slug}, ttl=300)
         if not isinstance(payload, dict):
             return {"ok": False, "error": "the Row did not answer"}
+        if not payload.get("ok"):
+            return {"ok": False,
+                    "reason": payload.get("reason") or "",
+                    "error": payload.get("sentence")
+                             or payload.get("error")
+                             or "That Dispatch could not be read."}
+        item = payload.get("item") or {}
+        # The gateway's answer is the wire extractor's shape:
+        # paragraphs, not a text field — the shipped mapping read
+        # fields that never arrive, so every dispatch 'read' as
+        # an empty sheet. Paragraphs join into the reader's text,
+        # and ride along as paragraphs too.
+        paras = [str(p) for p in (payload.get("paragraphs") or [])
+                 if str(p).strip()]
         return {"ok": True,
-                "title": payload.get("title") or "",
-                "date": payload.get("date") or payload.get("at") or "",
-                "text": payload.get("text") or payload.get("html")
-                        or payload.get("body") or ""}
+                "title": payload.get("title") or item.get("title") or "",
+                "date": item.get("date") or payload.get("date")
+                        or item.get("published") or "",
+                "paragraphs": paras,
+                "text": "\n\n".join(paras)}
 
     def pulse(self):
         return self.get("pulse")

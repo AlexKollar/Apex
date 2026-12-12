@@ -23,6 +23,13 @@ GitLab / GitHub. Proves, in order:
      counterfeit audio
   8. house Wire tabs normalize the mothership's gateway payloads
   9. the retired refusal text appears in no answer anywhere
+  10. the shell layout contract (field-fix rounds, 2026-12-11)
+  11. chat commands (/clear, turns only), chat-manager delete,
+      Wire item cards with clean CVE composition, the in-app
+      reader over the seat's extraction doors (Workstreams A–C)
+  12. the Nocturne Row view as Apex stands it: two tabs
+      (Dispatches / Podcast), dispatches in the reader, Row's Own
+      as its own view, the podcast's one-player law (Workstream D)
 """
 
 import hashlib
@@ -304,10 +311,92 @@ def main():
     real_urlopen = urllib.request.urlopen
     F5_DOWN = {"down": False}
 
+    # -- house fixtures (Workstreams B/C/D round) ------------------
+    # The shim answers per gateway route from HOUSE_DOCS; a callable
+    # doc receives the raw route+query and answers for itself (the
+    # article doors key off the target URL they are asked to read).
+    def _qs(rest):
+        return urllib.parse.parse_qs(
+            urllib.parse.urlparse("http://bench/" + rest).query)
+
+    def _wire_article_fixture(rest):
+        target = (_qs(rest).get("url") or [""])[0]
+        if "fixture-ok" in target:
+            return {"ok": True, "title": "Fixture Article",
+                    "paragraphs": ["First fixture paragraph, with "
+                                   "enough words to read as a body.",
+                                   "Second fixture paragraph."],
+                    "textChars": 90,
+                    "item": {"title": "Fixture Article",
+                             "source": "Fixture Wire",
+                             "published": "2026-12-10",
+                             "link": target}}
+        return {"ok": False, "reason": "paywall",
+                "sentence": "That page sits behind a paywall, so the "
+                            "reader cannot extract it.",
+                "item": {"title": "Locked Fixture",
+                         "source": "Fixture Wire", "link": target}}
+
+    def _row_article_fixture(rest):
+        target = (_qs(rest).get("url") or [""])[0]
+        if "bench-dispatch" in target:
+            return {"ok": True, "title": "All the Bench",
+                    "paragraphs": ["Bench dispatch paragraph one.",
+                                   "Bench dispatch paragraph two."],
+                    "textChars": 55,
+                    "item": {"title": "All the Bench",
+                             "source": "Nocturne Row",
+                             "published": "2026-12-05",
+                             "date": "2026-12-05", "link": target}}
+        return {"ok": False, "reason": "not-a-row-item",
+                "sentence": "That link is not a Dispatch the Row is "
+                            "carrying, so the reader will not fetch it."}
+
+    HOUSE_DOCS = {
+        "wire": wire_doc,
+        "wire/article": _wire_article_fixture,
+        "row/article": _row_article_fixture,
+        "row/dispatches": {"ok": True, "source": "live", "items": [
+            {"title": "All the Bench", "date": "2026-12-05",
+             "dek": "A bench dispatch.",
+             "url": "https://nocturnerow.com/notes/bench-dispatch/"}]},
+        "row/podcast": {"ok": True, "source": "live",
+                        "show": {"name": "From The Night Shift",
+                                 "tagline": "Bench tagline."},
+                        "episodes": [
+                            {"n": 8, "slug": "ep8",
+                             "title": "Bench Eight",
+                             "date": "2026-12-08", "duration": "12:34",
+                             "summary": "The eighth bench episode.",
+                             "topics": ["bench", "wire"],
+                             "audio": "https://nocturnerow.com/media/"
+                                      "audio/ep8.mp3",
+                             "log": "Transcript of eight."},
+                            {"n": 7, "slug": "ep7",
+                             "title": "Bench Seven",
+                             "date": "2026-12-01", "duration": "9:10",
+                             "summary": "The seventh bench episode.",
+                             "topics": [],
+                             "audio": "https://nocturnerow.com/media/"
+                                      "audio/ep7.mp3",
+                             "log": ""}]},
+        "rowsown": {"ok": True, "enabled": True,
+                    "feed": {"posts": [
+                        {"key": "benchpost1", "type": "text",
+                         "when": "2026-12-10",
+                         "text": "A bench musing.\n\nSecond paragraph "
+                                 "of the musing."}]}},
+    }
+
     def shim(req, timeout=None):
         url = req.full_url if hasattr(req, "full_url") else str(req)
-        if "/mothership/" in url:
-            return Resp(json.dumps(wire_doc).encode())
+        if "/api/gateway/ui/" in url:
+            rest = url.split("/api/gateway/ui/", 1)[1]
+            rname = rest.split("?", 1)[0].strip("/")
+            doc = HOUSE_DOCS.get(rname, {})
+            if callable(doc):
+                doc = doc(rest)
+            return Resp(json.dumps(doc).encode())
         if ":8679" in url and F5_DOWN["down"]:
             raise urllib.error.URLError("connection refused (bench: "
                                         "the serve is down)")
@@ -636,7 +725,7 @@ def main():
     check("Sync now sits inside the sync card",
           'id="sync-body"' in sync_sec and 'id="sync-run"' in sync_sec)
     check("the service worker rolls the shell cache forward",
-          "pet-shell-v7" in sw_js)
+          "pet-shell-v8" in sw_js)
     # == 10b. chat peer header + composer trim (Alex, 2026-12-11) ====
     # The Hold-to-talk button leaves the composer (the call surface
     # keeps its own), and the strip becomes a social-chat header:
@@ -847,6 +936,329 @@ def main():
               and 4 <= fullest["edge"] <= 9, btns)
     except Exception as exc:  # a measurement that never ran is a fail
         check("rendered shell measurement ran (headless Chromium)",
+              False, repr(exc))
+
+    # == 11. chat commands, Wire cards, the reader (A/B/C) ========
+    # Alex's round of 2026-12-11 evening: /clear + chat-manager
+    # delete (A), Wire items as cards within cards with the CVE
+    # text composed clean at the bridge (B), and an in-app reader
+    # riding the seat's own extraction doors (C).
+    print("== chat commands + wire cards + reader")
+    # -- A: clear at the API level — turns only, memory intact ---
+    _, before = call(router, "GET", "/api/chats/%s" % chat_id, ck_a2)
+    check("the clear target chat starts with turns",
+          len((before.get("chat") or {}).get("turns") or []) >= 2,
+          before)
+    st, _cleared = call(router, "POST",
+                        "/api/chats/%s/clear" % chat_id, ck_a2, {})
+    _, after = call(router, "GET", "/api/chats/%s" % chat_id, ck_a2)
+    check("clear empties the turns and keeps the chat standing",
+          st == 200 and after.get("chat") is not None
+          and (after["chat"].get("turns") or []) == [], after)
+    check("clear leaves the account Memory untouched",
+          "Foxglove" in (a.persona().get("memory") or ""))
+    _, resent = call(router, "POST", "/api/chats/%s/send" % chat_id,
+                     ck_a2, {"text": "What is my callsign?"})
+    check("the cleared chat is usable at once",
+          "Foxglove" in (resent.get("reply") or ""), resent)
+    # -- A: delete removes the chat from store AND backups -------
+    aset = a.settings()
+    aset.setdefault("backup", {})["items"] = [
+        "chats", "soul", "memory", "settings", "vault", "rag"]
+    a.save_settings(aset)
+    _, dchat = call(router, "POST", "/api/chats", ck_a2,
+                    {"title": "DeleteMeBench"})
+    did = dchat["chat"]["id"]
+    call(router, "POST", "/api/chats/%s/send" % did, ck_a2,
+         {"text": "deletional bench text"})
+    blob_before, _m1 = backups_mod.collect(a)
+    check("the doomed chat rides a backup before deletion",
+          any(b"deletional bench text" in v
+              for v in blob_before.values()), list(blob_before))
+    st, _del = call(router, "POST", "/api/chats/%s/delete" % did,
+                    ck_a2, {})
+    st2, _gone = call(router, "GET", "/api/chats/%s" % did, ck_a2)
+    blob_after, _m2 = backups_mod.collect(a)
+    check("a confirmed delete removes the chat from the store",
+          st == 200 and st2 == 404, (st, st2))
+    check("a deleted chat leaves the backup surfaces too",
+          not any(b"deletional bench text" in v
+                  for v in blob_after.values()))
+    # -- B: CVE composition — the id once, the real description --
+    long_summary = ("A bench news summary long enough to give the "
+                    "rendered Wire something to scroll: the desk "
+                    "confirms the bench wire carried the item, the "
+                    "card composed it clean, and the reader stands "
+                    "behind its Open button for the full text.")
+    nvd_doc = {"items": [
+        {"kind": "news", "title": "Bench breach %d" % i,
+         "link": "https://fixture-ok.example/story",
+         "source": "fixture", "sourceLabel": "Fixture Wire",
+         "published": 1797000000 + i, "excerpt": long_summary}
+        for i in range(5)] + [
+        {"kind": "cve", "cveId": "CVE-2026-150514",
+         "title": "CVE-2026-150514 — newly published or revised in NVD",
+         "link": "https://nvd.nist.gov/vuln/detail/CVE-2026-150514",
+         "source": "nvd", "sourceLabel": "NVD",
+         "published": 1797000100,
+         "excerpt": "A real bench description of the flaw."}]}
+    HOUSE_DOCS["wire"] = nvd_doc
+    ctx.house._cache.clear()
+    ctx.house._cache_at.clear()
+    st, cves = call(router, "GET", "/api/wire", ck_a2,
+                    query={"tab": ["cves"]})
+    cve = (cves.get("items") or [{}])[0]
+    check("the CVE headline is the id, exactly once",
+          cve.get("title") == "CVE-2026-150514"
+          and str(cve.get("title", "")).count("CVE-2026-150514") == 1,
+          cve)
+    check("the CVE summary is the real description, not boilerplate",
+          cve.get("summary") == "A real bench description of the flaw."
+          and "newly published" not in str(cve.get("title", "")), cve)
+    check("the CVE source is the payload's label, not its feed id",
+          cve.get("source") == "NVD", cve)
+    st, news = call(router, "GET", "/api/wire", ck_a2,
+                    query={"tab": ["news"]})
+    n0 = (news.get("items") or [{}])[0]
+    check("a news item composes title + summary, source labeled",
+          n0.get("title") == "Bench breach 0"
+          and n0.get("summary") == long_summary
+          and n0.get("source") == "Fixture Wire", n0)
+    # -- C: the reader road ---------------------------------------
+    st, art = call(router, "GET", "/api/wire/article", ck_a2,
+                   query={"url": ["https://fixture-ok.example/story"]})
+    check("the reader route returns extracted paragraphs",
+          st == 200 and art.get("ok") is True
+          and len(art.get("paragraphs") or []) == 2
+          and art.get("source") == "Fixture Wire", art)
+    st, locked = call(router, "GET", "/api/wire/article", ck_a2,
+                      query={"url": ["https://fixture-locked.example/x"]})
+    check("the reader's failure path names itself",
+          st == 200 and locked.get("ok") is False
+          and "paywall" in (locked.get("sentence") or ""), locked)
+    st, nourl = call(router, "GET", "/api/wire/article", ck_a2,
+                     query={})
+    check("the reader refuses a missing address by name",
+          st == 400 and "address" in (nourl.get("sentence") or ""),
+          nourl)
+    # -- A/B/C: the shipped sources carry the machinery -----------
+    check("/clear is intercepted in the composer, never posted",
+          "text==='/clear'" in chat_js.replace(" ", "")
+          and "askClearChat" in chat_js
+          and 'id="clear-confirm"' in html
+          and "Persona Studio" in html)
+    check("chat-manager rows carry delete buttons + inline confirm",
+          "chatrow" in chat_js and "/delete'" in chat_js
+          and "Delete" in chat_js)
+    check("Wire items render as item cards with a reader Open button",
+          "itemcard" in views_js and "openReader" in views_js
+          and "Open source" not in views_js
+          and "severity" not in views_js)
+    check("the reader is a full-screen sheet in the shell",
+          'id="sheet-reader"' in html and 'id="reader-body"' in html
+          and "Open the full article" in views_js
+          and "Open the full record" in views_js)
+
+    # == 12. Nocturne Row: two tabs + the podcast (D) ==============
+    print("== nocturne row tabs + podcast")
+    row_sec = html.split('id="view-row"', 1)[1].split("</section>", 1)[0]
+    check("the Row view carries Apex's two tabs",
+          'data-rowtab="dispatches"' in row_sec
+          and 'data-rowtab="podcast"' in row_sec
+          and 'role="tablist"' in row_sec)
+    check("Row's Own stands as its own view, as in Apex",
+          'id="view-rowsown"' in html and 'data-goto="rowsown"' in html)
+    st, rowdoc = call(router, "GET", "/api/row", ck_a2)
+    d0 = (rowdoc.get("dispatches") or [{}])[0]
+    check("a dispatch carries the URL its reader door vouches for",
+          d0.get("url")
+          == "https://nocturnerow.com/notes/bench-dispatch/"
+          and d0.get("title") == "All the Bench", d0)
+    o0 = (rowdoc.get("own") or [{}])[0]
+    check("Row's Own posts ride the feed's posts, text and all",
+          o0.get("key") == "benchpost1"
+          and "Second paragraph" in (o0.get("text") or ""), o0)
+    st, dart = call(router, "GET", "/api/row/article", ck_a2,
+                    query={"url": ["https://nocturnerow.com/notes/"
+                                   "bench-dispatch/"]})
+    check("a dispatch opens in the reader with real body text",
+          st == 200 and dart.get("ok") is True
+          and "Bench dispatch paragraph one." in (dart.get("text")
+                                                  or ""), dart)
+    st, pod = call(router, "GET", "/api/row/podcast", ck_a2)
+    eps = pod.get("episodes") or []
+    check("the podcast tab lists the seat feed's episodes",
+          st == 200 and pod.get("ok") is True
+          and (pod.get("show") or {}).get("name")
+          == "From The Night Shift"
+          and len(eps) == 2 and eps[0].get("n") == 8, pod)
+    check("an episode carries a playable stream URL",
+          (eps[0].get("audio") or "").endswith("ep8.mp3")
+          and (eps[0].get("audio") or "").startswith("https://"),
+          eps[:1])
+    check("the podcast player is one element, one state (seat law)",
+          "PET._podAudio" in views_js and "podPlayEp" in views_js
+          and "podStep" in views_js and "POD_KEY" in views_js)
+    check("a dispatch tap opens the reader, not the bare sheet",
+          "kind:'dispatch'" in views_js.replace(" ", "")
+          and "sheet-article" not in html
+          and "openArticle" not in views_js)
+
+    # rendered A–D: the real bridge on an ephemeral port, headless
+    # Chromium at phone width — item cards in the DOM, the CVE id
+    # once on its card, the reader opening over a scrolled Wire
+    # and the scroll surviving its close, the /clear confirm flow
+    # end to end, delete buttons in the chat manager, the Row's
+    # two tabs, a dispatch read in the reader, the podcast's
+    # player seating an episode.
+    try:
+        from playwright.sync_api import sync_playwright
+        from pet.httpd import serve as pet_serve2
+        from pet.sessions import COOKIE as pet_cookie_name2
+        _old_srv = locals().get("srv")
+        if _old_srv is not None:
+            try:
+                _old_srv.server_close()
+            except Exception:
+                pass
+        srv2 = pet_serve2(cfg)
+        rport2 = srv2.server_address[1]
+        threading.Thread(target=srv2.serve_forever, daemon=True).start()
+        tok_r2 = ctx.sessions.mint(a, "bench-render-2")
+        import glob
+        cache2 = os.path.expanduser("~/.cache/ms-playwright")
+        full2 = sorted(glob.glob(os.path.join(
+            cache2, "chromium-*/chrome-linux*/chrome")))
+        shell2 = sorted(glob.glob(os.path.join(
+            cache2, "chromium_headless_shell-*/"
+            "chrome-headless-shell-linux*/chrome-headless-shell")))
+        found2 = full2 or shell2
+        launch2 = ({"executable_path": found2[-1]} if found2 else {})
+        with sync_playwright() as pw:
+            brw = pw.chromium.launch(**launch2)
+            cx = brw.new_context(viewport={"width": 390, "height": 844})
+            cx.add_cookies([{"name": pet_cookie_name2, "value": tok_r2,
+                             "url": "http://127.0.0.1:%d/" % rport2}])
+            pg = cx.new_page()
+            pg.goto("http://127.0.0.1:%d/" % rport2, wait_until="load")
+            pg.wait_for_function(
+                "document.getElementById('app') && "
+                "document.getElementById('app').style.display !== 'none'",
+                timeout=20000)
+            pg.wait_for_selector("#home-cves .itemcard", timeout=20000)
+            home_probe = pg.evaluate("""() => {
+              const cve = document.querySelector('#home-cves .itemcard');
+              const news = document.querySelector('#home-news .itemcard');
+              return {
+                idCount: cve ? cve.textContent.split(
+                  'CVE-2026-150514').length - 1 : -1,
+                newsBtn: !!(news && news.querySelector(
+                  '.itemactions button')),
+                cveBtn: !!(cve && cve.querySelector(
+                  '.itemactions button')) };
+            }""")
+            check("rendered: Home items are cards with Open buttons",
+                  home_probe["newsBtn"] and home_probe["cveBtn"],
+                  home_probe)
+            check("rendered: the CVE id appears exactly once on its card",
+                  home_probe["idCount"] == 1, home_probe)
+            pg.evaluate("PET.showView('wire')")
+            pg.wait_for_selector("#wire-list .itemcard", timeout=20000)
+            pg.evaluate("document.getElementById('main').scrollTop = 200")
+            kept0 = pg.evaluate(
+                "document.getElementById('main').scrollTop")
+            pg.click("#wire-list .itemcard .itemactions button")
+            pg.wait_for_selector("#sheet-reader.on", timeout=20000)
+            pg.wait_for_function(
+                "document.getElementById('reader-body')"
+                ".textContent.includes('First fixture paragraph')",
+                timeout=20000)
+            check("rendered: the reader opens in-app with the body",
+                  True)
+            pg.click("#reader-close-top")
+            pg.wait_for_function(
+                "!document.getElementById('sheet-reader')"
+                ".classList.contains('on')", timeout=20000)
+            kept1 = pg.evaluate(
+                "document.getElementById('main').scrollTop")
+            check("rendered: closing the reader keeps the Wire scroll",
+                  kept0 > 0 and abs(kept1 - kept0) <= 2, (kept0, kept1))
+            pg.evaluate("PET.openChat(%s)" % json.dumps(chat_id))
+            pg.wait_for_selector("#composer-text", state="visible",
+                                 timeout=20000)
+            pg.wait_for_function(
+                "document.querySelectorAll('#turns .msg').length >= 2",
+                timeout=20000)
+            turns0 = pg.evaluate(
+                "document.querySelectorAll('#turns .msg').length")
+            pg.fill("#composer-text", "/clear")
+            pg.click("#send-btn")
+            pg.wait_for_selector("#clear-confirm", state="visible",
+                                 timeout=20000)
+            pg.click("#clear-no")
+            turns1 = pg.evaluate(
+                "document.querySelectorAll('#turns .msg').length")
+            check("rendered: /clear asks first — Keep leaves the turns",
+                  turns1 == turns0 and turns0 >= 2, (turns0, turns1))
+            pg.fill("#composer-text", "/clear")
+            pg.click("#send-btn")
+            pg.wait_for_selector("#clear-confirm", state="visible",
+                                 timeout=20000)
+            pg.click("#clear-yes")
+            pg.wait_for_function(
+                "document.querySelectorAll('#turns .msg').length === 0",
+                timeout=20000)
+            check("rendered: a confirmed /clear empties the chat", True)
+            pg.evaluate("PET.loadChatList(); PET.openSheet('sheet-chats')")
+            pg.wait_for_selector("#chat-list .chatrow button.danger",
+                                 timeout=20000)
+            check("rendered: every chat row carries a delete button",
+                  True)
+            pg.evaluate("PET.closeSheets()")
+            pg.evaluate("PET.showView('row')")
+            pg.wait_for_selector("#row-dispatches .rowitem",
+                                 timeout=20000)
+            tabs = pg.evaluate(
+                "document.querySelectorAll('#row-seg [data-rowtab]')"
+                ".length")
+            check("rendered: the Row view shows its two tabs",
+                  tabs == 2, tabs)
+            pg.click("#row-dispatches .rowitem")
+            pg.wait_for_function(
+                "document.getElementById('reader-body')"
+                ".textContent.includes('Bench dispatch paragraph one.')",
+                timeout=20000)
+            check("rendered: a dispatch opens in the reader, text and all",
+                  True)
+            pg.click("#reader-close-top")
+            pg.click("#row-seg [data-rowtab='podcast']")
+            pg.wait_for_selector("#row-podcast .pod-ep", timeout=20000)
+            pod_probe = pg.evaluate("""() => ({
+              eps: PET.pod.episodes.length,
+              audio: (PET.pod.episodes[0] || {}).audio || '',
+              btn: !!document.querySelector(
+                '#row-podcast .pod-ep button') })""")
+            check("rendered: the podcast tab lists episodes with Play",
+                  pod_probe["eps"] == 2 and pod_probe["btn"]
+                  and pod_probe["audio"].endswith("ep8.mp3"), pod_probe)
+            pg.click("#row-podcast .pod-ep button")
+            pg.wait_for_function(
+                "!!(PET.pod.ep && PET.pod.ep.audio)", timeout=20000)
+            pstate = pg.evaluate(
+                "({ n: String(PET.pod.ep.n), "
+                "src: PET.podAudio().src })")
+            check("rendered: Play seats the episode on the one player",
+                  pstate["n"] == "8"
+                  and pstate["src"].endswith("ep8.mp3"), pstate)
+            pg.evaluate("PET.showView('rowsown')")
+            pg.wait_for_selector("#rowsown-list .rowitem",
+                                 timeout=20000)
+            check("rendered: Row's Own posts stand in their own view",
+                  True)
+            brw.close()
+        srv2.shutdown()
+    except Exception as exc:  # a measurement that never ran is a fail
+        check("rendered A–D measurement ran (headless Chromium)",
               False, repr(exc))
 
     urllib.request.urlopen = real_urlopen

@@ -53,6 +53,40 @@ nav.tabs button.on{color:var(--cy)}nav.tabs img{width:24px;height:24px}
 .msg{border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 8px;background:var(--panel)}
 .msg.me{border-color:var(--cy)}.msg small{color:var(--dim)}.msg div{overflow-wrap:anywhere}
 .pending{opacity:.65}.badge{font-size:11px;border:1px solid var(--line);border-radius:999px;padding:2px 8px;color:var(--dim)}
+/* Workstream B: every Wire item is a card within the card — its own
+   nested sub-card with title, meta and summary as a unit, and Open
+   as a proper button. No raw text lines, no underlined text links. */
+.itemcard{background:var(--panel2);border:1px solid var(--line);border-radius:var(--radius);padding:10px 12px;margin:0 0 8px;overflow-wrap:anywhere}
+.itemcard h4{margin:0 0 4px;font-size:15px}
+.itemcard p{margin:4px 0}
+.itemactions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center}
+/* Workstream A: the /clear confirmation bar + chat-manager rows. */
+.confirmbar{flex:0 0 auto;background:var(--panel);border:1px solid var(--red);border-radius:var(--radius);padding:10px 12px;margin-top:10px}
+.confirmbar p{margin:0 0 8px}
+.confirm-actions{display:flex;gap:8px;flex-wrap:wrap}
+.chatrow{display:flex;gap:8px;align-items:stretch;margin:0 0 8px}
+.chatrow .rowitem{flex:1 1 auto;margin:0;min-width:0}
+.chatrow p.grow{flex:1 1 auto;min-width:0;align-self:center;margin:0}
+/* Workstreams C+D: the reader sheet — head bar fixed, body scrolls
+   under it (the seat reader's construction), actions at the foot. */
+#sheet-reader .panel{display:flex;flex-direction:column}
+.reader-head{display:flex;gap:8px;align-items:flex-start;justify-content:space-between;flex:0 0 auto}
+.reader-head p{flex:1 1 auto;min-width:0;margin:8px 0}
+#sheet-reader h3{flex:0 0 auto}
+.reader-body{flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.reader-body p{font-size:15px;line-height:1.6;margin:0 0 12px;overflow-wrap:anywhere}
+.reader-actions{flex:0 0 auto;display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:10px}
+.reader-actions a{display:inline-flex;align-items:center;min-height:44px;padding:10px 14px;border:1px solid var(--line);border-radius:var(--radius);text-decoration:none}
+.reader-actions a.act{background:var(--cy);color:#03222e;border-color:transparent;font-weight:700}
+/* Workstream D: the podcast — episode cards and the one player. */
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.chip{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:2px 8px}
+.pod-ctl{display:flex;gap:8px;margin-top:8px}
+.pod-ctl button{flex:1 1 0;min-width:0}
+.pod-player input[type=range]{width:100%;min-height:44px;padding:0;margin-top:6px}
+.pod-log{margin-top:10px}
+.pod-log summary{min-height:44px;display:flex;align-items:center;cursor:pointer;color:var(--dim)}
+.pod-transcript{white-space:pre-wrap;font-size:13px;line-height:1.55;margin-top:8px;overflow-wrap:anywhere}
 .call{position:fixed;inset:0;z-index:60;background:var(--bg);display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:20px;text-align:center}
 .call.on{display:flex}.call .light{width:16px;height:16px;border-radius:50%;background:var(--green)}
 #login{flex:1 1 auto;min-height:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center}
