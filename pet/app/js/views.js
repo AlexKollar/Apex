@@ -31,7 +31,7 @@ PET.views.home = function(){
     mk('home-bounties', r.cards&&r.cards.bounties, function(i){return i.title+' — '+(i.reward||'');});
     document.getElementById('home-cases').textContent = 'Open cases: '+PET.esc(r.cards&&r.cards.openCases!=null?r.cards.openCases:'—');
     document.getElementById('home-sync').textContent = r.cards&&r.cards.sync ? ('Sync: '+r.cards.sync.state+' · '+(r.cards.sync.last||'')) : '';
-    document.getElementById('home-conn').textContent = r.cards&&r.cards.connection ? ('Route: '+r.cards.connection.route+' · Engine: '+r.cards.connection.engine) : '';
+    document.getElementById('home-conn').textContent = r.cards&&r.cards.connection ? ('Route: '+({here:'Here',home:'Home'}[r.cards.connection.route]||'Here')+' · Engine: '+({server:'this host',remote:'your home instance'}[r.cards.connection.engine]||'this host')) : '';
     if(r.presence){ PET.state.presence=r.presence; PET.renderPresenceStrip(); }
   }).catch(function(){ var c=PET.cache.get('home'); document.getElementById('home-stamp').textContent = PET.cache.age('home'); if(c) { /* keep last render */ } });
 };
@@ -119,9 +119,24 @@ PET.openNote = function(id){
     PET.openSheet('sheet-note');
   });
 };
-/* Dossier */
+/* Dossier — human summary on top; the JSON form below stays the
+   designed editor (the seat's shape), never the only rendering. */
 PET.views.dossier = function(){
-  PET.get('/api/dossier').then(function(r){ var d=r.dossier||{}; var ta=document.getElementById('dossier-json'); ta.value=JSON.stringify(d,null,2); document.getElementById('dossier-updated').textContent=r.updated?('Updated '+r.updated):''; });
+  PET.get('/api/dossier').then(function(r){ var d=r.dossier||{}; var ta=document.getElementById('dossier-json'); ta.value=JSON.stringify(d,null,2); document.getElementById('dossier-updated').textContent=r.updated?('Updated '+r.updated):'';
+    var sum=document.getElementById('dossier-summary'); sum.innerHTML='';
+    var keys=Object.keys(d);
+    if(!keys.length){ sum.appendChild(h('p','muted','No fields yet — add the first below.')); return; }
+    keys.forEach(function(k){
+      var label=k.replace(/_/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2'); label=label.charAt(0).toUpperCase()+label.slice(1);
+      var v=d[k]; var val;
+      if(v==null) val='—';
+      else if(Array.isArray(v)) val=v.length+(v.length===1?' entry':' entries');
+      else if(typeof v==='object') val=Object.keys(v).length+' fields';
+      else if(typeof v==='boolean') val=v?'Yes':'No';
+      else val=String(v);
+      var row=h('p',''); row.appendChild(h('b','',label+': ')); row.appendChild(document.createTextNode(val)); sum.appendChild(row);
+    });
+  });
 };
 /* Persona */
 PET.views.persona = function(){
@@ -157,7 +172,8 @@ PET.views.profile = function(){
   var s=PET.state.session; if(s&&s.account){ document.getElementById('profile-body').textContent=[s.account.name,s.account.username,s.account.email].filter(Boolean).join(' · '); }
   PET.get('/api/persona').then(function(r){ document.getElementById('operator-memory').value=r.operatorMemory||''; });
   PET.get('/api/devices').then(function(r){ cardList(document.getElementById('device-list'), r.devices, function(dv){
-    var d=h('div','card'); d.appendChild(h('p','',(dv.id)+(dv.current?' · this device':'')+' · last seen '+(dv.lastSeen||'')));
+    var seen=fmtWhen(dv.lastSeen);
+    var d=h('div','card'); d.appendChild(h('p','',(dv.current?'This device':'Another signed-in device')+(seen?(' · last seen '+seen):'')));
     if(!dv.current){ var b=h('button','danger','Revoke'); b.addEventListener('click', function(){ PET.post('/api/devices/revoke',{id:dv.id}).then(function(){ PET.views.profile(); }); }); d.appendChild(b); }
     document.getElementById('device-list').appendChild(d); }); });
 };
@@ -165,16 +181,41 @@ PET.views.profile = function(){
 PET.views.settings = function(){
   PET.get('/api/settings').then(function(r){
     document.getElementById('theme-select').value=(r.appearance&&r.appearance.theme)||'nocturne-row';
-    PET.get('/api/voice').then(function(v){ var sel=document.getElementById('voice-select'); sel.innerHTML=''; (v.voices||[]).forEach(function(x){ var o=h('option','',x.name); o.value=x.id; sel.appendChild(o); }); sel.value=v.selected||''; document.getElementById('voice-ready').textContent=v.readiness||''; });
+    PET.get('/api/voice').then(function(v){ var sel=document.getElementById('voice-select'); sel.innerHTML=''; (v.voices||[]).forEach(function(x){ var o=h('option','',x.name); o.value=x.id; sel.appendChild(o); }); sel.value=v.selected||'';
+      var NAMES={'navi-trained':'Her trained voice','kokoro':'Kokoro','piper':'Piper'};
+      var key={'navi-trained':'trained','kokoro':'kokoro','piper':'piper'}[v.selected||'navi-trained']||'trained';
+      var mine=(v.readiness||{})[key];
+      var txt;
+      if(mine&&mine.ready) txt=(NAMES[v.selected||'navi-trained']||'Selected voice')+' is ready.';
+      else { txt=(NAMES[v.selected||'navi-trained']||'Selected voice')+' is not available on this host yet.';
+        var tr=(v.readiness||{}).trained; if(key!=='trained'&&tr&&tr.ready) txt+=' Her trained voice is ready.'; }
+      document.getElementById('voice-ready').textContent=txt; });
     var np=document.getElementById('notif-push'); np.setAttribute('aria-checked', (r.notifications&&r.notifications.push)?'true':'false');
   });
 };
 /* Sync / Backups / About / Docs / Guardian */
-PET.views.sync = function(){ PET.get('/api/sync').then(function(r){ document.getElementById('sync-body').textContent='State: '+r.state+' · Last: '+(r.last||'')+' · Outbox: '+(r.outbox||0)+' · Home: '+(r.home||''); }); };
+/* Human renderings only (Alex, 2026-12-11 field ruling): raw JSON,
+   array literals, epoch stamps and internal key names never reach
+   the DOM as text. Every state word below is composed here. */
+function fmtWhen(ts){
+  if(!ts) return '';
+  var n=Number(ts); if(!isFinite(n)||n<=0) return '';
+  return new Date(n*1000).toLocaleString([], {dateStyle:'medium', timeStyle:'short'});
+}
+PET.views.sync = function(){ PET.get('/api/sync').then(function(r){
+  var state={idle:'Idle', syncing:'Syncing now'}[r.state]||'Idle';
+  var last=fmtWhen(r.last);
+  document.getElementById('sync-body').textContent='State: '+state+(last?(' · Last sync: '+last):' · Not synced yet')+' · Outbox: '+(r.outbox||0)+' waiting · Home: the PET host';
+}); };
+var BACKUP_ITEM_NAMES={soul:'Soul',memory:'Memory',settings:'Settings',chats:'Chats',vault:'Vault',rag:'RAG',persona:'Persona',shards:'Persona shards',devices:'Devices',sync:'Sync'};
 PET.views.backups = function(){
   PET.get('/api/backups').then(function(r){
-    document.getElementById('backup-body').textContent='Backend: '+(r.backend||'')+' · GitHub: '+((r.github&&r.github.connected)?'connected':'not connected')+' · GitLab grant: '+((r.gitlab&&r.gitlab.grant)||'none');
-    document.getElementById('backup-items').textContent = r.items? JSON.stringify(r.items):'';
+    var backend={gitlab:'GitLab',github:'GitHub'}[r.backend]||'GitLab';
+    document.getElementById('backup-body').textContent='Backend: '+backend+' · GitHub: '+((r.github&&r.github.connected)?'connected':'not connected')+' · GitLab grant: '+((r.gitlab&&r.gitlab.grant)?'held':'none');
+    var items=(r.items||[]).map(function(k){ return BACKUP_ITEM_NAMES[k]||(String(k).charAt(0).toUpperCase()+String(k).slice(1)); });
+    document.getElementById('backup-items').textContent = items.length? ('Backs up: '+items.join(' · ')) : 'Backs up: nothing selected yet';
+    var rec=(r.backend==='github'? (r.github&&r.github.last) : (r.gitlab&&r.gitlab.last))||null;
+    document.getElementById('backup-last').textContent = (rec&&fmtWhen(rec.at))? ('Last backup: '+fmtWhen(rec.at)) : 'No backup run yet';
   });
 };
 PET.views.about = function(){ PET.get('/api/about').then(function(r){ document.getElementById('about-body').textContent=[r.system,r.version,r.bridge,r.engine].filter(Boolean).join(' · '); }); };
@@ -182,12 +223,12 @@ PET.views.docs = function(){ PET.get('/api/docs').then(function(r){ cardList(doc
   var b=h('button','rowitem'); b.textContent=d.title||d.name; b.addEventListener('click', function(){ PET.get('/api/docs/'+encodeURIComponent(d.name)).then(function(rr){ document.getElementById('doc-title').textContent=rr.name; document.getElementById('doc-body').textContent=rr.text||''; PET.openSheet('sheet-doc'); }); });
   document.getElementById('docs-list').appendChild(b); }); }); };
 PET.views.guardian = function(){ PET.get('/api/guardian').then(function(r){ document.getElementById('guardian-state').textContent='State: '+(r.state||''); cardList(document.getElementById('guardian-events'), r.events, function(e){ var d=h('div','msg'); d.textContent=(e.at||'')+' — '+(e.text||''); document.getElementById('guardian-events').appendChild(d); }); }); };
-PET.views.chat = function(){ if(PET.chatId) PET.openChat(PET.chatId); };
+PET.views.chat = function(){ if(PET.chatId) PET.loadTurns(); };
 
 document.addEventListener('DOMContentLoaded', function(){
   /* Home pull-to-refresh (phone widths) */
   var startY=null; window.addEventListener('touchstart', function(e){ startY=e.touches[0].clientY; }, {passive:true});
-  window.addEventListener('touchend', function(e){ if(startY!=null && window.scrollY===0 && e.changedTouches[0].clientY-startY>90 && window.innerWidth<1024 && PET.current==='home') PET.views.home(); startY=null; }, {passive:true});
+  window.addEventListener('touchend', function(e){ var m=document.getElementById('main'); if(startY!=null && m && m.scrollTop===0 && e.changedTouches[0].clientY-startY>90 && window.innerWidth<1024 && PET.current==='home') PET.views.home(); startY=null; }, {passive:true});
   document.getElementById('home-refresh').addEventListener('click', PET.views.home);
   document.querySelectorAll('#wire-seg [data-tab]').forEach(function(b){ b.addEventListener('click', function(){ PET.wireTab=b.getAttribute('data-tab'); PET.views.wire(); }); });
   document.getElementById('case-new').addEventListener('submit', function(ev){ ev.preventDefault(); PET.post('/api/cases',{title:document.getElementById('case-new-title').value}).then(function(){ PET.views.cases(); }); });
@@ -225,6 +266,14 @@ document.addEventListener('DOMContentLoaded', function(){
   document.getElementById('gh-signout').addEventListener('click', function(){ PET.post('/api/backups/github/signout').then(function(){ PET.views.backups(); }); });
   document.getElementById('gl-grant').addEventListener('click', function(){ PET.get('/api/backups/gitlab/grant/start').then(function(r){ if(r.authorizeUrl) window.open(r.authorizeUrl,'_blank','noopener'); }); });
   document.getElementById('gl-revoke').addEventListener('click', function(){ PET.post('/api/backups/gitlab/grant/revoke').then(function(){ PET.views.backups(); }); });
-  document.getElementById('import-preview').addEventListener('click', function(){ PET.post('/api/backups/import/preview').then(function(r){ document.getElementById('import-body').textContent=(r.drift||[]).map(function(d){return d.path+' — '+d.state;}).join('\n')||'No drift.'; }); });
-  document.getElementById('import-apply').addEventListener('click', function(){ PET.post('/api/backups/import/apply').then(function(r){ document.getElementById('import-body').textContent='Restored: '+(r.restored||0); }); });
+  document.getElementById('import-preview').addEventListener('click', function(){ PET.post('/api/backups/import/preview').then(function(r){
+    var el=document.getElementById('import-body'); el.innerHTML='';
+    var LABELS={'soul.md':'Soul','memory.md':'Memory','operator-memory.md':'About you','persona.json':'Persona & shards','settings.json':'Settings','voice.json':'Voice settings','navi-backup.json':'Backup manifest'};
+    var STATES={'new':'only in the backup — would be added','changed':'differs from the backup','same':'unchanged'};
+    var label=function(p){ if(LABELS[p]) return LABELS[p]; if(p.indexOf('vault/')===0) return 'Vault note'; if(p.indexOf('chats/')===0) return 'Chat record'; if(p.indexOf('rag/')===0) return 'RAG document'; return 'File'; };
+    var drift=(r.drift||[]).filter(function(d){ return d.state!=='same'; });
+    if(!drift.length){ el.appendChild(h('p','muted','No drift — everything matches the backup.')); return; }
+    drift.forEach(function(d){ el.appendChild(h('p','',label(d.path)+' — '+(STATES[d.state]||'differs'))); });
+  }); });
+  document.getElementById('import-apply').addEventListener('click', function(){ PET.post('/api/backups/import/apply').then(function(r){ var el=document.getElementById('import-body'); el.innerHTML=''; el.appendChild(h('p','','Restored '+(r.restored||0)+' files from the backup.')); }); });
 });

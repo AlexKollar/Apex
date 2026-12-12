@@ -14,10 +14,21 @@ PET.loadChatList = function(){
 };
 PET.openChat = function(id){
   PET.chatId=id; PET.showView('chat');
+};
+/* Turn loading lives here, NOT in openChat: views.chat refreshes
+   through loadTurns, so showView('chat') can never re-enter
+   openChat (the shipped cycle recursed to a RangeError and the
+   chat never opened — field-fix round, 2026-12-11). */
+PET.loadTurns = function(){
+  var id=PET.chatId; if(!id) return;
   PET.get('/api/chats/'+encodeURIComponent(id)).then(function(r){
+    if(PET.chatId!==id) return;
     PET.renderTurns((r.chat&&r.chat.turns)||[]);
     document.getElementById('chat-title').textContent=(r.chat&&r.chat.title)||'Chat';
-  });
+  }).catch(function(){});
+};
+PET.scrollTurns = function(){
+  var t=document.getElementById('turns'); if(t) t.scrollTop=t.scrollHeight;
 };
 PET.renderTurns = function(turns){
   var el=document.getElementById('turns'); el.innerHTML='';
@@ -26,20 +37,20 @@ PET.renderTurns = function(turns){
     d.innerHTML='<small>'+PET.esc(t.role)+(t.via?' · '+PET.esc(t.via):'')+'</small><div>'+PET.esc(t.text)+'</div>';
     el.appendChild(d);
   });
-  window.scrollTo(0, document.body.scrollHeight);
+  PET.scrollTurns();
 };
 PET.sendChat = function(){
   var ta=document.getElementById('composer-text'); var text=ta.value.trim(); if(!text) return;
   var send=function(id){
     var d=document.createElement('div'); d.className='msg me pending';
     d.innerHTML='<small>you</small><div>'+PET.esc(text)+'</div><small class="pending-note">Sending…</small>';
-    document.getElementById('turns').appendChild(d); ta.value='';
+    document.getElementById('turns').appendChild(d); ta.value=''; PET.scrollTurns();
     PET.writeOrQueue('chat-send', function(){ return PET.post('/api/chats/'+encodeURIComponent(id)+'/send', {text:text}); }, {chatId:id, text:text}, d)
     .then(function(res){
       if(res && res.queued){ d.querySelector('.pending-note').textContent='Queued — will send on reconnect'; return; }
       d.classList.remove('pending'); d.querySelector('.pending-note').textContent='';
       if(res && res.reply){ var r=document.createElement('div'); r.className='msg'; r.innerHTML='<small>Navi'+(res.via?' · '+PET.esc(res.via):'')+'</small><div>'+PET.esc(res.reply)+'</div>'; document.getElementById('turns').appendChild(r); if(res.reply) PET.speak(res.reply, true); }
-      window.scrollTo(0, document.body.scrollHeight);
+      PET.scrollTurns();
     });
   };
   if(PET.chatId){ send(PET.chatId); }
@@ -77,6 +88,10 @@ PET.pttStart = function(){
 PET.pttStop = function(){ if(PET.ptt.rec){ try{ PET.ptt.rec.stop(); }catch(e){} PET.ptt.rec=null; } };
 document.addEventListener('DOMContentLoaded', function(){
   document.getElementById('send-btn').addEventListener('click', PET.sendChat);
+  /* Enter sends; Shift+Enter is a newline (Alex, 2026-12-11 field ruling). */
+  document.getElementById('composer-text').addEventListener('keydown', function(e){
+    if(e.key==='Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); PET.sendChat(); }
+  });
   document.getElementById('chat-list-btn').addEventListener('click', function(){ PET.loadChatList(); PET.openSheet('sheet-chats'); });
   document.getElementById('new-chat-btn').addEventListener('click', function(){ PET.post('/api/chats',{}).then(function(r){ PET.closeSheets(); PET.openChat(r.chat.id); }); });
   var ptt=document.getElementById('ptt-btn');

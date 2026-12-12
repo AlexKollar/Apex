@@ -1,8 +1,8 @@
 /* sw.js — cache the shell, then last data. Cached data is stamped by the UI, never dressed as live. */
-var CACHE='pet-shell-v1';
+var CACHE='pet-shell-v2';
 var SHELL=['./','index.html','css/themes.css','css/pet.css','js/api.js','js/outbox.js','js/shell.js','js/chat.js','js/views.js','manifest.webmanifest','icons/favicon.svg','icons/row-mark.svg'];
 self.addEventListener('install', function(e){ e.waitUntil(caches.open(CACHE).then(function(c){ return c.addAll(SHELL); }).then(function(){ return self.skipWaiting(); })); });
-self.addEventListener('activate', function(e){ e.waitUntil(self.clients.claim()); });
+self.addEventListener('activate', function(e){ e.waitUntil(caches.keys().then(function(ks){ return Promise.all(ks.map(function(k){ return k===CACHE? null : caches.delete(k); })); }).then(function(){ return self.clients.claim(); })); });
 self.addEventListener('fetch', function(e){
   var url=new URL(e.request.url);
   if(url.pathname.indexOf('/api/')>=0){

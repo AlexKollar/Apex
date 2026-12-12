@@ -53,10 +53,12 @@
     <div style="display:flex;gap:8px;align-items:center"><h2 id="chat-title" style="flex:1">Chat</h2>
       <button id="chat-list-btn" type="button" aria-label="Open chat list"><img class="glyph" src="icons/chat.svg" alt=""> Chats</button>
       <button id="call-btn" type="button" aria-label="Start a call with Navi">Call</button></div>
+    <!-- Presence strip: Navi's status + music, up top under the header (Alex, 2026-12-11 field ruling) -->
+    <div class="presence-strip" id="presence-strip"><img class="glyph" src="icons/navi.svg" alt=""><span class="grow" id="presence-line"></span><span id="presence-music"></span></div>
     <p id="chat-err" class="err" role="alert"></p>
     <div id="turns"></div>
     <div class="composer">
-      <textarea id="composer-text" aria-label="Message Navi" placeholder="Message Navi…"></textarea>
+      <textarea id="composer-text" aria-label="Message Navi" placeholder="Message Navi…" enterkeyhint="send"></textarea>
       <button id="ptt-btn" type="button" aria-label="Push to talk — hold to talk">Hold to talk</button>
       <button id="send-btn" class="act" type="button" aria-label="Send message">Send</button>
     </div>
@@ -94,6 +96,7 @@
 
   <!-- DOSSIER -->
   <section class="view" id="view-dossier"><h2>The Dossier</h2><p class="muted" id="dossier-updated"></p>
+    <div class="card" id="dossier-summary"></div>
     <form id="dossier-form"><label for="dossier-json">Dossier fields (JSON)</label><textarea id="dossier-json" style="min-height:200px"></textarea>
     <p id="dossier-msg" class="err"></p><button class="act" type="submit">Save dossier</button></form></section>
 
@@ -128,14 +131,13 @@
     <div class="card"><h3>System</h3><p class="muted">System settings are carried by your instance.</p></div></section>
 
   <!-- SYNC -->
-  <section class="view" id="view-sync"><h2>Sync</h2><div class="card"><p id="sync-body"></p></div><button id="sync-run" class="act" type="button">Sync now</button></section>
+  <section class="view" id="view-sync"><h2>Sync</h2><div class="card"><p id="sync-body"></p><button id="sync-run" class="act" type="button">Sync now</button></div></section>
 
   <!-- BACKUPS -->
-  <section class="view" id="view-backups"><h2>Accounts &amp; Backup</h2><div class="card"><p id="backup-body"></p><pre id="backup-items"></pre></div>
-    <button id="backup-run" type="button">Run backup</button>
+  <section class="view" id="view-backups"><h2>Accounts &amp; Backup</h2><div class="card"><p id="backup-body"></p><p class="muted" id="backup-items"></p><p class="muted" id="backup-last"></p><button id="backup-run" class="act" type="button">Run backup</button></div>
     <div class="card"><h3>GitHub</h3><p id="gh-code"></p><button id="gh-start" type="button">Connect GitHub</button> <button id="gh-poll" type="button">Check connection</button> <button id="gh-signout" type="button">Sign out of GitHub</button></div>
     <div class="card"><h3>GitLab</h3><button id="gl-grant" type="button">Grant GitLab access</button> <button id="gl-revoke" type="button">Revoke grant</button></div>
-    <div class="card"><h3>Import</h3><pre id="import-body"></pre><button id="import-preview" type="button">Preview import</button> <button id="import-apply" type="button">Apply import</button></div></section>
+    <div class="card"><h3>Import</h3><div id="import-body"></div><button id="import-preview" type="button">Preview import</button> <button id="import-apply" type="button">Apply import</button></div></section>
 
   <!-- ABOUT / DOCS / GUARDIAN -->
   <section class="view" id="view-about"><h2>About</h2><div class="card"><p id="about-body"></p>
@@ -143,9 +145,6 @@
   <section class="view" id="view-docs"><h2>Docs</h2><div id="docs-list"></div></section>
   <section class="view" id="view-guardian"><h2>Guardian</h2><p id="guardian-state"></p><div id="guardian-events"></div></section>
 </main>
-
-<!-- Presence strip: standing at the chat bar, never displacing the composer -->
-<div class="presence-strip" id="presence-strip"><img class="glyph" src="icons/navi.svg" alt=""><span class="grow" id="presence-line"></span><span id="presence-music"></span></div>
 
 <!-- Tab bar / desktop rail -->
 <nav class="tabs" aria-label="Primary">

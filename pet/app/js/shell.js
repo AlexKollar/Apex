@@ -10,6 +10,7 @@ PET.showView = function(name){
   });
   document.getElementById('presence-strip').classList.toggle('on', name==='chat');
   var fn = PET.views && PET.views[name]; if(fn) fn();
+  var m=document.getElementById('main'); if(m) m.scrollTop=0;
   window.scrollTo(0,0);
 };
 PET.openSheet = function(id){ document.getElementById(id).classList.add('on'); };

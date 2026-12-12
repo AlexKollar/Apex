@@ -555,6 +555,87 @@ def main():
     check("the retired refusal text appears in no answer",
           RETIRED not in joined)
 
+    # == 10. shell layout contract (field-fix round, 2026-12-11) ====
+    # Alex's phone rulings, asserted against the shipped app files:
+    # a real phone chat screen (strip up top, stream scrolls,
+    # composer docked), Enter sends, inputs >=16px (no iOS zoom),
+    # no horizontal overflow, the tab bar on the viewport's bottom
+    # edge, human renderings only, actions inside their cards, and
+    # no openChat/showView cycle (the shipped recursion that kept
+    # every chat from opening).
+    print("== shell layout contract")
+    import re
+    app = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                       "..", "pet", "app")
+
+    def read_app(rel):
+        with open(os.path.join(app, rel), encoding="utf-8") as f:
+            return f.read()
+
+    html = read_app("index.html")
+    css = read_app(os.path.join("css", "pet.css"))
+    chat_js = read_app(os.path.join("js", "chat.js"))
+    views_js = read_app(os.path.join("js", "views.js"))
+    sw_js = read_app("sw.js")
+    chat_sec = html.split('id="view-chat"', 1)[1].split("</section>", 1)[0]
+    check("presence strip lives inside the chat view, above the turns",
+          "presence-strip" in chat_sec
+          and chat_sec.index("presence-strip") < chat_sec.index('id="turns"'))
+    check("the strip exists nowhere outside the chat view",
+          html.count('id="presence-strip"') == 1)
+    check("composer markup follows the turns (docked last in the view)",
+          chat_sec.index('id="turns"') < chat_sec.index('class="composer"'))
+    check("the chat view is a flex column; the stream scrolls inside it",
+          "#view-chat.on{display:flex" in css.replace(" ", "")
+          and re.search(r"#turns\{[^}]*overflow-y:auto", css) is not None)
+    check("the shell fills the viewport height (100dvh flex column)",
+          "height:100dvh" in css.replace(" ", "")
+          and "#app{display:flex" in css.replace(" ", ""))
+    base_css = css.split("@media", 1)[0]
+    tabs_rule = re.search(r"nav\.tabs\{([^}]*)\}", base_css)
+    check("the tab bar is in-flow on mobile (no fixed float, no dead band)",
+          tabs_rule is not None and "position:fixed" not in tabs_rule.group(1)
+          and "env(safe-area-inset-bottom)" in tabs_rule.group(1))
+    strip_rule = re.search(r"\.presence-strip\{([^}]*)\}", css)
+    check("the presence strip is not fixed-positioned anywhere",
+          strip_rule is not None and "position:fixed" not in strip_rule.group(1))
+    check("the strip's spans can shrink and ellipsize (no right overflow)",
+          "#presence-music{" in css and "min-width:0" in css
+          and "text-overflow:ellipsis" in css)
+    check("horizontal overflow is clipped at the shell root",
+          "overflow-x:clip" in css or "overflow-x:hidden" in css)
+    input_rule = re.search(r"input,select,textarea\{([^}]*)\}", css)
+    check("every input renders at >=16px (iOS never focus-zooms)",
+          input_rule is not None and "font-size:16px" in input_rule.group(1))
+    check("Enter-to-send is wired (Shift+Enter keeps the newline)",
+          "keydown" in chat_js and "'Enter'" in chat_js
+          and "shiftKey" in chat_js and "PET.sendChat()" in chat_js)
+    check("the composer asks mobile keyboards for a Send return key",
+          'enterkeyhint="send"' in html)
+    check("turns scroll inside their container, not the window",
+          "window.scrollTo(0, document.body.scrollHeight)" not in chat_js
+          and "scrollTurns" in chat_js)
+    check("openChat can no longer re-enter itself through the view",
+          "PET.openChat(PET.chatId)" not in views_js
+          and "PET.loadTurns" in chat_js and "PET.loadTurns" in views_js)
+    check("the backups card renders words, never the raw items array",
+          "JSON.stringify(r.items)" not in views_js
+          and "Backs up: " in views_js
+          and '<pre id="backup-items">' not in html)
+    check("the voice readiness object is never dumped as text",
+          "textContent=v.readiness" not in views_js.replace(" ", ""))
+    check("device rows never print the internal session id",
+          "(dv.id)" not in views_js)
+    backups_sec = html.split('id="view-backups"', 1)[1]
+    check("Run backup sits inside the backup status card",
+          backups_sec.index('id="backup-run"')
+          < backups_sec.index("<h3>GitHub</h3>"))
+    sync_sec = html.split('id="view-sync"', 1)[1].split("</section>", 1)[0]
+    check("Sync now sits inside the sync card",
+          'id="sync-body"' in sync_sec and 'id="sync-run"' in sync_sec)
+    check("the service worker rolls the shell cache forward",
+          "pet-shell-v2" in sw_js)
+
     urllib.request.urlopen = real_urlopen
     stub.shutdown()
     print("\n%d passed, %d failed" % (len(PASS), len(FAIL)))
