@@ -636,7 +636,7 @@ def main():
     check("Sync now sits inside the sync card",
           'id="sync-body"' in sync_sec and 'id="sync-run"' in sync_sec)
     check("the service worker rolls the shell cache forward",
-          "pet-shell-v5" in sw_js)
+          "pet-shell-v6" in sw_js)
     # == 10b. chat peer header + composer trim (Alex, 2026-12-11) ====
     # The Hold-to-talk button leaves the composer (the call surface
     # keeps its own), and the strip becomes a social-chat header:
@@ -708,6 +708,40 @@ def main():
           tabs_btn_rule is not None
           and "justify-content:center" in tabs_btn_rule.group(1)
           and "var(--tab-h)" not in tabs_btn_rule.group(1))
+
+    # == 10d. the share card (Alex, 2026-12-11) ===================
+    # A PET link shared into Discord/Messenger/iMessage must unfurl
+    # as a proper card: the shell carries the Open Graph / Twitter
+    # meta with the card's ABSOLUTE public URL (scrapers fetch
+    # anonymously and resolve nothing relative), and the card asset
+    # itself ships in the app tree at the house size, 1200x630.
+    # The tagline is Alex's, verbatim, in the title and description:
+    # "Rowhouse in your pocket. Powered by Navi."
+    print("== share card")
+    check("the shell carries the Open Graph card meta",
+          'property="og:title"' in html
+          and 'property="og:description"' in html
+          and 'property="og:image" content='
+          '"https://pet.nocturnerow.com/share-pet.png"' in html
+          and 'property="og:image:width" content="1200"' in html
+          and 'property="og:image:height" content="630"' in html)
+    check("the shell carries the Twitter large-image card meta",
+          'name="twitter:card" content="summary_large_image"' in html
+          and 'name="twitter:image" content='
+          '"https://pet.nocturnerow.com/share-pet.png"' in html)
+    check("the tagline rides the share meta verbatim",
+          "Rowhouse in your pocket. Powered by Navi." in html)
+    _card_path = os.path.join(app, "share-pet.png")
+    _card_size = None
+    if os.path.exists(_card_path):
+        try:
+            from PIL import Image as _PILImage
+            with _PILImage.open(_card_path) as _im:
+                _card_size = _im.size
+        except Exception:
+            _card_size = None
+    check("the share card ships in the app tree at 1200x630",
+          _card_size == (1200, 630), _card_size)
     # rendered: the real bridge on an ephemeral port, headless
     # Chromium at phone width — measured heights, not sources.
     try:
