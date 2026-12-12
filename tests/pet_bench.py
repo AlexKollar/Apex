@@ -593,9 +593,11 @@ def main():
           and "#app{display:flex" in css.replace(" ", ""))
     base_css = css.split("@media", 1)[0]
     tabs_rule = re.search(r"nav\.tabs\{([^}]*)\}", base_css)
-    check("the tab bar is in-flow on mobile (no fixed float, no dead band)",
+    check("the tab bar is in-flow on mobile and spends no safe-area "
+          "inset (labels ride to the edge — Angler's construction)",
           tabs_rule is not None and "position:fixed" not in tabs_rule.group(1)
-          and "env(safe-area-inset-bottom)" in tabs_rule.group(1))
+          and "env(safe-area-inset-bottom)" not in tabs_rule.group(1)
+          and "padding-bottom" not in tabs_rule.group(1))
     strip_rule = re.search(r"\.presence-strip\{([^}]*)\}", css)
     check("the presence strip is not fixed-positioned anywhere",
           strip_rule is not None and "position:fixed" not in strip_rule.group(1))
@@ -634,7 +636,7 @@ def main():
     check("Sync now sits inside the sync card",
           'id="sync-body"' in sync_sec and 'id="sync-run"' in sync_sec)
     check("the service worker rolls the shell cache forward",
-          "pet-shell-v4" in sw_js)
+          "pet-shell-v5" in sw_js)
     # == 10b. chat peer header + composer trim (Alex, 2026-12-11) ====
     # The Hold-to-talk button leaves the composer (the call surface
     # keeps its own), and the strip becomes a social-chat header:
@@ -676,6 +678,19 @@ def main():
     # slack pooled UNDER each label, min-height:var(--tab-h)
     # flooring it further, and the phone's safe-area inset
     # stacked beneath it all.
+    # The hug round kept layer (5) as "the true inset"; Alex then
+    # ruled it goes too — Match Angler (2026-12-11): Angler's
+    # .mbbar is fixed at bottom:0 with NO safe-area handling
+    # anywhere, its labels ~7px off the viewport's bottom edge,
+    # the bar's background running to the edge behind them. The
+    # nav now spends no inset: the decomposition below is border
+    # + tallest button with NO inset layer, and the row-setting
+    # label's distance to the edge is asserted at ≈7px (every
+    # label's distance must decompose to its own button's slack
+    # plus the nav's zero padding). (The harness's
+    # env() resolves to 0, so the source-term guard in §10 is
+    # what bars the inset; the rendered checks bar every other
+    # layer and pin the resulting geometry.)
     print("== composer height + tab bar hug")
     composer_tag = re.search(r'<textarea id="composer-text"[^>]*>', html)
     check("the composer textarea starts at one line (rows=1)",
@@ -715,6 +730,7 @@ def main():
             const br = R(b);
             return { h: br.height, contentH: rr.height,
               deadAbove: rr.top - br.top, deadBelow: br.bottom - rr.bottom,
+              edge: window.innerHeight - rr.bottom,
               padTop: parseFloat(cs.paddingTop),
               padBottom: parseFloat(cs.paddingBottom) };
           });
@@ -779,9 +795,22 @@ def main():
               fullest["h"] - (fullest["contentH"] + fullest["padTop"]
                               + fullest["padBottom"]) <= 1.5, fullest)
         tallest = max(btns, key=lambda b: b["h"])
-        check("rendered: the bar is border + tallest button + inset",
-              rest["navH"] - (rest["navBorderTop"] + rest["navPadBottom"]
-                              + tallest["h"]) <= 1.5, rest)
+        check("rendered: the bar is border + tallest button, no inset layer",
+              rest["navPadBottom"] == 0
+              and rest["navH"] - (rest["navBorderTop"]
+                                  + tallest["h"]) <= 1.5, rest)
+        # the edge distance decomposes exactly: a label is as far
+        # from the viewport's bottom edge as its own button's
+        # bottom slack plus the nav's bottom padding — and the
+        # padding is 0 (no inset layer). The row-setting (fullest)
+        # label pins the Angler number itself; stretched siblings
+        # of a wrapped label are centered, as the hug round judged
+        # them, and are covered by the decomposition identity.
+        check("rendered: labels ride to the edge (≈ Angler's ~7px)",
+              rest["navPadBottom"] == 0
+              and all(abs(b["edge"] - b["deadBelow"]) <= 1.5
+                      for b in btns)
+              and 4 <= fullest["edge"] <= 9, btns)
     except Exception as exc:  # a measurement that never ran is a fail
         check("rendered shell measurement ran (headless Chromium)",
               False, repr(exc))
