@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Case Work — The Wire: a broadcast mast, the transmission point live">
+  <!-- Row glyph — the-wire. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. Mast, base and crossbar with two square spokes; the hub is teal — the point the wire transmits from. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M12 20 L12 10.5"/>
+    <path d="M7 20 L17 20"/>
+    <path d="M8.5 14.5 L15.5 14.5"/>
+    <path d="M12 10.5 L6 5 M12 10.5 L18 5"/>
+  </g>
+  <rect x="10.75" y="8" width="2.5" height="2.5" fill="#35C4A8"/>
+</svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Utilities — Sync: two opposed strokes, the return live">
+  <!-- Row glyph — sync. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. Out stroke in bone, return stroke's head in teal — the half that brings the account home. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M4 8 L17 8"/>
+    <path d="M13.5 4.5 L17 8 L13.5 11.5"/>
+    <path d="M20 16 L7 16"/>
+  </g>
+  <path d="M10.5 12.5 L7 16 L10.5 19.5" fill="none" stroke="#35C4A8" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+</svg>

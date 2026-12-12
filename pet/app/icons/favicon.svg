@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Favicon — the Row mark, filled silhouette">
+  <!-- Favicon — the Row mark as a filled silhouette, the same construction as the
+       seat's row-glyph-mask.png, boldened for 16px: one color, no stroke, no teal. -->
+  <path d="M4 20 L4 11 A8 8 0 0 1 20 11 L20 20 L15.5 20 L15.5 11.75 A3.5 3.5 0 0 0 8.5 11.75 L8.5 20 Z" fill="#E9E2D0"/>
+  <rect x="11" y="10" width="2" height="12" fill="#E9E2D0"/>
+</svg>

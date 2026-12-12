@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Parked — Chip Deck: two cartridges, the top one's stripe live">
+  <!-- Row glyph — chip-deck. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. A deck of two cartridges, the front one's stripe teal after the approved Chip. Parked in PET v1. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M10.5 15.5 L10.5 4 L20 4 L20 15.5"/>
+    <path d="M4 8 L14 8 L14 20 L4 20 Z"/>
+    <path d="M6.5 14.5 L11.5 14.5 M6.5 17 L11.5 17"/>
+  </g>
+  <rect x="4" y="8" width="10" height="2" fill="#35C4A8"/>
+</svg>

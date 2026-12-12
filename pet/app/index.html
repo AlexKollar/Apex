@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="nocturne-row">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>PET</title>
+<link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#060a14">
+<link rel="stylesheet" href="css/themes.css">
+<link rel="stylesheet" href="css/pet.css">
+</head>
+<body>
+<!-- Signed-out state -->
+<section id="login" aria-label="Sign in">
+  <img src="icons/row-mark.svg" alt="" width="64" height="64">
+  <h1 class="wordmark">PET</h1>
+  <p>Held here on this device, or routed home when your own instance answers.</p>
+  <p class="muted">Your Row account signs you in on this device; your data stays with your account.</p>
+  <a href="/gateway/signin"><button class="act" type="button">Sign in with your Row account</button></a>
+  <p id="login-err" class="err" role="alert"></p>
+</section>
+
+<div id="app" style="display:none">
+<header class="top">
+  <span class="wordmark"><img src="icons/row-mark.svg" alt=""> PET</span>
+  <span class="nameplate" id="account-name"></span>
+  <span id="outbox-badge" class="badge" style="display:none"></span>
+  <span class="pill" id="conn-pill"><img id="conn-icon" class="glyph" src="icons/conn-here.svg" alt=""><span class="dot"></span><span id="conn-label">Here</span></span>
+</header>
+
+<main id="main">
+  <!-- HOME -->
+  <section class="view" id="view-home">
+    <p class="muted" id="home-stamp"></p>
+    <div class="grid">
+      <div class="card"><h3 id="greet-name">Welcome</h3><p id="greet-line"></p><p id="greet-brief"></p></div>
+      <div class="card"><h3>Day</h3><p id="day-body"></p></div>
+      <div class="card"><h3>Top News</h3><div id="home-news"></div></div>
+      <div class="card"><h3>Newest CVEs</h3><div id="home-cves"></div></div>
+      <div class="card"><h3>Next CTFs</h3><div id="home-ctfs"></div></div>
+      <div class="card"><h3>Bounties</h3><div id="home-bounties"></div></div>
+      <div class="card"><h3>Open Cases</h3><p id="home-cases"></p></div>
+      <div class="card"><h3>Sync</h3><p id="home-sync"></p></div>
+      <div class="card"><h3>Connection</h3><p id="home-conn"></p></div>
+    </div>
+    <button id="home-refresh" type="button">Refresh</button>
+  </section>
+
+  <!-- CHAT -->
+  <section class="view" id="view-chat">
+    <div style="display:flex;gap:8px;align-items:center"><h2 id="chat-title" style="flex:1">Chat</h2>
+      <button id="chat-list-btn" type="button" aria-label="Open chat list"><img class="glyph" src="icons/chat.svg" alt=""> Chats</button>
+      <button id="call-btn" type="button" aria-label="Start a call with Navi">Call</button></div>
+    <p id="chat-err" class="err" role="alert"></p>
+    <div id="turns"></div>
+    <div class="composer">
+      <textarea id="composer-text" aria-label="Message Navi" placeholder="Message Navi…"></textarea>
+      <button id="ptt-btn" type="button" aria-label="Push to talk — hold to talk">Hold to talk</button>
+      <button id="send-btn" class="act" type="button" aria-label="Send message">Send</button>
+    </div>
+  </section>
+
+  <!-- WIRE -->
+  <section class="view" id="view-wire">
+    <h2>The Wire</h2>
+    <div class="seg" id="wire-seg" role="tablist">
+      <button data-tab="news" type="button">News</button><button data-tab="cves" type="button">CVEs</button>
+      <button data-tab="ctfs" type="button">CTFs</button><button data-tab="bounties" type="button">Bounties</button>
+      <button data-tab="watches" type="button">Watches</button>
+    </div>
+    <div id="wire-list"></div>
+  </section>
+
+  <!-- ROW -->
+  <section class="view" id="view-row"><h2>Nocturne Row</h2><h3>Dispatches</h3><div id="row-dispatches"></div><h3>Row's Own</h3><div id="row-own"></div></section>
+
+  <!-- CASES -->
+  <section class="view" id="view-cases"><h2>Case Files</h2><div id="case-list"></div>
+    <form id="case-new"><label for="case-new-title">New case title</label><input id="case-new-title" required><button class="act" type="submit">Create case</button></form></section>
+  <section class="view" id="view-case"><h2 id="case-title">Case</h2><p class="muted" id="case-meta"></p>
+    <label for="case-status">Status</label><select id="case-status"><option>open</option><option>active</option><option>closed</option></select>
+    <button id="case-status-save" type="button">Save status</button>
+    <h3>Notes &amp; evidence</h3><div id="case-timeline"></div>
+    <form id="case-note-form"><label for="case-note-text">Add a note</label><textarea id="case-note-text" required></textarea><button class="act" type="submit">Add note</button></form>
+    <button data-goto="cases" type="button">Back to Case Files</button></section>
+
+  <!-- VAULT -->
+  <section class="view" id="view-vault"><h2>Vault</h2>
+    <label for="vault-q">Search</label><input id="vault-q"><label for="vault-folder">Folder</label><select id="vault-folder"><option value="">All folders</option></select>
+    <button id="vault-search-btn" type="button">Search</button> <button id="note-new-btn" class="act" type="button">New note</button>
+    <div id="vault-list" style="margin-top:12px"></div></section>
+
+  <!-- DOSSIER -->
+  <section class="view" id="view-dossier"><h2>The Dossier</h2><p class="muted" id="dossier-updated"></p>
+    <form id="dossier-form"><label for="dossier-json">Dossier fields (JSON)</label><textarea id="dossier-json" style="min-height:200px"></textarea>
+    <p id="dossier-msg" class="err"></p><button class="act" type="submit">Save dossier</button></form></section>
+
+  <!-- PERSONA -->
+  <section class="view" id="view-persona"><h2>Persona Studio</h2>
+    <form id="persona-form"><label for="soul-text">Soul</label><textarea id="soul-text" style="min-height:140px"></textarea>
+    <label for="memory-text">Memory</label><textarea id="memory-text" style="min-height:140px"></textarea>
+    <p id="persona-msg" class="err"></p><button class="act" type="submit">Save Soul &amp; Memory</button></form>
+    <h3>Persona Shards</h3><div id="shard-list"></div>
+    <button id="shard-new-btn" type="button" onclick="PET.openSheet('sheet-shard')">New shard</button></section>
+
+  <!-- RAG -->
+  <section class="view" id="view-rag"><h2>RAG</h2><div id="rag-list"></div><button type="button" onclick="PET.openSheet('sheet-rag')">Add document</button></section>
+
+  <!-- PROFILE -->
+  <section class="view" id="view-profile"><h2>Profile</h2><div class="card"><p id="profile-body"></p></div>
+    <form id="operator-form"><label for="operator-memory">About you (operator memory)</label><textarea id="operator-memory"></textarea>
+    <p id="operator-msg" class="err"></p><button class="act" type="submit">Save</button></form>
+    <h3>Devices</h3><div id="device-list"></div></section>
+
+  <!-- SETTINGS -->
+  <section class="view" id="view-settings"><h2>Settings</h2>
+    <div class="card"><h3><img class="glyph" src="icons/appearance.svg" alt=""> Appearance</h3>
+      <label for="theme-select">Theme</label><select id="theme-select"><option value="nocturne-row">Nocturne Row</option><option value="pet">PET</option><option value="lcars">LCARS</option></select>
+      <p id="theme-msg" class="err"></p></div>
+    <div class="card"><h3><img class="glyph" src="icons/voice.svg" alt=""> Voice</h3>
+      <label for="voice-select">Voice</label><select id="voice-select"></select><p class="muted" id="voice-ready"></p></div>
+    <div class="card"><h3><img class="glyph" src="icons/notifications.svg" alt=""> Notifications</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center"><span>Push notifications</span>
+      <button id="notif-push" class="switch" role="switch" aria-checked="false" aria-label="Push notifications"><span class="knob"></span></button></div>
+      <p id="notif-msg" class="err"></p></div>
+    <div class="card"><h3>System</h3><p class="muted">System settings are carried by your instance.</p></div></section>
+
+  <!-- SYNC -->
+  <section class="view" id="view-sync"><h2>Sync</h2><div class="card"><p id="sync-body"></p></div><button id="sync-run" class="act" type="button">Sync now</button></section>
+
+  <!-- BACKUPS -->
+  <section class="view" id="view-backups"><h2>Accounts &amp; Backup</h2><div class="card"><p id="backup-body"></p><pre id="backup-items"></pre></div>
+    <button id="backup-run" type="button">Run backup</button>
+    <div class="card"><h3>GitHub</h3><p id="gh-code"></p><button id="gh-start" type="button">Connect GitHub</button> <button id="gh-poll" type="button">Check connection</button> <button id="gh-signout" type="button">Sign out of GitHub</button></div>
+    <div class="card"><h3>GitLab</h3><button id="gl-grant" type="button">Grant GitLab access</button> <button id="gl-revoke" type="button">Revoke grant</button></div>
+    <div class="card"><h3>Import</h3><pre id="import-body"></pre><button id="import-preview" type="button">Preview import</button> <button id="import-apply" type="button">Apply import</button></div></section>
+
+  <!-- ABOUT / DOCS / GUARDIAN -->
+  <section class="view" id="view-about"><h2>About</h2><div class="card"><p id="about-body"></p>
+    <p class="muted">Install: open your browser menu and choose “Add to Home Screen” / “Install app” to keep PET on this device.</p></div></section>
+  <section class="view" id="view-docs"><h2>Docs</h2><div id="docs-list"></div></section>
+  <section class="view" id="view-guardian"><h2>Guardian</h2><p id="guardian-state"></p><div id="guardian-events"></div></section>
+</main>
+
+<!-- Presence strip: standing at the chat bar, never displacing the composer -->
+<div class="presence-strip" id="presence-strip"><img class="glyph" src="icons/navi.svg" alt=""><span class="grow" id="presence-line"></span><span id="presence-music"></span></div>
+
+<!-- Tab bar / desktop rail -->
+<nav class="tabs" aria-label="Primary">
+  <button data-nav="home" type="button"><img src="icons/home.svg" alt="">Home</button>
+  <button data-nav="chat" type="button"><img src="icons/chat.svg" alt="">Chat</button>
+  <button data-nav="navi" type="button"><img src="icons/navi.svg" alt="">Navi</button>
+  <button data-nav="casework" type="button"><img src="icons/case-work.svg" alt="">Case Work</button>
+  <button data-nav="more" type="button"><img src="icons/more.svg" alt="">More</button>
+</nav>
+</div>
+
+<!-- Sheets -->
+<div class="sheet" id="sheet-navi"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Navi">
+  <h3>Navi</h3>
+  <button class="rowitem" data-goto="persona" type="button"><img class="glyph" src="icons/persona-studio.svg" alt=""><span class="grow">Persona Studio</span></button>
+  <button class="rowitem" data-goto="rag" type="button"><img class="glyph" src="icons/rag.svg" alt=""><span class="grow">RAG</span></button>
+  <button class="rowitem" data-goto="row" type="button"><img class="glyph" src="icons/nocturne-row.svg" alt=""><span class="grow">Nocturne Row</span></button>
+</div></div>
+
+<div class="sheet" id="sheet-casework"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Case Work">
+  <h3>Case Work</h3>
+  <button class="rowitem" data-goto="wire" type="button"><img class="glyph" src="icons/the-wire.svg" alt=""><span class="grow">The Wire</span></button>
+  <button class="rowitem" data-goto="cases" type="button"><img class="glyph" src="icons/case-files.svg" alt=""><span class="grow">Case Files</span></button>
+  <button class="rowitem" data-goto="dossier" type="button"><img class="glyph" src="icons/the-dossier.svg" alt=""><span class="grow">The Dossier</span></button>
+  <button class="rowitem" data-goto="vault" type="button"><img class="glyph" src="icons/vault.svg" alt=""><span class="grow">Vault</span></button>
+</div></div>
+
+<div class="sheet" id="sheet-more"><div class="scrim"></div><div class="panel" role="dialog" aria-label="More — Utilities">
+  <h3>Utilities</h3>
+  <button class="rowitem" data-goto="profile" type="button"><img class="glyph" src="icons/profile.svg" alt=""><span class="grow">Profile</span></button>
+  <button class="rowitem" data-goto="settings" type="button"><img class="glyph" src="icons/settings.svg" alt=""><span class="grow">Settings</span></button>
+  <button class="rowitem" data-goto="sync" type="button"><img class="glyph" src="icons/sync.svg" alt=""><span class="grow">Sync</span></button>
+  <button class="rowitem" data-goto="backups" type="button"><img class="glyph" src="icons/accounts-backup.svg" alt=""><span class="grow">Accounts &amp; Backup</span></button>
+  <button class="rowitem" data-goto="about" type="button"><img class="glyph" src="icons/about.svg" alt=""><span class="grow">About</span></button>
+  <button class="rowitem" data-goto="docs" type="button"><img class="glyph" src="icons/docs.svg" alt=""><span class="grow">Docs</span></button>
+  <button class="rowitem" data-goto="guardian" type="button"><span class="grow">Guardian</span></button>
+  <hr>
+  <button class="rowitem" id="signout-btn" type="button"><img class="glyph" src="icons/sign-out.svg" alt=""><span class="grow">Sign out</span></button>
+</div></div>
+
+<div class="sheet" id="sheet-chats"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Chats">
+  <h3>Chats</h3><div id="chat-list"></div><button id="new-chat-btn" class="act" type="button">New chat</button>
+</div></div>
+
+<div class="sheet fullsheet" id="sheet-article"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Article">
+  <h3 id="article-title"></h3><p class="muted" id="article-meta"></p><div id="article-body" style="white-space:pre-wrap"></div><div id="article-actions"></div>
+  <button type="button" onclick="PET.closeSheets()">Close</button>
+</div></div>
+
+<div class="sheet" id="sheet-note"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Vault note">
+  <h3>Vault note</h3><form id="note-form"><input type="hidden" id="note-id">
+  <label for="note-title">Title</label><input id="note-title" required>
+  <label for="note-folder">Folder</label><input id="note-folder">
+  <label for="note-text">Text</label><textarea id="note-text"></textarea>
+  <div id="note-actions"></div><button class="act" type="submit">Save note</button></form>
+  <button id="note-delete" class="danger" type="button">Delete note</button>
+</div></div>
+
+<div class="sheet" id="sheet-shard"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Persona shard">
+  <h3>Persona shard</h3><form id="shard-form"><input type="hidden" id="shard-slug">
+  <label for="shard-name">Name</label><input id="shard-name" required>
+  <label for="shard-text">Text</label><textarea id="shard-text"></textarea>
+  <button class="act" type="submit">Save shard</button></form>
+</div></div>
+
+<div class="sheet" id="sheet-rag"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Add RAG document">
+  <h3>Add document</h3><form id="rag-form"><label for="rag-name">Pack name</label><input id="rag-name" required>
+  <label for="rag-text">Document text</label><textarea id="rag-text"></textarea>
+  <button class="act" type="submit">Add document</button></form>
+</div></div>
+
+<div class="sheet" id="sheet-file"><div class="scrim"></div><div class="panel" role="dialog" aria-label="File to a case">
+  <h3>File to a case</h3><form id="file-form"><label for="file-case-select">Case</label><select id="file-case-select"></select>
+  <p id="file-msg" class="err"></p><button class="act" type="submit">File it</button></form>
+</div></div>
+
+<div class="sheet" id="sheet-doc"><div class="scrim"></div><div class="panel" role="dialog" aria-label="Document">
+  <h3 id="doc-title"></h3><div id="doc-body" style="white-space:pre-wrap"></div><button type="button" onclick="PET.closeSheets()">Close</button>
+</div></div>
+
+<!-- Call surface -->
+<div class="call" id="call" role="dialog" aria-label="Call with Navi">
+  <img src="icons/navi.svg" alt="" width="72" height="72">
+  <h2 id="call-name">Navi</h2><span class="light" aria-hidden="true"></span>
+  <p id="call-status">Calling…</p>
+  <button id="call-ptt" type="button" aria-label="Hold to talk on the call">Hold to talk</button>
+  <button id="end-call-btn" class="danger" type="button">End call</button>
+</div>
+
+<script src="js/api.js"></script>
+<script src="js/outbox.js"></script>
+<script src="js/chat.js"></script>
+<script src="js/views.js"></script>
+<script src="js/shell.js"></script>
+</body>
+</html>

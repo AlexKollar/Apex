@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="PET tab — Chat: a beveled speech bubble, the cursor live">
+  <!-- Row glyph — chat. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. Bubble with chamfered top corners, per the Terminal concept's clipped corners. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M4 7 L6 5 L18 5 L20 7 L20 16 L13 16 L8.5 20 L8.5 16 L4 16 Z"/>
+    <path d="M7.5 9.5 L16.5 9.5 M7.5 12.5 L12 12.5"/>
+  </g>
+  <rect x="13.75" y="11.5" width="2.5" height="2" fill="#35C4A8"/>
+</svg>

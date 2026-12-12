@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="PET tab — More: three squares, the third live">
+  <!-- Row glyph — more. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. The vocabulary's ellipsis: squares, never dots. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <rect x="4" y="10.5" width="3" height="3"/>
+    <rect x="10.5" y="10.5" width="3" height="3"/>
+  </g>
+  <rect x="17" y="10.5" width="3" height="3" fill="#35C4A8"/>
+</svg>

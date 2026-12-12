@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Case Work — The Dossier: a portrait card, the custody seal live">
+  <!-- Row glyph — the-dossier. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. A subject card: portrait box, entry lines, and the square custody seal (cf. Casework). -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M5 4 L19 4 L19 20 L5 20 Z"/>
+    <rect x="7.5" y="7" width="5" height="6"/>
+    <path d="M14.5 8.5 L17.5 8.5 M14.5 11.5 L17.5 11.5"/>
+    <path d="M7.5 16 L13.5 16"/>
+  </g>
+  <rect x="15.5" y="15" width="3" height="3" fill="#35C4A8"/>
+</svg>

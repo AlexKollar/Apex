@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="PET tab — Case Work: the case file card, carried verbatim from the approved app glyph">
+  <!-- Row glyph — case-work. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. CARRIED VERBATIM from navi-casework.svg (approved 2026-12-06). -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M4 5 L15 5 L20 10 L20 20 L4 20 Z"/>
+    <path d="M15 5 L15 10 L20 10"/>
+    <path d="M7 13 L13 13 M7 16.5 L11 16.5"/>
+  </g>
+  <rect x="15.5" y="15.5" width="3" height="3" fill="#35C4A8"/>
+</svg>

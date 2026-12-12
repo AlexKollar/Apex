@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Utilities — Settings: sliders, carried verbatim from the approved concepts">
+  <!-- Row glyph — settings. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. CARRIED VERBATIM from row-glyph-concepts-v1.svg glyph 7 (approved 2026-12-05). -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M4 7 L20 7 M4 12 L20 12 M4 17 L20 17"/>
+    <rect x="6" y="5" width="4" height="4"/>
+    <rect x="9" y="15" width="4" height="4"/>
+  </g>
+  <rect x="13" y="10" width="4" height="4" fill="#35C4A8"/>
+</svg>

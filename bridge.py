@@ -38059,6 +38059,12 @@ def synthesize_wav(text, vc):
         raise VoiceUnavailable("Nothing to say — the line was empty.")
     if not vc["enabled"]:
         raise VoiceUnavailable("Voice is turned off — enable it in the Voice tab.")
+    if vc["tts_engine"] == "navi":
+        # #628: the trained voice is a stored, valid selection —
+        # synthesize through the F5 serve, never silently through
+        # Kokoro. The render raises VoiceUnavailable by name on
+        # any failure, like every other branch here.
+        return _navi_render_local(text, vc)
     if vc["tts_engine"] == "piper":
         return _piper_wav(text, vc)
     pipeline = _kokoro_pipeline(vc)
@@ -68952,7 +68958,7 @@ class Handler(BaseHTTPRequestHandler):
                 patch["enabled"] = data["enabled"]
             if data.get("stt_model") in ("tiny.en", "base.en", "small.en"):
                 patch["stt_model"] = data["stt_model"]
-            if data.get("tts_engine") in ("kokoro", "piper"):
+            if data.get("tts_engine") in ("kokoro", "piper", "navi"):
                 patch["tts_engine"] = data["tts_engine"]
             if isinstance(data.get("tts_voice"), str) and data["tts_voice"].strip():
                 patch["tts_voice"] = data["tts_voice"].strip()[:60]

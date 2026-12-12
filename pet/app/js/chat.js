@@ -1,0 +1,89 @@
+/* chat.js — chat list sheet, conversation, composer, push-to-talk, call surface, presence strip. */
+window.PET = window.PET || {};
+PET.chatId = null;
+PET.loadChatList = function(){
+  PET.get('/api/chats').then(function(r){
+    var el=document.getElementById('chat-list'); el.innerHTML='';
+    (r.chats||[]).forEach(function(c){
+      var b=document.createElement('button'); b.className='rowitem';
+      b.innerHTML='<span class="grow">'+PET.esc(c.title)+'<small>'+PET.esc(c.turns||0)+' turns</small></span>';
+      b.addEventListener('click', function(){ PET.closeSheets(); PET.openChat(c.id); });
+      el.appendChild(b);
+    });
+  }).catch(function(){ document.getElementById('chat-list').innerHTML='<p class="muted">'+PET.esc(PET.cache.age('chats'))+'</p>'; });
+};
+PET.openChat = function(id){
+  PET.chatId=id; PET.showView('chat');
+  PET.get('/api/chats/'+encodeURIComponent(id)).then(function(r){
+    PET.renderTurns((r.chat&&r.chat.turns)||[]);
+    document.getElementById('chat-title').textContent=(r.chat&&r.chat.title)||'Chat';
+  });
+};
+PET.renderTurns = function(turns){
+  var el=document.getElementById('turns'); el.innerHTML='';
+  turns.forEach(function(t){
+    var d=document.createElement('div'); d.className='msg'+(t.role==='user'?' me':'');
+    d.innerHTML='<small>'+PET.esc(t.role)+(t.via?' · '+PET.esc(t.via):'')+'</small><div>'+PET.esc(t.text)+'</div>';
+    el.appendChild(d);
+  });
+  window.scrollTo(0, document.body.scrollHeight);
+};
+PET.sendChat = function(){
+  var ta=document.getElementById('composer-text'); var text=ta.value.trim(); if(!text) return;
+  var send=function(id){
+    var d=document.createElement('div'); d.className='msg me pending';
+    d.innerHTML='<small>you</small><div>'+PET.esc(text)+'</div><small class="pending-note">Sending…</small>';
+    document.getElementById('turns').appendChild(d); ta.value='';
+    PET.writeOrQueue('chat-send', function(){ return PET.post('/api/chats/'+encodeURIComponent(id)+'/send', {text:text}); }, {chatId:id, text:text}, d)
+    .then(function(res){
+      if(res && res.queued){ d.querySelector('.pending-note').textContent='Queued — will send on reconnect'; return; }
+      d.classList.remove('pending'); d.querySelector('.pending-note').textContent='';
+      if(res && res.reply){ var r=document.createElement('div'); r.className='msg'; r.innerHTML='<small>Navi'+(res.via?' · '+PET.esc(res.via):'')+'</small><div>'+PET.esc(res.reply)+'</div>'; document.getElementById('turns').appendChild(r); if(res.reply) PET.speak(res.reply, true); }
+      window.scrollTo(0, document.body.scrollHeight);
+    });
+  };
+  if(PET.chatId){ send(PET.chatId); }
+  else { PET.post('/api/chats', {}).then(function(r){ PET.chatId=r.chat.id; send(PET.chatId); }); }
+};
+PET.speak = function(text, onlyIfCall){
+  if(onlyIfCall && !document.getElementById('call').classList.contains('on')) return;
+  PET.post('/api/voice/speak', {text:text}).then(function(res){
+    if(res instanceof Blob){ var u=URL.createObjectURL(res); var a=new Audio(u); a.play().catch(function(){}); }
+    else if(res && res.ok===false){ var el=document.getElementById('call-status'); if(el) el.textContent = res.reason||res.fallback||'Voice unavailable'; }
+  }).catch(function(){});
+};
+/* Push-to-talk: Web Speech where available, else record + POST /api/voice/stt */
+PET.ptt = { rec:null, chunks:[], stream:null };
+PET.pttStart = function(){
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(SR){ var r=new SR(); r.lang='en-US'; r.onresult=function(e){ document.getElementById('composer-text').value = e.results[0][0].transcript; }; r.onerror=function(){}; r.start(); PET.ptt.rec=r; return; }
+  if(!navigator.mediaDevices) return;
+  navigator.mediaDevices.getUserMedia({audio:true}).then(function(stream){
+    PET.ptt.stream=stream; PET.ptt.chunks=[]; var mr=new MediaRecorder(stream); PET.ptt.rec=mr;
+    mr.ondataavailable=function(e){ PET.ptt.chunks.push(e.data); };
+    mr.onstop=function(){
+      stream.getTracks().forEach(function(t){t.stop();});
+      var blob=new Blob(PET.ptt.chunks,{type:'audio/webm'}); var fr=new FileReader();
+      fr.onload=function(){
+        PET.post('/api/voice/stt', {audio_b64:String(fr.result).split(',')[1]}).then(function(res){
+          if(res.ok) document.getElementById('composer-text').value=res.text||'';
+          else { var el=document.getElementById('chat-err'); el.textContent = res.reason||'Speech recognition unavailable'; }
+        });
+      }; fr.readAsDataURL(blob);
+    };
+    mr.start();
+  });
+};
+PET.pttStop = function(){ if(PET.ptt.rec){ try{ PET.ptt.rec.stop(); }catch(e){} PET.ptt.rec=null; } };
+document.addEventListener('DOMContentLoaded', function(){
+  document.getElementById('send-btn').addEventListener('click', PET.sendChat);
+  document.getElementById('chat-list-btn').addEventListener('click', function(){ PET.loadChatList(); PET.openSheet('sheet-chats'); });
+  document.getElementById('new-chat-btn').addEventListener('click', function(){ PET.post('/api/chats',{}).then(function(r){ PET.closeSheets(); PET.openChat(r.chat.id); }); });
+  var ptt=document.getElementById('ptt-btn');
+  ptt.addEventListener('pointerdown', function(e){ e.preventDefault(); ptt.textContent='Listening…'; PET.pttStart(); });
+  ['pointerup','pointerleave','pointercancel'].forEach(function(ev){ ptt.addEventListener(ev, function(){ ptt.textContent='Hold to talk'; PET.pttStop(); }); });
+  document.getElementById('call-btn').addEventListener('click', function(){ document.getElementById('call').classList.add('on'); document.getElementById('call-name').textContent='Navi'; document.getElementById('call-status').textContent='Connected'; });
+  document.getElementById('end-call-btn').addEventListener('click', function(){ document.getElementById('call').classList.remove('on'); });
+  document.getElementById('call-ptt').addEventListener('pointerdown', function(e){ e.preventDefault(); PET.pttStart(); });
+  document.getElementById('call-ptt').addEventListener('pointerup', function(){ PET.pttStop(); setTimeout(PET.sendChat, 600); });
+});

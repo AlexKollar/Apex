@@ -1,0 +1,12 @@
+/* themes.css — token VALUES borrowed from seat tree app/css/themes.css:
+   nocturne-row = body[data-theme="nocturne"] + :root defaults there;
+   pet = body[data-theme="pet"] (Battle Network palette, #642);
+   lcars = body[data-theme="lcars"] palette (--lc-* family). Themes recolor via variables only. */
+:root, html[data-theme="nocturne-row"]{color-scheme:dark;--bg:#060a14;--panel:#0b1220;--panel2:#0d1526;--line:#1e3a5f;--text:#dbeafe;--dim:#9db8d9;--cy:#22d3ee;--accent:#22d3ee;--blue:#58a6ff;--am:#f471b5;--red:#fb7185;--green:#34d399;--radius:14px;--radius-lg:18px;--tab-h:64px}
+html[data-theme="pet"]{color-scheme:dark;--bg:#04101e;--panel:#0a1f38;--panel2:#071830;--line:#1e4a73;--text:#eaf7ff;--dim:#a5c8e6;--cy:#2fd4f7;--accent:#2fd4f7;--blue:#5aa2ff;--am:#ffc93c;--red:#ff5a5a;--green:#2fe0b0;--radius:16px;--radius-lg:20px}
+html[data-theme="pet"] body{background-image:linear-gradient(rgba(47,212,247,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(47,212,247,.05) 1px,transparent 1px);background-size:28px 28px}
+html[data-theme="lcars"]{color-scheme:dark;--bg:#000;--panel:#07070c;--panel2:#0b0b12;--line:#33334a;--text:#dfe8f5;--dim:#9aa8cc;--cy:#99ccff;--accent:#99ccff;--blue:#9999ff;--am:#ff9900;--red:#dd4444;--green:#2fd4c4;--radius:999px;--radius-lg:22px;--lc-orange:#ff9900;--lc-peach:#ffcc99;--lc-lilac:#cc99cc;--lc-peri:#9999ff;--lc-blue:#99ccff;--lc-teal:#33ccdd;--lc-brick:#cc4444}
+html[data-theme="lcars"] body{font-family:"Arial Narrow","Liberation Sans Narrow","Roboto Condensed",Arial,sans-serif}
+html[data-theme="lcars"] h1,html[data-theme="lcars"] h2,html[data-theme="lcars"] h3{text-transform:uppercase;letter-spacing:.14em}
+html[data-theme="lcars"] button{border-radius:999px;text-transform:uppercase;letter-spacing:.08em}
+html[data-theme="lcars"] .card{border-left:8px solid var(--am);border-radius:22px 6px 6px 22px}

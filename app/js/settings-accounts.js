@@ -261,7 +261,7 @@ function voiceHomeHtml() {
     var vEnabled = voiceState ? voiceState.enabled : true;
     var sttOk = CONFIG.backend !== "live" || (voiceState && voiceState.stt.available);
     var ttsOk = CONFIG.backend !== "live" || (voiceState && voiceState.tts.available);
-    h += "<p style='color:var(--dim)'>She hears you and answers out loud — the whole loop on this machine, nothing sent anywhere. You speak; <b>faster-whisper</b> turns it into text; her model answers with her persona, CLI access, and chips intact; <b>" + (vc.tts_engine === "piper" ? "Piper" : "Kokoro") + "</b> speaks it back, sentence by sentence as it arrives.</p>";
+    h += "<p style='color:var(--dim)'>She hears you and answers out loud — the whole loop on this machine, nothing sent anywhere. You speak; <b>faster-whisper</b> turns it into text; her model answers with her persona, CLI access, and chips intact; <b>" + (vc.tts_engine === "piper" ? "Piper" : vc.tts_engine === "navi" ? "Navi, in her trained voice" : "Kokoro") + "</b> speaks it back, sentence by sentence as it arrives.</p>";
     if (voiceMsg) h += "<div class='card' style='border-color:var(--am);color:var(--am)'>" + esc(voiceMsg) + "</div>";
     // The call panel.
     h += "<div class='card'>";
@@ -281,7 +281,7 @@ function voiceHomeHtml() {
     }
     h += "</div>";
     // The pipeline, with each stage's real state.
-    var pipe = [["Microphone", "your voice, in the room", true], ["faster-whisper · " + vc.stt_model, "speech → text, CPU int8", !!sttOk], ["Navi · llamafile", "her model answers", llama.status === "running"], [vc.tts_engine === "piper" ? "Piper" : "Kokoro-82M", "text → her voice", !!ttsOk], ["Speaker", "her voice, in the room", true]];
+    var pipe = [["Microphone", "your voice, in the room", true], ["faster-whisper · " + vc.stt_model, "speech → text, CPU int8", !!sttOk], ["Navi · llamafile", "her model answers", llama.status === "running"], [vc.tts_engine === "piper" ? "Piper" : vc.tts_engine === "navi" ? "Navi - F5 trained voice" : "Kokoro-82M", "text → her voice", !!ttsOk], ["Speaker", "her voice, in the room", true]];
     h += "<div style='display:flex;flex-wrap:wrap;gap:6px;align-items:stretch;margin-bottom:12px'>" + pipe.map(function (n, i) {
       return (i ? "<span style='align-self:center;color:var(--dim)'>→</span>" : "") + "<div class='card' style='margin:0;padding:8px 10px;border-color:" + (n[2] ? "#34d399" : "var(--red)") + "'><span class='dot' style='background:" + (n[2] ? "#34d399" : "var(--red)") + "'></span><b style='font-size:12px'>" + esc(n[0]) + "</b><br><span style='color:var(--dim);font-size:11px'>" + esc(n[1]) + "</span></div>";
     }).join("") + "</div>";
@@ -334,7 +334,7 @@ function voiceSettingsHtml() {
   }
   h += "<div style='display:flex;align-items:center;gap:8px'><button class='switch' id='v-enabled' role='switch' aria-checked='" + (vEnabled ? "true" : "false") + "' aria-label='Voice enabled'><span class='knob'></span></button><span>Voice enabled — she can hear and be called</span></div>";
   h += "<div class='row' style='margin-top:10px'><label class='grow'>She hears with · faster-whisper model<br><select id='v-stt' aria-label='Speech to text model'><option value='tiny.en'" + (vc.stt_model === "tiny.en" ? " selected" : "") + ">tiny.en — fastest, rough edges (~75 MB)</option><option value='base.en'" + (vc.stt_model === "base.en" ? " selected" : "") + ">base.en — quick and decent (~150 MB)</option><option value='small.en'" + (vc.stt_model === "small.en" ? " selected" : "") + ">small.en — the sweet spot on CPU (~500 MB)</option></select></label>";
-  h += "<label class='grow'>She speaks with · engine<br><select id='v-engine' aria-label='Text to speech engine'><option value='kokoro'" + (vc.tts_engine === "kokoro" ? " selected" : "") + ">Kokoro-82M — natural, CPU-friendly</option><option value='piper'" + (vc.tts_engine === "piper" ? " selected" : "") + ">Piper — lighter fallback</option></select></label></div>";
+  h += "<label class='grow'>She speaks with · engine<br><select id='v-engine' aria-label='Text to speech engine'><option value='kokoro'" + (vc.tts_engine === "kokoro" ? " selected" : "") + ">Kokoro-82M — natural, CPU-friendly</option><option value='piper'" + (vc.tts_engine === "piper" ? " selected" : "") + ">Piper — lighter fallback</option><option value='navi'" + (vc.tts_engine === "navi" ? " selected" : "") + ">Navi — her trained voice (F5 serve)</option></select></label></div>";
   // The voice list is auto-generated: in live mode the bridge
   // enumerates the voices this machine's TTS installation
   // actually has (Kokoro's installed .pt voices, or the catalog

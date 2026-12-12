@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Utilities — Accounts &amp; Backup: a tray, the road up live">
+  <!-- Row glyph — accounts-backup. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. The backup tray with an arrow leaving upward; the arrowhead is teal — the road out to the account's own backup. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M4 13 L4 20 L20 20 L20 13"/>
+    <path d="M12 11 L12 4.5"/>
+  </g>
+  <path d="M8.5 7.5 L12 4 L15.5 7.5" fill="none" stroke="#35C4A8" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+</svg>

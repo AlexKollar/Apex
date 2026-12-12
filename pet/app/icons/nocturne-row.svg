@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Navi — Nocturne Row: the Row mark, arch and needle">
+  <!-- Row glyph — nocturne-row. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. The Row mark redrawn in glyph stroke from the seat's mask silhouette (files/row-icon/row-glyph-mask.png): two concentric arches and the centre needle. NO TEAL: the mark is a signature, not a status glyph — its filled cyan variant already exists as the live form. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M5 19.5 L5 11 A7 7 0 0 1 19 11 L19 19.5"/>
+    <path d="M8.5 19.5 L8.5 11.75 A3.5 3.5 0 0 1 15.5 11.75 L15.5 19.5"/>
+    <path d="M12 11 L12 22"/>
+  </g>
+</svg>

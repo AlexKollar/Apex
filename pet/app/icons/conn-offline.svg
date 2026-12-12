@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Connection — Offline: a hollow node, struck">
+  <!-- Row glyph — conn-offline. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. NO TEAL and no core: the node is hollow and struck through — nothing is live. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <rect x="7" y="7" width="10" height="10"/>
+    <path d="M6 18 L18 6"/>
+  </g>
+</svg>

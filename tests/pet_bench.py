@@ -1,0 +1,568 @@
+#!/usr/bin/env python3
+"""pet_bench — the PET system's own bench (design §9).
+
+Scratch config root, stub engine / voice serve / mothership /
+GitLab / GitHub. Proves, in order:
+
+  1. no-gate account creation + byte-level isolation between
+     accounts (one account's writes never touch another's tree)
+  2. MEMORY OUT OF THE GATE: a [[remember: …]] fact lands in the
+     account's Memory, survives a session boundary (new session,
+     new composer), and is USED — the next turn's system prompt
+     carries it and the greeting knows the account by its own name
+  3. the theme switch gate: a refused flip names itself and the
+     stored theme does not move; flip + stored + re-read agree
+  4. persona shard activation refused by name, stored unmoved
+  5. backup round-trip on BOTH roads against stub servers —
+     byte-equal restore; a tampered manifest refused by name;
+     a GitLab owner mismatch refused before a byte moves
+  6. outbox receipts: a replayed clientId returns the kept
+     receipt and the write lands exactly once
+  7. voice: the trained road speaks when the serve is up; when it
+     is down the answer names the Kokoro fallback and carries no
+     counterfeit audio
+  8. house Wire tabs normalize the mothership's gateway payloads
+  9. the retired refusal text appears in no answer anywhere
+"""
+
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                ".."))
+from pet import backups as backups_mod, store  # noqa: E402
+from pet.config import PetConfig  # noqa: E402
+from pet.httpd import Router, _outbox_appliers  # noqa: E402
+
+PASS = []
+FAIL = []
+
+
+def check(name, cond, detail=""):
+    (PASS if cond else FAIL).append(name)
+    print(("  ok  " if cond else " FAIL ") + name
+          + ((" — " + str(detail)[:140]) if (detail and not cond) else ""))
+
+
+RETIRED = "not available at the door"
+ANSWERS = []
+
+
+def note_answer(payload):
+    ANSWERS.append(json.dumps(payload, default=str))
+
+
+class FakeHandler:
+    def __init__(self, cookie=""):
+        self.headers = {"Cookie": cookie, "User-Agent": "pet-bench"}
+
+
+def call(router, method, path, cookie="", body=None, query=None):
+    status, payload = router.dispatch(
+        FakeHandler(cookie), method, path, query or {}, body or {})
+    if isinstance(payload, dict):
+        note_answer(payload)
+    return status, payload
+
+
+# ------------------------------------------------------------------
+# stub GitLab + GitHub (one server, path-routed)
+# ------------------------------------------------------------------
+class StubState:
+    def __init__(self):
+        self.gl_projects = {}      # id -> {"path":..., "files": {path: bytes}}
+        self.gl_next = 500
+        self.gh_repos = {}         # name -> {path: bytes}
+        self.gh_user = {"login": "benchrow", "id": 4242}
+
+
+STUB = StubState()
+
+
+class StubHandler(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def _json(self, code, doc):
+        data = json.dumps(doc).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        return self.rfile.read(n) if n else b""
+
+    def do_GET(self):
+        p = self.path
+        if p.startswith("/gl/api/v4/user"):
+            return self._json(200, {"id": 777, "username": "bobrow"})
+        if p.startswith("/gl/api/v4/projects?"):
+            search = urllib.parse.parse_qs(
+                urllib.parse.urlparse(p).query).get("search", [""])[0]
+            out = [{"id": pid, "path_with_namespace": pr["path"]}
+                   for pid, pr in STUB.gl_projects.items()
+                   if search in pr["path"]]
+            return self._json(200, out)
+        if "/repository/tree" in p:
+            pid = int(p.split("/projects/")[1].split("/")[0])
+            pr = STUB.gl_projects.get(pid)
+            if not pr:
+                return self._json(404, {"message": "404 Not found"})
+            return self._json(200, [{"path": k, "type": "blob"}
+                                    for k in sorted(pr["files"])])
+        if p.startswith("/gl/api/v4/projects/") and "/repository/" not in p:
+            return self._json(404, {"message": "404 Project Not Found"})
+        if "/repository/files/" in p:
+            pid = int(p.split("/projects/")[1].split("/")[0])
+            pr = STUB.gl_projects.get(pid)
+            enc = p.split("/repository/files/")[1].split("?")[0]
+            if enc.endswith("/raw"):
+                enc = enc[:-len("/raw")]
+            path = urllib.parse.unquote(enc)
+            if pr and path in pr["files"]:
+                data = pr["files"][path]
+                self.send_response(200)
+                self.send_header("Content-Type", "application/octet-stream")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            return self._json(404, {"message": "404 Not found"})
+        if p.startswith("/gh/user"):
+            return self._json(200, STUB.gh_user)
+        if p == "/gh/repos/benchrow/navi-backup":
+            if "navi-backup" in STUB.gh_repos:
+                return self._json(200, {"name": "navi-backup"})
+            return self._json(404, {"message": "Not Found"})
+        if p.startswith("/gh/repos/benchrow/navi-backup/git/trees/"):
+            repo = STUB.gh_repos.get("navi-backup", {})
+            return self._json(200, {"tree": [
+                {"path": k, "type": "blob",
+                 "sha": hashlib.sha1(v).hexdigest()}
+                for k, v in sorted(repo.items())]})
+        if p.startswith("/gh/repos/benchrow/navi-backup/git/blobs/"):
+            import base64
+            sha = p.rsplit("/", 1)[1]
+            repo = STUB.gh_repos.get("navi-backup", {})
+            for k, v in repo.items():
+                if hashlib.sha1(v).hexdigest() == sha:
+                    return self._json(200, {
+                        "content": base64.b64encode(v).decode(),
+                        "encoding": "base64"})
+            return self._json(404, {"message": "Not Found"})
+        if p.startswith("/gh/repos/benchrow/navi-backup/contents/"):
+            repo = STUB.gh_repos.get("navi-backup", {})
+            path = urllib.parse.unquote(
+                p.split("/contents/")[1].split("?")[0])
+            if path in repo:
+                import base64
+                return self._json(200, {
+                    "content": base64.b64encode(repo[path]).decode(),
+                    "sha": hashlib.sha1(repo[path]).hexdigest()})
+            return self._json(404, {"message": "Not Found"})
+        return self._json(404, {"message": "stub: no route " + p})
+
+    def do_POST(self):
+        p = self.path
+        body = self._body()
+        if "/repository/files/" in p:
+            pid = int(p.split("/projects/")[1].split("/")[0])
+            enc = p.split("/repository/files/")[1]
+            path = urllib.parse.unquote(enc)
+            doc = json.loads(body or b"{}")
+            import base64
+            STUB.gl_projects[pid]["files"][path] = base64.b64decode(
+                doc["content"])
+            return self._json(201, {"file_path": path})
+        if p == "/gl/api/v4/projects":
+            doc = json.loads(body or b"{}")
+            pid = STUB.gl_next
+            STUB.gl_next += 1
+            STUB.gl_projects[pid] = {
+                "path": "bobrow/" + doc.get("path", "navi-backup"),
+                "files": {}}
+            return self._json(201, {"id": pid})
+        if p.startswith("/gh/user/repos"):
+            STUB.gh_repos.setdefault("navi-backup", {})
+            return self._json(201, {"name": "navi-backup"})
+        if p.startswith("/gh/login/device/code"):
+            return self._json(200, {
+                "device_code": "bench-device", "user_code": "BCH-1",
+                "verification_uri": "https://github.com/login/device",
+                "interval": 0, "expires_in": 900})
+        if p.startswith("/gh/login/oauth/access_token"):
+            return self._json(200, {"access_token": "bench-gh-token",
+                                    "token_type": "bearer", "scope": "repo"})
+        return self._json(404, {"message": "stub: no route " + p})
+
+    def do_PUT(self):
+        p = self.path
+        body = self._body()
+        import base64
+        if "/repository/files/" in p:
+            pid = int(p.split("/projects/")[1].split("/")[0])
+            enc = p.split("/repository/files/")[1]
+            path = urllib.parse.unquote(enc)
+            doc = json.loads(body or b"{}")
+            STUB.gl_projects[pid]["files"][path] = base64.b64decode(
+                doc["content"])
+            return self._json(200, {"file_path": path})
+        if "/contents/" in p:
+            path = urllib.parse.unquote(
+                p.split("/contents/")[1].split("?")[0])
+            doc = json.loads(body or b"{}")
+            STUB.gh_repos.setdefault("navi-backup", {})[path] = \
+                base64.b64decode(doc["content"])
+            return self._json(201, {"content": {"path": path}})
+        return self._json(404, {"message": "stub: no route " + p})
+
+
+def main():
+    import urllib.parse  # noqa: F401  (StubHandler uses it)
+    stub = ThreadingHTTPServer(("127.0.0.1", 0), StubHandler)
+    threading.Thread(target=stub.serve_forever, daemon=True).start()
+    base = "http://127.0.0.1:%d" % stub.server_address[1]
+
+    root = tempfile.mkdtemp(prefix="pet-bench-")
+    cfg = PetConfig(root, values={
+        "port": 0,
+        "issuer": base + "/gl",
+        "github_client_id": "bench-client-id",
+        "feed_url": "",
+        "mothership_url": base + "/mothership",
+    })
+    router = Router(cfg)
+    ctx = router.ctx
+    # the house-service cookie file (House reads it per call)
+    store.write_bytes(cfg.get("house_cookie_file"),
+                      b"apex_gateway_session=bench-house")
+
+    # -- engine + voice stubs --------------------------------------
+    seen_prompts = []
+
+    def fake_chat(messages, account=None):
+        seen_prompts.append(messages[0]["content"])
+        last = messages[-1]["content"] if messages else ""
+        if "remember:" in last.lower():
+            # The model's side of the contract: asked to remember,
+            # she marks the fact in her reply (the Soul instructs
+            # the marker; the bridge's machinery is what's benched).
+            fact = last.split(":", 1)[-1].strip()
+            return "Filed — I'll keep that. [[remember: %s]]" % fact
+        if "callsign" in last.lower():
+            for line in messages[0]["content"].splitlines():
+                if "callsign" in line.lower():
+                    return "Your callsign is on your Memory: " \
+                        + line.split(":", 1)[-1].strip().rstrip(".") + "."
+            return "Nothing on file."
+        return "Copy that."
+
+    ctx.engine.chat = fake_chat
+    ctx.engine.health = lambda: {"state": "serving", "model": "navi",
+                                 "detail": "bench stub"}
+    ctx.voice._f5_up = True
+    ctx.voice._f5_at = time.time() + 3600
+
+    # mothership + voice-serve stubs ride a urlopen shim: house
+    # payloads and the f5 render are answered in-process; the
+    # github.com hosts are redirected to the local stub server.
+    import email.message
+    wire_doc = {"items": [
+        {"kind": "news", "title": "Bench breach", "link": "https://x",
+         "source": "wire", "published": 1797000000, "excerpt": "bench"},
+        {"kind": "cve", "cveId": "CVE-2026-1", "title": "CVE-2026-1 — bench",
+         "link": "https://nvd", "published": 1797000100,
+         "excerpt": "bench cve"}]}
+    WAV = b"RIFF" + b"\x24\x00\x00\x00" + b"WAVEfmt bench-audio"
+
+    class Resp:
+        def __init__(self, payload, ctype="application/json"):
+            self._payload = payload
+            self.headers = email.message.Message()
+            self.headers["Content-Type"] = ctype
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return self._payload
+
+    real_urlopen = urllib.request.urlopen
+    F5_DOWN = {"down": False}
+
+    def shim(req, timeout=None):
+        url = req.full_url if hasattr(req, "full_url") else str(req)
+        if "/mothership/" in url:
+            return Resp(json.dumps(wire_doc).encode())
+        if ":8679" in url and F5_DOWN["down"]:
+            raise urllib.error.URLError("connection refused (bench: "
+                                        "the serve is down)")
+        if ":8679" in url and url.endswith("/render"):
+            return Resp(WAV, "audio/wav")
+        if ":8679" in url and url.endswith("/health"):
+            return Resp(json.dumps(
+                {"ok": True, "model_loaded": True}).encode())
+        if url.startswith("https://api.github.com"):
+            return real_urlopen(urllib.request.Request(
+                base + "/gh" + url[len("https://api.github.com"):],
+                data=req.data, method=req.get_method(),
+                headers=dict(req.header_items())), timeout=timeout)
+        if url.startswith("https://github.com"):
+            return real_urlopen(urllib.request.Request(
+                base + "/gh" + url[len("https://github.com"):],
+                data=req.data, method=req.get_method(),
+                headers=dict(req.header_items())), timeout=timeout)
+        return real_urlopen(req, timeout=timeout)
+
+    urllib.request.urlopen = shim
+
+    # == 1. accounts: no gate, isolation ============================
+    print("== accounts & isolation")
+    a = ctx.registry.ensure({"sub": "2", "name": "Alex Kollar",
+                             "username": "alex", "email": ""})
+    b = ctx.registry.ensure({"sub": "777001", "name": "Bob Row",
+                             "username": "bobrow", "email": ""})
+    check("no-gate creation: two accounts stand", a is not None and b is not None)
+    check("space keys differ", a.key != b.key)
+    tok_a = ctx.sessions.mint(a, "bench-a")
+    tok_b = ctx.sessions.mint(b, "bench-b")
+    ck_a = "pet_session=" + tok_a
+    ck_b = "pet_session=" + tok_b
+    _, case_a = call(router, "POST", "/api/cases", ck_a,
+                     {"title": "A's private case", "summary": "alpha"})
+    _, cases_b = call(router, "GET", "/api/cases", ck_b)
+    check("B sees none of A's cases",
+          cases_b.get("cases") == [], cases_b)
+    a_tree_before = {}
+    for dirpath, _dirs, files in os.walk(a.dir()):
+        for f in files:
+            p = os.path.join(dirpath, f)
+            a_tree_before[p] = store.read_bytes(p)
+    call(router, "POST", "/api/vault/notes", ck_b,
+         {"title": "B note", "text": "bravo"})
+    call(router, "POST", "/api/cases", ck_b, {"title": "B case"})
+    drift = [p for p, data in a_tree_before.items()
+             if store.read_bytes(p) != data]
+    check("B's writes leave A's tree byte-identical", not drift, drift)
+    _, sess_b = call(router, "GET", "/api/session", ck_b)
+    check("B's session names B", (sess_b.get("account") or {}).get("name")
+          == "Bob Row", sess_b)
+
+    # == 2. memory out of the gate ==================================
+    print("== memory across sessions")
+    _, chat = call(router, "POST", "/api/chats", ck_a, {"title": "desk"})
+    chat_id = chat["chat"]["id"]
+    _, sent = call(router, "POST", "/api/chats/%s/send" % chat_id, ck_a,
+                   {"text": "Please remember: my callsign is Foxglove."})
+    check("the remember marker is receipted", bool(sent.get("remembered")),
+          sent)
+    memory_text = a.persona().get("memory") or ""
+    check("the fact is in A's stored Memory", "Foxglove" in memory_text,
+          memory_text[:120])
+    # session boundary: destroy A's session, mint a fresh one
+    ctx.sessions.destroy(ck_a)
+    tok_a2 = ctx.sessions.mint(a, "bench-a-second-session")
+    ck_a2 = "pet_session=" + tok_a2
+    seen_prompts.clear()
+    _, asked = call(router, "POST", "/api/chats/%s/send" % chat_id, ck_a2,
+                    {"text": "What is my callsign?"})
+    check("a new session's prompt carries the remembered fact",
+          any("Foxglove" in p for p in seen_prompts))
+    check("Navi answers from Memory across the boundary",
+          "Foxglove" in (asked.get("reply") or ""), asked)
+    _, home_a = call(router, "GET", "/api/home", ck_a2)
+    check("the greeting knows A by name",
+          "Alex" in ((home_a.get("greeting") or {}).get("line") or ""),
+          home_a.get("greeting"))
+    _, home_b = call(router, "GET", "/api/home", ck_b)
+    check("the greeting knows B by B's own name",
+          "Bob" in ((home_b.get("greeting") or {}).get("line") or "")
+          and "Alex" not in ((home_b.get("greeting") or {}).get("line") or ""),
+          home_b.get("greeting"))
+
+    # == 3. theme switch gate =======================================
+    print("== switch gate: theme")
+    st, bad = call(router, "POST", "/api/settings", ck_a2,
+                   {"section": "appearance", "values": {"theme": "dracula"}})
+    check("a non-PET theme is refused by name",
+          st == 400 and "did not change" in (bad.get("reason") or ""), bad)
+    _, got = call(router, "GET", "/api/settings", ck_a2)
+    check("the stored theme did not move on refusal",
+          (got.get("appearance") or {}).get("theme") == "nocturne-row", got)
+    st, good = call(router, "POST", "/api/settings", ck_a2,
+                    {"section": "appearance", "values": {"theme": "lcars"}})
+    _, got2 = call(router, "GET", "/api/settings", ck_a2)
+    check("flip + stored + re-read agree (lcars)",
+          st == 200 and (got2.get("appearance") or {}).get("theme")
+          == "lcars", got2)
+
+    # == 4. persona shard gate ======================================
+    print("== switch gate: persona shard")
+    st, bad = call(router, "POST", "/api/persona/shards/active", ck_a2,
+                   {"slug": "ghost"})
+    per = a.persona()
+    check("activating a missing shard is refused by name, unmoved",
+          st == 400 and per["active"] is None, bad)
+    call(router, "POST", "/api/persona/shards", ck_a2,
+         {"name": "Night Desk", "text": "Terse. Dry."})
+    st, on = call(router, "POST", "/api/persona/shards/active", ck_a2,
+                  {"slug": "night-desk"})
+    check("a real shard activates", st == 200 and on.get("active")
+          == "night-desk", on)
+
+    # == 5. backups on both roads ===================================
+    print("== backups: gitlab road")
+    # The stub GitLab's token names user id 777. A's sub is "2":
+    # the road must refuse by name before a byte moves.
+    a.save_grant("gitlab", {"access_token": "bench-gl", "refresh_token": "r",
+                            "expires_at": time.time() + 3600,
+                            "owner_sub": "2", "owner_name": "alex"})
+    res, why = ctx.backups.run(a)
+    check("gitlab road refuses when the token's user is not the account",
+          res is None and "not to this account" in (why or ""), why)
+    # The grant-callback binding: a grant started for B's key can
+    # never land on A's standing session.
+    status, payload = router.auth._grant_callback(
+        FakeHandler(ck_a2),
+        {"accountKey": b.key,
+         "grant": {"access_token": "x", "owner_sub": "2"}})
+    page = payload[0].decode() if isinstance(payload, tuple) else ""
+    check("a grant bound to another account is refused at the callback",
+          "different" in page
+          and (a.load_grant("gitlab") or {}).get("access_token")
+          == "bench-gl", page[:120])
+
+    # C's sub matches the stub token's user id: the road runs.
+    c = ctx.registry.ensure({"sub": "777", "name": "Carol Row",
+                             "username": "carol", "email": ""})
+    c.save_grant("gitlab", {"access_token": "bench-gl", "refresh_token": "r",
+                            "expires_at": time.time() + 3600,
+                            "owner_sub": "777", "owner_name": "carol"})
+    tok_c = ctx.sessions.mint(c, "bench-c")
+    ck_c = "pet_session=" + tok_c
+    call(router, "POST", "/api/vault/notes", ck_c,
+         {"title": "Carol's note", "text": "carry me"})
+    res, why = ctx.backups.run(c)
+    check("gitlab backup runs", res is not None, why)
+    check("gitlab backup pushed files", (res or {}).get("files", 0) > 3, res)
+    # wipe C's vault, restore, byte-compare against the collected set
+    collected, _mf = backups_mod.collect(c)
+    before = {p: data for p, data in collected.items()
+              if p != "navi-backup.json"}
+    for rel in list(before):
+        if rel.startswith("vault/"):
+            os.remove(c.dir(*rel.split("/")))
+    files, why = ctx.backups.fetch(c)
+    restored, why2 = backups_mod.apply(c, files)
+    check("gitlab restore lands", restored is not None, why2)
+    after, _mf2 = backups_mod.collect(c)
+    same = all(after.get(rel) == data for rel, data in before.items())
+    check("restored files are byte-equal", same,
+          [rel for rel, data in before.items() if after.get(rel) != data])
+    # tampered manifest refused by name
+    files2, _ = ctx.backups.fetch(c)
+    doc = json.loads(files2["navi-backup.json"].decode())
+    first = sorted(doc["files"])[0]
+    doc["files"][first]["sha256"] = "0" * 64
+    files2["navi-backup.json"] = json.dumps(doc).encode()
+    restored, why = backups_mod.apply(c, files2)
+    check("a tampered manifest is refused by name",
+          restored is None and "hash does not match" in (why or ""), why)
+
+    print("== backups: github road")
+    res, why = ctx.backups.github.device_start()
+    check("github device flow starts", res is not None, why)
+    res, why = ctx.backups.github.device_poll(c, "bench-device")
+    check("github device flow connects", bool(res and res.get("connected")),
+          why)
+    settings = c.settings()
+    settings.setdefault("backup", {})["backend"] = "github"
+    c.save_settings(settings)
+    res, why = ctx.backups.run(c)
+    check("github backup runs", res is not None and res.get("files", 0) > 3,
+          why or res)
+    files, why = ctx.backups.fetch(c)
+    check("github fetch returns the copy", files is not None
+          and "navi-backup.json" in (files or {}), why)
+
+    # == 6. outbox receipts =========================================
+    print("== outbox")
+    appliers = _outbox_appliers(ctx)
+    write = {"clientId": "bench-write-1", "kind": "vault-note",
+             "payload": {"title": "Queued once", "text": "land once"}}
+    r1 = ctx.sync.submit(b, [write], appliers)
+    r2 = ctx.sync.submit(b, [write], appliers)
+    notes, _f = ctx.vault(b).list_notes("Queued once")
+    check("a replayed clientId returns the kept receipt",
+          r1 and r2 and r1[0] == r2[0] and r2[0].get("ok") is True
+          and r1[0].get("clientId") == "bench-write-1", (r1, r2))
+    check("the write landed exactly once", len(notes) == 1, notes)
+    # the shell's own kind for a queued chat send lands once too
+    _, bchat = call(router, "POST", "/api/chats", ck_b, {"title": "q"})
+    bid = bchat["chat"]["id"]
+    send_write = {"clientId": "bench-write-2", "kind": "chat-send",
+                  "payload": {"chatId": bid, "text": "queued hello"}}
+    ctx.sync.submit(b, [send_write], appliers)
+    ctx.sync.submit(b, [send_write], appliers)
+    landed = ctx.chats(b).get(bid)
+    user_turns = [t for t in landed["turns"]
+                  if t.get("text") == "queued hello"]
+    check("a replayed chat-send lands exactly once",
+          len(user_turns) == 1, landed["turns"])
+
+    # == 7. voice ====================================================
+    print("== voice")
+    wav, named = ctx.voice.speak(b, "Bench line.")
+    check("the trained road answers with audio",
+          wav is not None and wav[:4] == b"RIFF", named)
+    # the serve goes down at the transport: the fallback names itself
+    F5_DOWN["down"] = True
+    wav, named = ctx.voice.speak(b, "Bench line.")
+    check("a down serve yields the NAMED Kokoro fallback, no audio",
+          wav is None and named.get("fallback") == "kokoro"
+          and named.get("named") is True, named)
+    F5_DOWN["down"] = False
+
+    # == 8. house wire ==============================================
+    print("== house wire")
+    tab = ctx.house.wire_tab("news")
+    check("the Wire tab normalizes the mothership payload",
+          tab is not None and tab["items"]
+          and tab["items"][0]["title"] == "Bench breach", tab)
+    ctab = ctx.house.wire_tab("cves")
+    check("the CVE tab takes only the feed's CVE kind, id carried",
+          ctab is not None and len(ctab["items"]) == 1
+          and ctab["items"][0].get("id") == "CVE-2026-1"
+          and "UTC" in str(ctab["items"][0].get("at")), ctab)
+
+    # == 9. retired text ============================================
+    print("== retired text")
+    joined = "\n".join(ANSWERS)
+    check("the retired refusal text appears in no answer",
+          RETIRED not in joined)
+
+    urllib.request.urlopen = real_urlopen
+    stub.shutdown()
+    print("\n%d passed, %d failed" % (len(PASS), len(FAIL)))
+    if FAIL:
+        print("FAILED:", *FAIL, sep="\n  - ")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Utilities — Notifications: a bell, the alert point live">
+  <!-- Row glyph — notifications. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. A squared bell; the square above it is teal — the alert waiting (cf. Mail's square unread dot). -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M7 16 L7 9.5 L9.5 6 L14.5 6 L17 9.5 L17 16"/>
+    <path d="M5.5 16 L18.5 16"/>
+    <rect x="11" y="17.5" width="2" height="2"/>
+  </g>
+  <rect x="11" y="2.5" width="2" height="2" fill="#35C4A8"/>
+</svg>

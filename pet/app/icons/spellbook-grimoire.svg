@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Seat — Spellbook: a bound grimoire, the spell's core live">
+  <!-- Row glyph — spellbook-grimoire. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. The seat still references the grimoire (folded away in PET). A closed, spined book; the diamond on its cover carries a teal core — the live spell. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M7 4 L17 4 L17 20 L7 20 Z"/>
+    <path d="M9.5 4 L9.5 20"/>
+    <path d="M13.75 8 L16.25 11.5 L13.75 15 L11.25 11.5 Z"/>
+  </g>
+  <rect x="12.75" y="10.5" width="2" height="2" fill="#35C4A8"/>
+</svg>

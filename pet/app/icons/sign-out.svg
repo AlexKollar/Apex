@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Utilities — Sign Out: a doorway, the way out live">
+  <!-- Row glyph — sign-out. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. Door jamb and floor in bone; the arrowhead leaves in teal. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M14 20 L14 4 L5 4 L5 20"/>
+    <path d="M3 20 L21 20"/>
+    <path d="M8 12 L17 12"/>
+  </g>
+  <path d="M14 8.5 L17.5 12 L14 15.5" fill="none" stroke="#35C4A8" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"/>
+</svg>

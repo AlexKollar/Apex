@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Utilities — About: an i in a beveled frame, its dot live">
+  <!-- Row glyph — about. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. The i's dot is a square, and it is teal — the one live point of the mark. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M6 4 L18 4 L20 6 L20 18 L18 20 L6 20 L4 18 L4 6 Z"/>
+    <rect x="11.25" y="11" width="1.5" height="5.5" fill="#E9E2D0"/>
+  </g>
+  <rect x="11" y="7" width="2" height="2" fill="#35C4A8"/>
+</svg>

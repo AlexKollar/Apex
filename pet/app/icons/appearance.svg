@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Utilities — Appearance: two swatches, the active one live">
+  <!-- Row glyph — appearance. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. Overlapping theme swatches; the front swatch's corner block is teal — the theme in force. Themes recolor this drawing; they never redraw it. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M4 4 L13 4 L13 13 L4 13 Z"/>
+    <path d="M11 11 L20 11 L20 20 L11 20 Z"/>
+  </g>
+  <rect x="11" y="11" width="3" height="3" fill="#35C4A8"/>
+</svg>

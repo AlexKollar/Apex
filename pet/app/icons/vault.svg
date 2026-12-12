@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Case Work — Vault: a square vault door, the lock hub live">
+  <!-- Row glyph — vault. Construction per row-glyph-concepts-v1.svg (approved
+       2026-12-05): 24x24 grid, bone stroke 1.5, square caps, miter joins;
+       teal exactly once, only where the thing is live. Hex values are the
+       concepts sheet stand-ins for palette.json. Square within square — nothing round; the four-spoke handle turns on a teal hub, the live lock. -->
+  <g fill="none" stroke="#E9E2D0" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter">
+    <path d="M6 4 L18 4 L20 6 L20 18 L18 20 L6 20 L4 18 L4 6 Z"/>
+    <path d="M8.5 8.5 L15.5 8.5 L15.5 15.5 L8.5 15.5 Z"/>
+    <path d="M12 8.5 L12 15.5 M8.5 12 L15.5 12"/>
+  </g>
+  <rect x="11" y="11" width="2" height="2" fill="#35C4A8"/>
+</svg>
