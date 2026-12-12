@@ -636,7 +636,7 @@ def main():
     check("Sync now sits inside the sync card",
           'id="sync-body"' in sync_sec and 'id="sync-run"' in sync_sec)
     check("the service worker rolls the shell cache forward",
-          "pet-shell-v6" in sw_js)
+          "pet-shell-v7" in sw_js)
     # == 10b. chat peer header + composer trim (Alex, 2026-12-11) ====
     # The Hold-to-talk button leaves the composer (the call surface
     # keeps its own), and the strip becomes a social-chat header:
