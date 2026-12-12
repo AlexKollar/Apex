@@ -39,12 +39,22 @@ PET.renderTurns = function(turns){
   });
   PET.scrollTurns();
 };
+/* The composer is one bar of one height: the textarea rests at a
+   single line (Send's height) and grows with wrapped text up to
+   its max-height; the composer's align-items:stretch keeps Send
+   at exactly the textarea's height in every state (Alex,
+   2026-12-11 field ruling). */
+PET.fitComposer = function(){
+  var ta=document.getElementById('composer-text'); if(!ta) return;
+  ta.style.height='auto';
+  ta.style.height=Math.min(ta.scrollHeight, 120)+'px';
+};
 PET.sendChat = function(){
   var ta=document.getElementById('composer-text'); var text=ta.value.trim(); if(!text) return;
   var send=function(id){
     var d=document.createElement('div'); d.className='msg me pending';
     d.innerHTML='<small>you</small><div>'+PET.esc(text)+'</div><small class="pending-note">Sending…</small>';
-    document.getElementById('turns').appendChild(d); ta.value=''; PET.scrollTurns();
+    document.getElementById('turns').appendChild(d); ta.value=''; PET.fitComposer(); PET.scrollTurns();
     PET.writeOrQueue('chat-send', function(){ return PET.post('/api/chats/'+encodeURIComponent(id)+'/send', {text:text}); }, {chatId:id, text:text}, d)
     .then(function(res){
       if(res && res.queued){ d.querySelector('.pending-note').textContent='Queued — will send on reconnect'; return; }
@@ -92,6 +102,7 @@ document.addEventListener('DOMContentLoaded', function(){
   document.getElementById('composer-text').addEventListener('keydown', function(e){
     if(e.key==='Enter' && !e.shiftKey && !e.isComposing){ e.preventDefault(); PET.sendChat(); }
   });
+  document.getElementById('composer-text').addEventListener('input', PET.fitComposer);
   document.getElementById('chat-list-btn').addEventListener('click', function(){ PET.loadChatList(); PET.openSheet('sheet-chats'); });
   document.getElementById('new-chat-btn').addEventListener('click', function(){ PET.post('/api/chats',{}).then(function(r){ PET.closeSheets(); PET.openChat(r.chat.id); }); });
   document.getElementById('call-btn').addEventListener('click', function(){ document.getElementById('call').classList.add('on'); document.getElementById('call-name').textContent='Navi'; document.getElementById('call-status').textContent='Connected'; });

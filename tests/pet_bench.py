@@ -634,7 +634,7 @@ def main():
     check("Sync now sits inside the sync card",
           'id="sync-body"' in sync_sec and 'id="sync-run"' in sync_sec)
     check("the service worker rolls the shell cache forward",
-          "pet-shell-v3" in sw_js)
+          "pet-shell-v4" in sw_js)
     # == 10b. chat peer header + composer trim (Alex, 2026-12-11) ====
     # The Hold-to-talk button leaves the composer (the call surface
     # keeps its own), and the strip becomes a social-chat header:
@@ -663,6 +663,128 @@ def main():
     check("the dot derives from the engine state she just reported",
           "presence-dot" in shell_js
           and "state==='serving'" in shell_js.replace(" ", ""))
+
+    # == 10c. composer height + tab bar hug (Alex, 2026-12-11) =====
+    # Two more phone rulings. (1) The composer is one bar of one
+    # height: the shipped textarea stood 66px (the default two
+    # rows + padding) against Send's 44px pill, bottom-aligned.
+    # (2) The tab bar hugs its content: measured live, the shipped
+    # bar was 78px for 41px of label content — the generic button
+    # rule's 10px vertical padding, "Case Work" wrapping to two
+    # lines at 78px-wide buttons and flex stretch making every
+    # button that tall, content pinned to the top so ~25px of
+    # slack pooled UNDER each label, min-height:var(--tab-h)
+    # flooring it further, and the phone's safe-area inset
+    # stacked beneath it all.
+    print("== composer height + tab bar hug")
+    composer_tag = re.search(r'<textarea id="composer-text"[^>]*>', html)
+    check("the composer textarea starts at one line (rows=1)",
+          composer_tag is not None
+          and 'rows="1"' in composer_tag.group(0))
+    composer_rule = re.search(r"\.composer\{([^}]*)\}", css)
+    check("the composer stretches its children to one shared height",
+          composer_rule is not None
+          and "align-items:stretch" in composer_rule.group(1))
+    check("the textarea grows with wrapped text and refits on send",
+          "fitComposer" in chat_js and "scrollHeight" in chat_js
+          and "addEventListener('input', PET.fitComposer)" in chat_js)
+    tabs_btn_rule = re.search(r"nav\.tabs button\{([^}]*)\}", css)
+    check("tab buttons hug: content centered, no --tab-h floor",
+          tabs_btn_rule is not None
+          and "justify-content:center" in tabs_btn_rule.group(1)
+          and "var(--tab-h)" not in tabs_btn_rule.group(1))
+    # rendered: the real bridge on an ephemeral port, headless
+    # Chromium at phone width — measured heights, not sources.
+    try:
+        from playwright.sync_api import sync_playwright
+        from pet.httpd import serve as pet_serve
+        from pet.sessions import COOKIE as pet_cookie_name
+        srv = pet_serve(cfg)
+        rport = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        tok_r = ctx.sessions.mint(a, "bench-render")
+        measure_js = """() => {
+          const R = el => el.getBoundingClientRect();
+          const nav = document.querySelector('nav.tabs');
+          const ncs = getComputedStyle(nav);
+          const btns = [...nav.querySelectorAll('button')].map(b => {
+            const cs = getComputedStyle(b);
+            const range = document.createRange();
+            range.selectNodeContents(b);
+            const rr = range.getBoundingClientRect();
+            const br = R(b);
+            return { h: br.height, contentH: rr.height,
+              deadAbove: rr.top - br.top, deadBelow: br.bottom - rr.bottom,
+              padTop: parseFloat(cs.paddingTop),
+              padBottom: parseFloat(cs.paddingBottom) };
+          });
+          const ta = document.getElementById('composer-text');
+          const sb = document.getElementById('send-btn');
+          return { ta: R(ta).height, sb: R(sb).height,
+            navH: R(nav).height,
+            navBorderTop: parseFloat(ncs.borderTopWidth),
+            navPadBottom: parseFloat(ncs.paddingBottom),
+            buttons: btns };
+        }"""
+        long_text = ("This is a long bench message that wraps across "
+                     "several lines of the composer so the textarea "
+                     "has every reason to grow if anything grows.")
+        import glob
+        cache = os.path.expanduser("~/.cache/ms-playwright")
+        full_chrome = sorted(glob.glob(
+            os.path.join(cache, "chromium-*/chrome-linux*/chrome")))
+        shell_chrome = sorted(glob.glob(os.path.join(
+            cache, "chromium_headless_shell-*/"
+            "chrome-headless-shell-linux*/chrome-headless-shell")))
+        found = full_chrome or shell_chrome
+        launch_kw = ({"executable_path": found[-1]} if found else {})
+        with sync_playwright() as pw:
+            brw = pw.chromium.launch(**launch_kw)
+            cx = brw.new_context(viewport={"width": 390, "height": 844})
+            cx.add_cookies([{"name": pet_cookie_name, "value": tok_r,
+                             "url": "http://127.0.0.1:%d/" % rport}])
+            pg = cx.new_page()
+            pg.goto("http://127.0.0.1:%d/" % rport, wait_until="load")
+            pg.wait_for_function(
+                "document.getElementById('app') && "
+                "document.getElementById('app').style.display !== 'none'",
+                timeout=20000)
+            pg.evaluate("PET.showView('chat')")
+            pg.evaluate("PET.openChat(%s)" % json.dumps(chat_id))
+            pg.wait_for_selector("#composer-text", state="visible",
+                                 timeout=20000)
+            pg.wait_for_timeout(400)
+            rest = pg.evaluate(measure_js)
+            pg.fill("#composer-text", long_text)
+            pg.wait_for_timeout(300)
+            grown = pg.evaluate(measure_js)
+            brw.close()
+        srv.shutdown()
+        check("rendered: composer and Send are one height at rest",
+              abs(rest["ta"] - rest["sb"]) <= 1 and rest["ta"] <= 48,
+              rest)
+        check("rendered: the grown composer and Send stay one height",
+              abs(grown["ta"] - grown["sb"]) <= 1
+              and grown["ta"] > rest["ta"], grown)
+        btns = rest["buttons"]
+        check("rendered: no tab button pools its slack at the bottom",
+              all(abs(b["deadAbove"] - b["deadBelow"]) <= 2
+                  for b in btns), btns)
+        # the hug is judged on the button with the most content
+        # (under LCARS, §3's theme, "CASE WORK" wraps to two lines
+        # and sets the row's height; its stretched siblings are
+        # judged by the centering check above, not this one)
+        fullest = max(btns, key=lambda b: b["contentH"])
+        check("rendered: the fullest tab button hugs its own content",
+              fullest["h"] - (fullest["contentH"] + fullest["padTop"]
+                              + fullest["padBottom"]) <= 1.5, fullest)
+        tallest = max(btns, key=lambda b: b["h"])
+        check("rendered: the bar is border + tallest button + inset",
+              rest["navH"] - (rest["navBorderTop"] + rest["navPadBottom"]
+                              + tallest["h"]) <= 1.5, rest)
+    except Exception as exc:  # a measurement that never ran is a fail
+        check("rendered shell measurement ran (headless Chromium)",
+              False, repr(exc))
 
     urllib.request.urlopen = real_urlopen
     stub.shutdown()
