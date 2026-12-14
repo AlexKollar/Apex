@@ -4131,6 +4131,13 @@ def _mesh_caps_sanitize(raw):
         "caps": {
             "maxSharePercent": cap_i(caps.get("maxSharePercent"), 25),
             "maxGenerationsPerHour": cap_i(caps.get("maxGenerationsPerHour"), 20),
+            # v0.11.8e: the trained-voice offer rides the same
+            # sanitizer. Before this line the rebuild dropped
+            # it, so every durable road a capability travels —
+            # the pairing card, the roster refresh, the probe
+            # merge — stripped the offer on arrival and no
+            # borrower's stored record ever carried it.
+            "voiceRender": caps.get("voiceRender") is True,
         },
     }
 
@@ -4189,7 +4196,16 @@ def mesh_capabilities(cfg):
             # 1.1.7: a bundle present only in the serve's legacy
             # home counts too — the offer follows the serve's
             # own resolution, not only the canonical record.
-            "voiceRender": bool(_navi_voice_any_home()
+            # v0.11.8e: the offer also follows the lending
+            # switch — a seat that is not lending does not
+            # advertise the render, so a borrower no longer
+            # dials on a stale offer and meets the not-lending
+            # refusal as its first word. (A record refreshed
+            # before the flip can still be stale-true; the
+            # borrower treats the door's named refusal as the
+            # truth of the moment and falls back at once.)
+            "voiceRender": bool(ms["lend"]["enabled"]
+                                and _navi_voice_any_home()
                                 and _f5_serve_health()),
         },
     }
@@ -36203,7 +36219,13 @@ def _voice_section_current_shape(resolved, stored):
     tts = {"engine": resolved["tts_engine"],
            "voice": resolved["tts_voice"],
            "rate": resolved["rate"],
-           "pitch": resolved["pitch"]}
+           "pitch": resolved["pitch"],
+           # v0.11.8e: the trained-voice era keys ride the
+           # written shape too — a rewrite that dropped them
+           # reset the render route to its default and lost
+           # the named fallback without a word.
+           "fallback_voice": resolved["fallback_voice"],
+           "render_route": resolved["render_route"]}
     if stored["voice_chosen"]:
         tts["voice_chosen"] = True
     if stored["rate_chosen"]:
@@ -36300,6 +36322,12 @@ def save_voice_config(patch):
             "rate_chosen": prev["rate_chosen"] or "rate" in patch,
             "pitch": cur["pitch"],
             "pitch_chosen": prev["pitch_chosen"] or "pitch" in patch,
+            # v0.11.8e: the render route and the named fallback
+            # are the operator's stored choices, carried through
+            # every save — before this, any Voice save silently
+            # reset the route to the mesh-first default.
+            "fallback_voice": cur["fallback_voice"],
+            "render_route": cur["render_route"],
         },
     }
     os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
@@ -36891,6 +36919,151 @@ def _navi_render_local(text, vc):
     # No pitch shift here: the serve applies the rate itself
     # (F5's speed), so the bridge must not apply it a second time.
     return raw
+
+
+def _navi_render_mesh(text, vc, cfg):
+    # v0.11.8e — THE BORROWER. One render of her trained voice
+    # from a lending peer's F5 serve, over the Mesh door the
+    # lender build stands behind (POST /mesh/voice-render).
+    # The offering peers are the stored record's word
+    # (_navi_mesh_offer — capability-carrying, federation-
+    # judged, canBorrow-enforced); no offer on record, no dial
+    # is made — the caller names that cause without knocking.
+    # Each offering peer is dialed once, direct only (a
+    # render's audio is larger than the relay's inner cap, and
+    # the lender door refuses relayed asks by design). A named
+    # refusal — not-lending, thermal-paused, serve-down — is
+    # the truth of the moment: the borrower believes it at
+    # once and moves to the next offering peer rather than
+    # retrying the one that just answered. When every offering
+    # peer has answered, the last named cause raises as
+    # VoiceUnavailable, in the lender's own words where the
+    # lender gave them.
+    ms = mesh_settings(cfg)
+    if not ms["enabled"] or not ms["borrow"]["enabled"]:
+        raise VoiceUnavailable("the Mesh is off on this seat")
+    offers = _navi_mesh_offer(cfg)
+    if not offers:
+        raise VoiceUnavailable(
+            "no Mesh lender is offering her trained voice")
+    last = None
+    for peer in offers:
+        name = str(peer.get("name") or peer.get("nodeId") or "a peer")
+        request_id = secrets.token_hex(8)
+        body = json.dumps({
+            "requestId": request_id,
+            "text": text,
+            "rate": float(vc.get("rate") or 1.0),
+        }).encode()
+        started = time.time()
+        try:
+            code, raw = _mesh_request(peer, "POST",
+                                      "/mesh/voice-render", body,
+                                      request_id, 95)
+        except _MeshFpError:
+            last = VoiceUnavailable(
+                name + " could not be borrowed from: the road's "
+                "fingerprint did not match its card")
+            continue
+        except _MeshTlsError:
+            last = VoiceUnavailable(
+                name + " could not be borrowed from: the road's "
+                "TLS failed")
+            continue
+        except _MeshTimeout:
+            last = VoiceUnavailable(
+                name + " could not be borrowed from: the road "
+                "timed out")
+            continue
+        except _MeshDropped:
+            last = VoiceUnavailable(
+                name + " dropped the borrowed render mid-answer")
+            continue
+        except _MeshUnreachable:
+            last = VoiceUnavailable(
+                name + " could not be reached for a borrowed render")
+            continue
+        except Exception as e:
+            last = VoiceUnavailable(
+                name + " could not be borrowed from: " + str(e))
+            continue
+        if code in (401, 403):
+            last = VoiceUnavailable(
+                name + " refused the borrowed render (unauthorized)")
+            continue
+        try:
+            data = json.loads(raw.decode("utf-8", "replace"))
+        except Exception:
+            data = None
+        if code == 200 and isinstance(data, dict) and data.get("ok"):
+            try:
+                wav = base64.b64decode(str(data.get("audio_b64") or ""))
+            except Exception:
+                wav = b""
+            if wav:
+                try:
+                    mesh_ledger_append({
+                        "peer": peer["nodeId"], "direction": "borrowed",
+                        "wallMs": int((time.time() - started) * 1000),
+                        "outcome": "ok"})
+                except Exception:
+                    pass
+                return wav
+            last = VoiceUnavailable(
+                name + " answered the borrowed render with no audio")
+            continue
+        reason = str((data or {}).get("reason") or "lender-error") \
+            if isinstance(data, dict) else "lender-error"
+        detail = str((data or {}).get("error") or "") \
+            if isinstance(data, dict) else ""
+        last = VoiceUnavailable(
+            name + " answered " + reason
+            + ((": " + detail) if detail else ""))
+    raise last if last is not None else VoiceUnavailable(
+        "no Mesh lender is offering her trained voice")
+
+
+def _navi_render(text, vc):
+    # The trained voice's roads, in the stored route's order —
+    # the same order speech_readiness reports, so the status
+    # surfaces and the render path can never disagree about
+    # which road a line would take. mesh-first: a Mesh lender
+    # offering her voice, then this seat's own serve.
+    # local-first reverses them. A road that is not standing
+    # is not dialed (no offer on record, no bundle on this
+    # seat); a road that is standing and fails names its
+    # cause, and the next road is tried. When no road
+    # renders, the answer names every cause that stood —
+    # never a silent substitution.
+    cfg = load_config()
+    pref = vc.get("render_route") or "mesh-first"
+    if pref not in ("mesh-first", "local-first"):
+        pref = "mesh-first"
+    roads = ("mesh", "local") if pref == "mesh-first" \
+        else ("local", "mesh")
+    causes = []
+    for road in roads:
+        if road == "mesh":
+            if not _navi_mesh_offer(cfg):
+                causes.append("no Mesh lender is offering her "
+                              "trained voice")
+                continue
+            try:
+                return _navi_render_mesh(text, vc, cfg)
+            except VoiceUnavailable as e:
+                causes.append(str(e))
+        else:
+            if not _navi_voice_any_home():
+                causes.append("her trained voice is not on "
+                              "this seat")
+                continue
+            try:
+                return _navi_render_local(text, vc)
+            except VoiceUnavailable as e:
+                causes.append(str(e))
+    raise VoiceUnavailable(
+        "Her trained voice could not render that line — "
+        + "; ".join(causes) + ".")
 
 
 def _navi_mesh_offer(cfg):
@@ -38061,10 +38234,12 @@ def synthesize_wav(text, vc):
         raise VoiceUnavailable("Voice is turned off — enable it in the Voice tab.")
     if vc["tts_engine"] == "navi":
         # #628: the trained voice is a stored, valid selection —
-        # synthesize through the F5 serve, never silently through
+        # synthesize through the render roads (v0.11.8e: the
+        # borrowed Mesh road and this seat's own F5 serve, in
+        # the stored route's order), never silently through
         # Kokoro. The render raises VoiceUnavailable by name on
         # any failure, like every other branch here.
-        return _navi_render_local(text, vc)
+        return _navi_render(text, vc)
     if vc["tts_engine"] == "piper":
         return _piper_wav(text, vc)
     pipeline = _kokoro_pipeline(vc)
@@ -68960,6 +69135,8 @@ class Handler(BaseHTTPRequestHandler):
                 patch["stt_model"] = data["stt_model"]
             if data.get("tts_engine") in ("kokoro", "piper", "navi"):
                 patch["tts_engine"] = data["tts_engine"]
+            if data.get("render_route") in ("mesh-first", "local-first"):
+                patch["render_route"] = data["render_route"]
             if isinstance(data.get("tts_voice"), str) and data["tts_voice"].strip():
                 patch["tts_voice"] = data["tts_voice"].strip()[:60]
             for key in ("rate", "pitch"):
